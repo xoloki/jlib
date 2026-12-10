@@ -697,7 +697,7 @@ attempts until_built(std::vector<ai::message> turns,
             return out;
         }
 
-        const reply parsed = parse(talk.text, known);
+        const reply parsed = gather(talk.replies, known);
 
         std::vector<std::pair<std::string, std::string> > now;
 
@@ -965,6 +965,10 @@ conversation converse(std::vector<ai::message> turns,
                                         a.calls[i].arguments });
 
         turns.push_back(said);
+
+        // Every reply, not only the last: one that asks for a tool can carry
+        // an edit too (#469), and gather() is what reads them.
+        out.replies.push_back(a.content);
 
         if(a.calls.empty()) {
             out.turns = turns;
@@ -1375,6 +1379,85 @@ reply parse(const std::string& text, const std::vector<std::string>& known) {
     }
 
     out.edits.swap(kept);
+
+    return out;
+}
+
+namespace {
+
+/** "no filename before ...": the guess that a block had no name of its own. */
+bool nameless(const edit& e) {
+    for(const std::string& g : e.guesses)
+        if(g.find("no filename before") != std::string::npos) return true;
+
+    return false;
+}
+
+std::string of(unsigned int k, unsigned int n) {
+    return "reply " + std::to_string(k) + " of " + std::to_string(n);
+}
+
+}
+
+reply gather(const std::vector<std::string>& replies,
+             const std::vector<std::string>& known)
+{
+    if(replies.size() == 1) return parse(replies[0], known);
+
+    reply out;
+
+    const unsigned int n = static_cast<unsigned int>(replies.size());
+
+    for(unsigned int k = 1; k <= n; k++) {
+        const reply one = parse(replies[k - 1], known);
+
+        const bool last = k == n;
+
+        // Refusals keep which reply they were about, when it was not the
+        // last: "the reply ended inside a fenced block" means something
+        // different two rounds before the end.
+        for(refusal f : one.refusals) {
+            if(!last) f.why = "in " + of(k, n) + ": " + f.why;
+
+            out.refusals.push_back(f);
+        }
+
+        out.calls.insert(out.calls.end(), one.calls.begin(), one.calls.end());
+
+        for(edit e : one.edits) {
+            // A quote of the code a model is about to ask about, given the
+            // only name there was; see the header.
+            if(!last && nameless(e)) {
+                out.refusals.push_back({ e.name,
+                                         "a block with no filename of its own, "
+                                         "in " + of(k, n) + ", which went on to "
+                                         "ask for a tool -- read as the model "
+                                         "showing what it was looking up, not "
+                                         "as an edit" });
+
+                continue;
+            }
+
+            e.in_reply = k;
+            e.of_replies = n;
+
+            // **One block per file wins, and it is the last**, across the
+            // conversation as inside one reply.
+            for(auto at = out.edits.begin(); at != out.edits.end();) {
+                if(at->name != e.name) { ++at; continue; }
+
+                out.refusals.push_back({ at->name,
+                                         of(k, n) + " gave this file again, so "
+                                         "the block from " +
+                                         of(at->in_reply, n) +
+                                         " was superseded" });
+
+                at = out.edits.erase(at);
+            }
+
+            out.edits.push_back(e);
+        }
+    }
 
     return out;
 }
@@ -1892,6 +1975,13 @@ placement place(const std::string& had, const std::string& want) {
 
 }
 
+std::string origin(const result& r) {
+    if(!r.of_replies || r.in_reply == r.of_replies) return std::string();
+
+    return "from reply " + std::to_string(r.in_reply) + " of " +
+           std::to_string(r.of_replies) + ", which also asked for a tool";
+}
+
 std::string extent(const result& r) {
     if(!r.before) return std::to_string(r.after) + " lines";
 
@@ -1923,6 +2013,8 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
         one.name = e.name;
         one.guesses = e.guesses;
         one.what = outcome::refused;
+        one.in_reply = e.in_reply;
+        one.of_replies = e.of_replies;
 
         if(!have_root) {
             one.why = "the root \"" + root + "\" does not resolve";
@@ -2156,7 +2248,8 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
         const char* verb = d.what == outcome::created ? "create" : "write";
 
         if(dry_run) {
-            say(std::string("would ") + verb + " " + d.name + ", " + extent(d));
+            say(std::string("would ") + verb + " " + d.name + ", " + extent(d) +
+                (origin(d).empty() ? std::string() : ", " + origin(d)));
 
             continue;
         }
@@ -2198,6 +2291,7 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
 
         say(std::string(spell(w.what)) + " " + w.name +
             (landed ? ", " + extent(w) : std::string()) +
+            (landed && !origin(w).empty() ? ", " + origin(w) : std::string()) +
             (w.why.empty() ? std::string() : ": " + w.why));
 
         if(w.what == outcome::written || w.what == outcome::created)

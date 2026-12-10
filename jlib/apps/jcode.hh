@@ -103,6 +103,14 @@ struct edit {
      * reply was not in the format asked for and jcode decided what it meant.
      */
     std::vector<std::string> guesses;
+
+    /**
+     * Which of a conversation's replies this came from, from one, and how
+     * many there were (#469); both 0 for an edit that did not come through
+     * gather(). Any reply but the last was one that also asked for a tool.
+     */
+    unsigned int in_reply = 0;
+    unsigned int of_replies = 0;
 };
 
 /** A block that was not taken, and why not. */
@@ -156,6 +164,33 @@ struct reply {
  * than to write half a file.
  */
 reply parse(const std::string& text, const std::vector<std::string>& known);
+
+/**
+ * The edits a whole conversation sent, rather than its last reply's (#469).
+ *
+ * A reply that asks for a tool is not the last one, and its text used to be
+ * kept in the turns and never read for edits -- so a model that sent a hunk
+ * and a `search` call in one reply, measured, had a correct edit dropped when
+ * its next and final reply was one line of prose. Every reply is parsed now,
+ * in order, under the rule parse() keeps inside one: **one block per file
+ * wins, and it is the last.** A later block for the same file supersedes an
+ * earlier one, and the earlier one is a refusal saying so.
+ *
+ * **Prose revokes nothing.** A last reply saying no change is needed after
+ * all leaves the earlier block standing; it is the person deciding, with the
+ * question saying which reply the edit came from (see origin()), not a
+ * sentence that may be the model repeating a tool's answer back.
+ *
+ * **One exception, on the side of writing less**: in a reply that went on to
+ * ask for a tool, a block whose filename had to be guessed because it had
+ * none is refused. A model about to look something up quotes the code it is
+ * asking about, and with one file sent that quote would be given the file's
+ * name. A block that names its file is an edit wherever it arrives.
+ *
+ * One reply is exactly parse().
+ */
+reply gather(const std::vector<std::string>& replies,
+             const std::vector<std::string>& known);
 
 // ---------------------------------------------------------------- the prompt
 
@@ -313,6 +348,12 @@ struct ran {
 struct conversation {
     std::vector<ai::message> turns;   ///< the whole exchange, as it ended
     std::string text;                 ///< the final reply's prose
+
+    /**
+     * Every reply's text, in order, the last of them `text` (#469). An edit
+     * can arrive in any of them -- see gather().
+     */
+    std::vector<std::string> replies;
 
     ending why = ending::answered;
     std::string detail;
@@ -538,7 +579,18 @@ struct result {
      */
     std::size_t from = 0;
     std::size_t to = 0;
+
+    /** The edit's in_reply and of_replies; see origin(). */
+    unsigned int in_reply = 0;
+    unsigned int of_replies = 0;
 };
+
+/**
+ * Where an edit came from, when that is worth saying (#469): `from reply 1
+ * of 2, which also asked for a tool`, for an edit that arrived before the
+ * conversation's last reply, and empty for one that did not.
+ */
+std::string origin(const result& r);
 
 /**
  * What a result touches, for a question or a line of output:

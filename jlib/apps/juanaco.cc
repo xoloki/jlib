@@ -953,7 +953,10 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
             // about to turn 1074 lines into 22.
             e.text = std::string(d.what == jcode::outcome::created ? "create"
                                                                    : "write") +
-                     " " + d.name + "? " + jcode::extent(d);
+                     " " + d.name + "? " + jcode::extent(d) +
+                     // And which reply it came from, when not the last (#469).
+                     (jcode::origin(d).empty() ? std::string()
+                                               : ", " + jcode::origin(d));
 
             r.emit(e);
 

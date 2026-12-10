@@ -69,6 +69,8 @@ calls *within* one exchange; `--attempts` (default 3) bounds write-build-retry
 cycles. A model calling `read_file` forever and a model rewriting the same
 file forever are different failures and one number cannot bound both.
 
+**An edit can arrive in any reply of the inner loop, not only the last** (#469). A reply that asks for a tool is not the last one, and its text used to be kept in the conversation and never read for edits. Measured: asked for hunks, the model sent a correct one for `openai.cc` together with a `search` call, its next and final reply was the line "No matches found for the search query", and the edit was dropped. `gather()` parses every reply now, under the rule `parse()` already keeps inside one: one block per file wins, and it is the last, with the earlier one reported as superseded. Prose revokes nothing, so a final reply saying no change is needed leaves an earlier block standing; the person deciding is told instead, on the question and on the line saying it was written: `write jlib/ai/openai.cc? lines 964-989 of 1074, from reply 1 of 2, which also asked for a tool`. One exception leans toward writing less: in a reply that went on to ask for a tool, a block with no filename of its own is refused, because a model about to look something up quotes the code it is asking about, and with one file sent that quote would be given the file's name.
+
 The outer loop is what makes this a harness rather than a patch generator:
 write the edits, run the named build, feed its failure back, try again
 (#341).
