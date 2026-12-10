@@ -490,7 +490,10 @@ int main(int argc, char** argv) {
                 return confirm(std::string("jcode: ") +
                                (r.what == jcode::outcome::created ? "create"
                                                                   : "write") +
-                               " " + r.name + "? " + jcode::extent(r))
+                               " " + r.name + "? " + jcode::extent(r) +
+                               (jcode::origin(r).empty()
+                                    ? std::string()
+                                    : ", " + jcode::origin(r)))
                     ? jcode::consent::yes : jcode::consent::no;
             };
 

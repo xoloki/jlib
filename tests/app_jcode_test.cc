@@ -1143,6 +1143,237 @@ static void the_envelope_a_model_actually_sends() {
 }
 
 /**
+ * An edit can arrive in any reply, not only the last (#469).
+ *
+ * Measured: asked for hunks, the model sent a correct one for openai.cc *and*
+ * a `search` call in the same reply, and its next and last reply was "No
+ * matches found for the search query." Only the last reply was parsed, so
+ * the edit was dropped.
+ */
+static void an_edit_in_an_earlier_reply() {
+    std::cout << "\nan edit in an earlier reply (#469):\n";
+
+    const std::string fix = hunk("main.cc", "int a = 1;\n", "int a = 2;\n");
+    const std::string prose = "No matches found for the search query.";
+
+    {
+        // **The measured shape.**
+        const jcode::reply r = jcode::gather({ fix, prose }, KNOWN);
+
+        ok("a hunk sent with a tool call, then prose, is still an edit",
+           r.edits.size() == 1 && r.edits[0].name == "main.cc" &&
+               r.edits[0].hunks.size() == 1,
+           std::to_string(r.edits.size()) + " edits");
+
+        ok("  saying it came from reply 1 of 2", r.edits.size() == 1 &&
+           r.edits[0].in_reply == 1 && r.edits[0].of_replies == 2);
+
+        ok("  and the prose after it revokes nothing", r.refusals.empty(),
+           r.refusals.empty() ? "" : r.refusals[0].why);
+    }
+
+    {
+        // **One block per file wins, and it is the last**, across replies as
+        // inside one -- and the earlier one is said, not dropped in silence.
+        const jcode::reply r = jcode::gather(
+            { fix, hunk("main.cc", "int a = 1;\n", "int a = 3;\n") }, KNOWN);
+
+        ok("a later block for the same file supersedes an earlier one",
+           r.edits.size() == 1 && r.edits[0].in_reply == 2 &&
+               r.edits[0].hunks.size() == 1 &&
+               r.edits[0].hunks[0].replace == "int a = 3;\n");
+
+        ok("  and the earlier one is refused as superseded",
+           r.refusals.size() == 1 &&
+               r.refusals[0].why.find("superseded") != std::string::npos &&
+               r.refusals[0].why.find("reply 1 of 2") != std::string::npos,
+           r.refusals.empty() ? "nothing" : r.refusals[0].why);
+    }
+
+    {
+        const jcode::reply r = jcode::gather(
+            { fix, hunk("src/util.cc", "b\n", "c\n") }, KNOWN);
+
+        ok("blocks for different files in different replies are both edits",
+           r.edits.size() == 2 && r.refusals.empty(),
+           std::to_string(r.edits.size()));
+    }
+
+    {
+        // **The exception, on the side of writing less**: a quote of the code
+        // a model is about to look up, with no name of its own, is not taken
+        // from a reply that went on to ask for a tool...
+        const std::vector<std::string> one{ "main.cc" };
+
+        const std::string quote =
+            "Let me look at this first:\n\n```\nint a = 1;\n```\n";
+
+        const jcode::reply r = jcode::gather({ quote, prose }, one);
+
+        ok("a nameless block in a reply that asked for a tool is refused",
+           r.edits.empty() && r.refusals.size() == 1 &&
+               r.refusals[0].why.find("looking up") != std::string::npos,
+           r.refusals.empty() ? std::to_string(r.edits.size()) + " edits"
+                              : r.refusals[0].why);
+
+        // ...and is taken from the last reply, as it always was.
+        const jcode::reply last = jcode::gather({ prose, quote }, one);
+
+        ok("  but taken from the last reply, as before",
+           last.edits.size() == 1 && last.edits[0].name == "main.cc");
+
+        // A name of its own makes it an edit wherever it arrives.
+        const jcode::reply named =
+            jcode::gather({ fence("main.cc", "int a = 2;\n"), prose }, one);
+
+        ok("  and a named block is an edit in any reply",
+           named.edits.size() == 1 && named.edits[0].in_reply == 1);
+    }
+
+    {
+        const jcode::reply r = jcode::gather(
+            { "main.cc\n```\nint a = 1;\n", prose }, KNOWN);
+
+        ok("a refusal from an earlier reply says which reply",
+           !r.refusals.empty() &&
+               r.refusals[0].why.find("in reply 1 of 2: ") == 0,
+           r.refusals.empty() ? "nothing" : r.refusals[0].why);
+    }
+
+    {
+        const jcode::reply r = jcode::gather({ fix }, KNOWN);
+
+        ok("one reply is exactly parse(), with no reply recorded",
+           r.edits.size() == 1 && r.edits[0].in_reply == 0 &&
+               r.edits[0].of_replies == 0);
+    }
+
+    {
+        // **Through the loop**: the measured exchange, scripted. The first
+        // answer is the hunk and a call; the second is the prose.
+        jcode::tool search;
+
+        search.name = "search";
+        search.description = "search";
+        search.parameters = R"({"type":"object","properties":{}})";
+        search.run = [](const std::string&) { return std::string("no matches"); };
+
+        std::size_t n = 0;
+
+        const jcode::exchange model = [&](const std::vector<ai::message>&,
+                                          const std::string&) {
+            oa::answer a;
+
+            if(n++ == 0) {
+                a.content = fix;
+
+                oa::call c;
+
+                c.id = "c1";
+                c.name = "search";
+                c.arguments = "{}";
+
+                a.calls.push_back(c);
+                a.why = oa::finish::tool_calls;
+            }
+            else a.content = prose;
+
+            return a;
+        };
+
+        {
+            std::size_t m = n;
+
+            const jcode::conversation c = jcode::converse(
+                { { "user", "fix it" } }, { search }, model);
+
+            n = m;
+
+            ok("converse() keeps every reply's text, not only the last",
+               c.replies.size() == 2 && c.replies[0] == fix &&
+                   c.replies[1] == prose && c.text == prose,
+               std::to_string(c.replies.size()) + " replies");
+        }
+
+        std::vector<jcode::reply> written;
+
+        const jcode::writer keep = [&written](const jcode::reply& r) {
+            written.push_back(r);
+
+            return !r.edits.empty();
+        };
+
+        const jcode::builder fine = []() {
+            jcode::built b;
+
+            b.passed = true;
+
+            return b;
+        };
+
+        const jcode::attempts got = jcode::until_built(
+            { { "user", "fix it" } }, { search }, model, keep, fine, KNOWN, 3);
+
+        ok("until_built() writes the edit the earlier reply carried",
+           got.why == jcode::settled::built && written.size() == 1 &&
+               written[0].edits.size() == 1,
+           jcode::spell(got.why));
+    }
+
+    {
+        // **And the person deciding is told**: on the question, and on the
+        // line saying it was written.
+        tree t;
+
+        if(t.path.empty()) { ok("a temp tree", false); return; }
+
+        t.put("main.cc", "int a = 1;\n");
+
+        const std::vector<jcode::result> dry =
+            jcode::apply(jcode::gather({ fix, prose }, KNOWN), t.path, true);
+
+        ok("apply() carries which reply an edit came from onto its result",
+           dry.size() == 1 && dry[0].in_reply == 1 && dry[0].of_replies == 2);
+
+        std::vector<std::string> said;
+
+        std::string asked;
+
+        jcode::deliver(jcode::gather({ fix, prose }, KNOWN), t.path,
+                       [&said](const std::string& l) { said.push_back(l); },
+                       [&asked](const jcode::result& r) {
+                           asked = jcode::origin(r);
+
+                           return jcode::consent::yes;
+                       });
+
+        ok("the question says which reply the edit came from",
+           asked == "from reply 1 of 2, which also asked for a tool", asked);
+
+        bool landed = false;
+
+        for(const std::string& l : said)
+            if(l == "written main.cc, 1 to 1 lines, from reply 1 of 2, which "
+                    "also asked for a tool")
+                landed = true;
+
+        ok("  and so does the line saying it was written", landed,
+           said.empty() ? "nothing said" : said.back());
+
+        ok("  and the file holds the edit", read(t, "main.cc") == "int a = 2;\n");
+
+        // An edit from the last reply says nothing extra, as before.
+        jcode::result plain;
+
+        plain.in_reply = 2;
+        plain.of_replies = 2;
+
+        ok("an edit from the last reply has no origin to say",
+           jcode::origin(plain).empty() && jcode::origin(jcode::result()).empty());
+    }
+}
+
+/**
  * The name in the prompt's example is the one a model writes (#465).
  *
  * Measured: shown `path/to/filename.cc` and given one file in a subdirectory,
@@ -2174,6 +2405,7 @@ int main() {
     the_agent_loop();
     the_loop_knows_why_it_stopped();
     what_the_tools_look_like_on_the_wire();
+    an_edit_in_an_earlier_reply();
     the_name_in_the_prompts_example();
     a_blank_line_is_a_line();
     a_part_goes_where_it_belongs();
