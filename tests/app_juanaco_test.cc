@@ -540,6 +540,103 @@ int main() {
     }
 
     {
+        // **The issue's own test** (#461): two dependent prompts, and the
+        // second request carries the first exchange.
+        std::cout << "\na follow-up carries the prompt before it (#461):\n";
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "int main() { return 1; }\n");
+
+        sc.content = tests::listing("hello.cc", "int main() { return 0; }\n");
+
+        const int before = sc.requests;
+
+        tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes",
+                       "hello.cc" }, ROWS, COLS);
+
+        until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+        p.send("/mode whole\r");
+
+        until(p, [](const tests::vt& v) { return v.shows("-- edits whole"); }, 10.0);
+
+        const auto idle_after = [&sc](int n) {
+            return [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            };
+        };
+
+        p.send("make it return zero\r");
+
+        until(p, idle_after(before + 1), 20.0);
+
+        sc.content = "It already returns zero, so there is nothing more to do.";
+
+        p.send("now make sure it compiles\r");
+
+        until(p, idle_after(before + 2), 20.0);
+
+        const std::string second = sc.last_body;
+
+        ok("the second request carries the first prompt's request",
+           second.find("make it return zero") != std::string::npos,
+           second.substr(0, 300));
+
+        ok("  and the first reply's prose", second.find("Here you go.") != std::string::npos);
+
+        ok("  with its edit said, not sent again",
+           second.find("an edit to hello.cc was here, and was written") !=
+               std::string::npos);
+
+        // The file appears once, as it is now -- not again as it was, in
+        // front of the first request, and not again inside the first reply.
+        std::size_t now = 0;
+
+        for(std::size_t at = second.find("int main() { return 0; }");
+            at != std::string::npos;
+            at = second.find("int main() { return 0; }", at + 1))
+            now++;
+
+        ok("  and the file as it is now, once, and as it was, not at all",
+           now == 1 && second.find("return 1;") == std::string::npos,
+           std::to_string(now) + " copies of the new one");
+
+        ok("  with the new request last",
+           second.rfind("now make sure it compiles") > second.find("make it return zero"));
+
+        p.send("/files\r");
+
+        until(p, [](const tests::vt& v) { return v.shows("carried 1 earlier"); }, 10.0);
+
+        // Its own wording, because the note after laying a prompt out says
+        // "and 1 earlier prompt(s), about" too -- which is what an assertion
+        // on that phrase was passing on, with /files saying nothing.
+        ok("/files says how much of the conversation went",
+           shown(p).shows("carried 1 earlier prompt(s), about"), shown(p).dump());
+
+        p.send("/new\r");
+
+        until(p, [](const tests::vt& v) { return v.shows("a fresh conversation"); }, 10.0);
+
+        ok("/new starts a fresh one",
+           shown(p).shows("the 2 earlier prompt(s) will not be sent"), shown(p).dump());
+
+        p.send("one more question\r");
+
+        until(p, idle_after(before + 3), 20.0);
+
+        ok("  and the next request carries none of it",
+           sc.last_body.find("make it return zero") == std::string::npos &&
+               sc.last_body.find("one more question") != std::string::npos);
+
+        p.send("/quit\r");
+
+        ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
         std::cout << "\nwithout --yes, every write is a question:\n";
 
         tests::tree tr;

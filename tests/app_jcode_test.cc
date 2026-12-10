@@ -1143,6 +1143,173 @@ static void the_envelope_a_model_actually_sends() {
 }
 
 /**
+ * One prompt's conversation, carried into the next (#461).
+ *
+ * juanaco laid every prompt out afresh, so a follow-up -- "now handle the
+ * empty case" -- reached the model with no memory of what it had just been
+ * asked. These are the library's half: the conversation as it ended, what of
+ * it is worth keeping, and how much of it fits.
+ */
+static void a_conversation_carries_over() {
+    std::cout << "\na conversation carries over (#461):\n";
+
+    {
+        const jcode::exchange once = [](const std::vector<ai::message>&,
+                                        const std::string&) {
+            oa::answer a;
+
+            a.content = "Nothing to change.";
+
+            return a;
+        };
+
+        const jcode::writer none = [](const jcode::reply&) { return false; };
+        const jcode::builder fine = []() { jcode::built b; b.passed = true; return b; };
+
+        const jcode::attempts got = jcode::until_built(
+            { { "system", "rules" }, { "user", "is it right?" } }, {}, once,
+            none, fine, KNOWN, 3);
+
+        ok("until_built() hands back the conversation as it ended",
+           got.turns.size() == 3 && got.turns[1].content == "is it right?" &&
+               got.turns[2].role == "assistant" &&
+               got.turns[2].content == "Nothing to change.",
+           std::to_string(got.turns.size()) + " turns");
+    }
+
+    // One prompt as it ended: system, the files and request, a reply that
+    // wrote main.cc and asked for a tool, the tool's answer, and a last word.
+    ai::message call;
+
+    call.role = "assistant";
+    call.content = "Here it is.\n\nmain.cc\n```\nint a = 2;\n```\n\nLet me check util.";
+    call.tool_calls.push_back({ "c1", "read_file", R"({"path":"src/util.cc"})" });
+
+    const std::vector<ai::message> ended{
+        { "system", "the rules" },
+        { "user", "main.cc\n```\nint a = 1;\n```\n\nmake a two" },
+        call,
+        { "tool", std::string(500, 'x') },
+        { "assistant", "Done." },
+    };
+
+    {
+        const std::vector<ai::message> kept =
+            jcode::remember(ended, "make a two", { "main.cc" }, KNOWN);
+
+        ok("remember() drops the system turn", kept.size() == 4 &&
+           kept[0].role == "user", std::to_string(kept.size()) + " turns");
+
+        ok("  and the files in front of the request: they are laid out again",
+           kept.size() == 4 && kept[0].content == "make a two",
+           kept.empty() ? "" : kept[0].content);
+
+        const std::string said = kept.size() == 4 ? kept[1].content : "";
+
+        ok("  the reply's prose is kept",
+           said.find("Here it is.") != std::string::npos &&
+               said.find("Let me check util.") != std::string::npos, said);
+
+        ok("  its edit is a line saying it was written, not the file again",
+           said.find("[an edit to main.cc was here, and was written") !=
+                   std::string::npos &&
+               said.find("int a = 2;") == std::string::npos &&
+               said.find("\nmain.cc\n") == std::string::npos,
+           said);
+
+        ok("  the call is kept, so the model sees what it asked for",
+           kept.size() == 4 && kept[1].tool_calls.size() == 1);
+
+        ok("  and its result is a line saying how long it was",
+           kept.size() == 4 && kept[2].role == "tool" &&
+               kept[2].content.find("500 bytes, not repeated") != std::string::npos,
+           kept.size() == 4 ? kept[2].content : "");
+    }
+
+    {
+        const std::vector<ai::message> kept =
+            jcode::remember(ended, "make a two", {}, KNOWN);
+
+        ok("an edit that was not written says so",
+           kept.size() == 4 &&
+               kept[1].content.find("[an edit to main.cc was here, and was not written]") !=
+                   std::string::npos,
+           kept.size() == 4 ? kept[1].content : "");
+    }
+
+    {
+        const std::vector<ai::message> two{
+            { "user", "x" },
+            { "assistant", hunk("main.cc", "a\n", "b\n") + hunk("main.cc", "c\n", "d\n") +
+                           "\nAnd an aside:\n```\nprintf(\"hi\");\n```\n" },
+        };
+
+        const std::vector<ai::message> kept =
+            jcode::remember(two, "x", { "main.cc" }, KNOWN);
+
+        const std::string said = kept.size() == 2 ? kept[1].content : "";
+
+        std::size_t notes = 0;
+
+        for(std::size_t at = said.find("[an edit to main.cc"); at != std::string::npos;
+            at = said.find("[an edit to main.cc", at + 1))
+            notes++;
+
+        ok("two hunks on one file are one line", notes == 1, said);
+
+        ok("  and code that belongs to no file is kept, as prose",
+           said.find("printf(\"hi\");") != std::string::npos, said);
+    }
+
+    {
+        // Three prompts, oldest first; costs of about 10, 1000 and 10 tokens.
+        const std::vector<std::vector<ai::message> > earlier{
+            { { "user", "first" }, { "assistant", std::string(20, 'a') } },
+            { { "user", "second" }, { "assistant", std::string(2800, 'b') } },
+            { { "user", "third" }, { "assistant", std::string(20, 'c') } },
+        };
+
+        std::size_t forgotten = 0, cost = 0;
+
+        const std::vector<ai::message> all = jcode::fit(earlier, 100000, forgotten, cost);
+
+        ok("fit() keeps every prompt that fits, oldest first",
+           all.size() == 6 && forgotten == 0 && all[0].content == "first" &&
+               all[4].content == "third",
+           std::to_string(all.size()));
+
+        const std::vector<ai::message> newest = jcode::fit(earlier, 100, forgotten, cost);
+
+        ok("  the oldest go first, and a newer one too big stops it there",
+           newest.size() == 2 && newest[0].content == "third" && forgotten == 2,
+           std::to_string(newest.size()) + " kept, " + std::to_string(forgotten) +
+               " forgotten");
+
+        ok("  with the cost said", cost > 0 && cost < 100, std::to_string(cost));
+
+        const std::vector<ai::message> none = jcode::fit(earlier, 0, forgotten, cost);
+
+        ok("  and no room is no conversation", none.empty() && forgotten == 3);
+
+        // The big one oldest: counted from the newest, the two small ones
+        // fit and it is the one forgotten. Counted from the oldest -- the
+        // wrong way round -- it would stop at once and keep nothing, which
+        // the data above could not tell apart.
+        const std::vector<std::vector<ai::message> > old_big{
+            earlier[1], earlier[0], earlier[2],
+        };
+
+        const std::vector<ai::message> recent = jcode::fit(old_big, 100, forgotten, cost);
+
+        ok("  an old prompt too big for the room is the one forgotten",
+           recent.size() == 4 && forgotten == 1 && recent[0].content == "first" &&
+               recent[2].content == "third",
+           std::to_string(recent.size()) + " kept, " + std::to_string(forgotten) +
+               " forgotten");
+    }
+}
+
+/**
  * An edit can arrive in any reply, not only the last (#469).
  *
  * Measured: asked for hunks, the model sent a correct one for openai.cc *and*
@@ -2405,6 +2572,7 @@ int main() {
     the_agent_loop();
     the_loop_knows_why_it_stopped();
     what_the_tools_look_like_on_the_wire();
+    a_conversation_carries_over();
     an_edit_in_an_earlier_reply();
     the_name_in_the_prompts_example();
     a_blank_line_is_a_line();

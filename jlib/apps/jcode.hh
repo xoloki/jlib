@@ -497,6 +497,13 @@ struct attempts {
      * the thing #242 is about.
      */
     std::vector<ran> calls;
+
+    /**
+     * The conversation as it ended, system turn first (#461): what a caller
+     * that carries one prompt's exchange into the next keeps -- see
+     * remember(). jcode's own CLI is one prompt and never needed it.
+     */
+    std::vector<ai::message> turns;
 };
 
 /**
@@ -684,7 +691,51 @@ typedef std::function<void(const std::string&)> teller;
  * each and juanaco puts them in the transcript.
  */
 bool deliver(const reply& r, const std::string& root, const teller& say,
-             const asker& ask = asker(), bool dry_run = false);
+             const asker& ask = asker(), bool dry_run = false,
+             std::vector<std::string>* written = 0);
+
+/**
+ * One prompt's conversation, as the next prompt should see it (#461).
+ *
+ * `ended` is until_built()'s `turns`; `request` what the user typed; and
+ * `written` the files deliver() wrote. What comes back has no system turn,
+ * and three things are not repeated, each because it would be a stale copy:
+ *
+ * - **the files laid out in front of the request.** The first user turn
+ *   becomes the request alone; the next prompt lays the files out again, as
+ *   they are by then.
+ * - **the edits.** Each block in a reply becomes a line saying an edit to
+ *   that file was here, and whether it was written. A written file has
+ *   changed since; a refused or declined one would be read as if it had
+ *   not -- and on a whole-file reply the block is the whole file, again.
+ * - **tool results.** A file read two prompts ago is not the file now, and
+ *   reading it again is a call away. The call stays, so the model sees what
+ *   it asked for; its result becomes a line saying how long it was.
+ *
+ * What is kept is everything the model said in prose, and every turn, in
+ * order, so the next reply knows what was asked and what it answered.
+ */
+std::vector<ai::message> remember(const std::vector<ai::message>& ended,
+                                  const std::string& request,
+                                  const std::vector<std::string>& written,
+                                  const std::vector<std::string>& known);
+
+/**
+ * The earlier prompts that fit `budget` tokens, newest kept first (#461).
+ *
+ * Each element of `earlier` is one prompt's remember(), oldest first; what
+ * comes back is those that fit, flattened, still oldest first. **A prompt
+ * goes whole or not at all**: half an exchange is a question with no answer,
+ * or a tool result for a call the model cannot see itself making (#336).
+ * The files come first and get the budget first -- lay_out() has spent its
+ * share before this is asked -- because a model answering from a stale
+ * memory of a file is worse than one that has forgotten the conversation.
+ *
+ * `forgotten` is how many were left out, oldest first, for saying so.
+ */
+std::vector<ai::message> fit(const std::vector<std::vector<ai::message> >& earlier,
+                             std::size_t budget, std::size_t& forgotten,
+                             std::size_t& cost);
 
 }
 }
