@@ -110,6 +110,40 @@ requests, 23 hours, of which about 6% is human — contains:
 | a control character | 33 | `%00` truncation probes: `/%00credentials.xml`, `/%00.env.server` |
 | no Host | 2 | HTTP/1.1 without one |
 | not a request line | 4 | SIP and RTSP scanners: `OPTIONS sip:nm SIP/2.0` |
+| nowhere to redirect to | 6 † | `GET / HTTP/1.0` with no Host (2), `PRI * HTTP/2.0` (4) |
+
+† from a later and much quieter day — 7,809 requests where the day above had
+8,394 of a far more aggressive mix — because this refusal did not exist when
+the first was logged. The two counts are not comparable; the categories above
+were all zero in the second window.
+
+**The last one is a refusal that used to be a response.** A plaintext listener
+marked `redirect` serves nothing by configuration, and a request carrying no
+authority cannot be redirected either: there is no host to build a `Location`
+from, and guessing one is worse than not redirecting, since a `Location`
+naming the wrong host sends the client somewhere real and wrong.
+
+So it was *served* — the default root, over cleartext, from the listener whose
+whole purpose is to send everything to TLS. Worse, serving meant it reached
+`protect()`, and a guarded path answered a missing credential with
+`401 WWW-Authenticate: Basic realm="..."`. The server asked for a password in
+the clear, on port 80, which is the one thing placing the redirect before the
+guard exists to prevent (#388).
+
+**426 rather than 400**, because the request is not malformed: HTTP/1.0 does
+not require a `Host`, so a client sending none is obeying its own version of
+the protocol. What is wrong is the protocol, and that is what 426 says. It
+carries `Upgrade: TLS/1.0, HTTP/1.1` and `Connection: Upgrade, close`, which
+RFC 9110 15.5.22 and 7.8 require — and which no client acts on, since RFC
+2817's in-band TLS upgrade was never implemented by a browser. The refusal is
+the point; the field is what makes the refusal say something true.
+
+The `PRI * HTTP/2.0` rows are the HTTP/2 connection preface, from clients
+assuming h2 without negotiating it — this server never advertises it in ALPN.
+They answered 405 before, with an `Allow` listing GET and HEAD, which invited
+a retry that makes no sense for a protocol preface. An h2 preface has no
+authority either, so it fell into the same refusal and gets the more accurate
+answer by accident.
 
 **The `%00` probes are the attack the NUL check exists for.** Everything above
 `path_of` works on `std::string`, which holds a NUL happily; every filesystem
