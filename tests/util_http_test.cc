@@ -703,6 +703,100 @@ static void a_request_head_reads_the_same_way() {
     ok("and a target that is not one",
        refused_request("GET not a target HTTP/1.1\r\n\r\n"));
 
+    // **#343: the refusal was right and the attribution was wrong.**
+    //
+    // Every line here is correctly refused both before and after, so a test
+    // that only checked `refused_request` passed against the bug. What is
+    // asserted is *which part* the message blames -- which is the whole of
+    // the issue, since an operator reading "not a request line" about a line
+    // that plainly is one goes looking for a broken parser.
+    {
+        struct {
+            const char* what;
+            const char* line;
+            const char* says;
+        } cases[] = {
+            // RFC 3986 2.2 reserves the brackets and 3.2.2 permits them only
+            // in an IP-literal host, so these targets are invalid and the
+            // refusal stays. Both are real lines from the production log.
+            { "a bracketed path names the target",
+              "GET /[locale]/* HTTP/1.1", "an invalid request target" },
+            { "and so does a templating placeholder",
+              "GET /build/_app/immutable/entry/app%2e[hash]%2ejs HTTP/1.1",
+              "an invalid request target" },
+            { "a bad version names the version",
+              "GET /x HTTP/9", "an invalid HTTP version" },
+
+            // The counter-example #343 itself gives: two spaces and no
+            // target, where the old message is exactly right and must stay.
+            // An earlier draft of the fix reported `an invalid request
+            // target: ""` here, which is both less true and sillier -- caught
+            // because the issue named the line.
+            { "a line with no target keeps the old message",
+              "SSTP_DUPLEX_POST  HTTP/1.0", "not a request line" },
+            { "and so does something with no shape at all",
+              "garbage", "not a request line" },
+
+            // Beyond what #343 asked for. Seen in production as
+            // `not a request line: "\x16\x03\x01`, which is true and tells
+            // an operator nothing: it is a TLS ClientHello -- content type 22,
+            // version 3.1 -- so somebody spoke HTTPS to the cleartext port.
+            { "a TLS ClientHello is named rather than called a bad line",
+              "\x16\x03\x01\x00\xf4\x01", "a TLS handshake on a cleartext port" },
+        };
+
+        for(std::size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            const std::string said =
+                why_refused_request(std::string(cases[i].line) +
+                                    "\r\nHost: a\r\n\r\n");
+
+            ok(std::string("  #343 ") + cases[i].what,
+               said.find(cases[i].says) != std::string::npos, said);
+        }
+    }
+
+    // **#361: the status travels with the error**, so a caller does not have
+    // to recover it from the message text -- the reason #438 settled one
+    // layer down. 400 for a bad request; 431 and 413 for a message that is
+    // well formed and larger than will be read.
+    {
+        int status = 0;
+
+        try { http::parse_request_head("garbage\r\n\r\n"); }
+        catch(const http::error& e) { status = e.status(); }
+
+        ok("  #361 an ordinary refusal is 400", status == 400,
+           std::to_string(status));
+
+        // A head that does not end inside the cap. Not malformed: longer than
+        // this server will read, which RFC 9110 15.5.32 has a code for.
+        status = 0;
+
+        std::istringstream big("GET / HTTP/1.1\r\nX: " +
+                               std::string(200, 'y') + "\r\n\r\n");
+
+        try { http::read_request_head(big, 64); }
+        catch(const http::error& e) { status = e.status(); }
+
+        ok("  #361 an over-cap head is 431, not 400", status == 431,
+           std::to_string(status));
+
+        // And a body larger than the cap: 413, which is the one a client can
+        // act on -- it means "the same request, smaller".
+        status = 0;
+
+        std::istringstream body("hello world");
+        http::Request q =
+            http::parse_request_head("POST / HTTP/1.1\r\nHost: a\r\n"
+                                     "Content-Length: 11\r\n\r\n");
+
+        try { http::read_body(body, q.body_framing(), q.content_length(), 4); }
+        catch(const http::error& e) { status = e.status(); }
+
+        ok("  #361 an over-cap body is 413, not 400", status == 413,
+           std::to_string(status));
+    }
+
     // Off a stream, which is how a server gets one.
     std::istringstream is("GET /x HTTP/1.1\r\nHost: y\r\n\r\nleftovers");
 
