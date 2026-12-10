@@ -314,6 +314,19 @@ struct state {
     std::size_t estimate = 0;
     bool laid_out = false;
 
+    /**
+     * Every earlier prompt of this conversation, oldest first, each as
+     * jcode::remember() left it (#461). Owned by the UI thread, like the rest
+     * of `state`; a job takes a copy, and the turns it adds come back as
+     * news::remember. `/new` empties it.
+     */
+    std::vector<std::vector<ai::message> > conversation;
+
+    // What the last request carried of it, for /files.
+    std::size_t carried = 0;
+    std::size_t forgotten = 0;
+    std::size_t carried_cost = 0;
+
     // The last request's consumption, for /stats, against `rounds` and
     // `attempts` above, which are the bounds.
     unsigned int rounds_used = 0;
@@ -444,7 +457,8 @@ enum class news {
     ask,       ///< a write question; the worker is now blocked on the answer
     layout,    ///< what lay_out() decided, for /files
     tally,     ///< rounds and attempts consumed, at the end of a request
-    models     ///< what the server lists, or why it would not
+    models,    ///< what the server lists, or why it would not
+    remember   ///< this prompt's turns, for the next one (#461)
 };
 
 struct event {
@@ -463,6 +477,12 @@ struct event {
     std::vector<std::string> sent;
     std::vector<std::string> dropped;
     std::size_t estimate = 0;
+    std::size_t carried = 0;
+    std::size_t forgotten = 0;
+    std::size_t carried_cost = 0;
+
+    // news::remember
+    std::vector<ai::message> turns;
 
     // news::tally
     unsigned int rounds = 0;
@@ -593,6 +613,9 @@ struct job {
 
     std::string request;
     std::vector<std::string> names;
+
+    /** The conversation so far, as of the moment this was sent (#461). */
+    std::vector<std::vector<ai::message> > earlier;
 };
 
 job compose(const options& o, const state& s, const std::string& request) {
@@ -623,6 +646,7 @@ job compose(const options& o, const state& s, const std::string& request) {
 
     j.request = request;
     j.names = o.names;
+    j.earlier = s.conversation;
 
     return j;
 }
@@ -714,6 +738,22 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
     for(const std::string& d : plan.dropped) say(kind::note, "left out " + d);
 
+    // **The conversation so far, in what the files left of the budget**
+    // (#461). Files first: a model answering from a stale memory of a file
+    // is worse than one that has forgotten what it was told before. See
+    // jcode::fit() for why a prompt goes whole or not at all.
+    std::size_t forgotten = 0, carried_cost = 0;
+
+    const std::vector<ai::message> earlier =
+        jcode::fit(j.earlier,
+                   j.context > plan.estimate ? j.context - plan.estimate : 0,
+                   forgotten, carried_cost);
+
+    if(forgotten)
+        say(kind::note, "left out the " + std::to_string(forgotten) +
+                        " oldest earlier prompt(s): no room for them after "
+                        "the files");
+
     // **What the model will actually see, for /files.** lay_out() decides it
     // and records why, and none of that was visible after the one line
     // above scrolled away -- which is the question you most want answered
@@ -725,6 +765,9 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         e.sent = plan.sent;
         e.dropped = plan.dropped;
         e.estimate = plan.estimate;
+        e.carried = j.earlier.size() - forgotten;
+        e.forgotten = forgotten;
+        e.carried_cost = carried_cost;
 
         r.emit(e);
     }
@@ -734,7 +777,12 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     say(kind::note, std::to_string(plan.sent.size()) + " of " +
                     std::to_string(files.size()) + " file(s), about " +
                     std::to_string(plan.estimate) + " tokens of " +
-                    std::to_string(j.context));
+                    std::to_string(j.context) +
+                    (j.earlier.size() > forgotten
+                         ? ", and " + std::to_string(j.earlier.size() - forgotten) +
+                               " earlier prompt(s), about " +
+                               std::to_string(carried_cost) + " more"
+                         : std::string()));
 
     const util::URL base(j.url);
     const util::URL target(j.url + "/chat/completions");
@@ -963,8 +1011,12 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
             return confirm.wait();
         };
 
+    // What reached the disk, across every attempt: remember() says which of
+    // the edits in this prompt's replies were written.
+    std::vector<std::string> written;
+
     const jcode::writer put = [&](const jcode::reply& parsed) -> bool {
-        return jcode::deliver(parsed, j.root, tell, ask);
+        return jcode::deliver(parsed, j.root, tell, ask, false, &written);
     };
 
     // **Without a build command there is nothing to iterate against**, so one
@@ -988,14 +1040,45 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         return b;
     };
 
+    // System, then the conversation so far, then this prompt's files and
+    // request -- so the files as they are now sit next to the question about
+    // them, and the turns alternate the way every chat template expects.
     std::vector<ai::message> opening;
 
-    for(const std::pair<std::string, std::string>& t : plan.turns)
-        opening.push_back({ t.first, t.second });
+    opening.push_back({ plan.turns.front().first, plan.turns.front().second });
+
+    opening.insert(opening.end(), earlier.begin(), earlier.end());
+
+    for(std::size_t k = 1; k < plan.turns.size(); k++)
+        opening.push_back({ plan.turns[k].first, plan.turns[k].second });
 
     const jcode::attempts done =
         jcode::until_built(opening, tools, once, put, check, plan.sent,
                            j.attempts, j.rounds);
+
+    // **This prompt, for the next one** (#461): from its own user turn on,
+    // the earlier ones being already kept. Only when the model answered at
+    // least once -- a question with no reply would sit in front of the next
+    // one as a second question, and the transcript already shows it.
+    if(done.turns.size() >= opening.size()) {
+        const std::vector<ai::message> mine(
+            done.turns.begin() + std::ptrdiff_t(opening.size() - 1),
+            done.turns.end());
+
+        bool answered = false;
+
+        for(const ai::message& m : mine)
+            if(m.role == "assistant") answered = true;
+
+        if(answered) {
+            event e;
+
+            e.n = news::remember;
+            e.turns = jcode::remember(mine, j.request, written, plan.sent);
+
+            r.emit(e);
+        }
+    }
 
     {
         event e;
@@ -1033,11 +1116,11 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                         "to was left alone");
     }
     else if(!r.wanted()) {
-        // **"and so is the conversation" used to end this line, and was
-        // false.** The reply is kept, in the transcript; but each prompt is
-        // laid out afresh, with no earlier turn in it, so there was never a
-        // conversation to keep. #461 is the thing itself.
-        say(kind::note, "cancelled -- the reply so far is kept");
+        // **What is kept, exactly** (#461): the transcript keeps everything
+        // that arrived; the conversation keeps every round the model
+        // finished, and not the one cut off.
+        say(kind::note, "cancelled -- the reply so far is kept here, and the "
+                        "next prompt carries every round that finished");
     }
     else if(done.why == jcode::settled::built) {
         if(!j.build.empty()) say(kind::note, "and `" + j.build + "` passes");
@@ -1492,10 +1575,11 @@ const char* HELP[] = {
     "/model           what the server offers, or /model NAME to choose",
     "/stats           tokens, context against the model's ceiling, rounds, attempts",
     "/files           what the last request put in front of the model, and why",
+    "/new             start a fresh conversation: earlier prompts are not sent",
     "",
     "A prompt that starts with a slash is written //like-this.",
     "Enter sends; Ctrl-J adds a line without sending; Ctrl-U clears it.",
-    "Escape stops a reply, and keeps the conversation.",
+    "Each prompt carries the ones before it; Escape stops a reply and keeps them.",
     "Anything else is sent to the model.",
     "At a write question: y writes it, n leaves it, Escape leaves it and the rest.",
     0
@@ -1717,6 +1801,37 @@ bool command(const std::string& line, state& s, transcript& t,
         if(s.dropped.empty())
             t.add(kind::note, "  nothing was left out");
 
+        // And the conversation, which competes with the files for the same
+        // budget and loses to them by design (#461).
+        if(s.carried || s.forgotten)
+            t.add(kind::note, "  carried " + std::to_string(s.carried) +
+                              " earlier prompt(s), about " +
+                              std::to_string(s.carried_cost) + " tokens" +
+                              (s.forgotten ? "; the " + std::to_string(s.forgotten) +
+                                                 " oldest did not fit"
+                                           : std::string()));
+
+        return true;
+    }
+
+    if(c == "new") {
+        // Not while a reply is coming: its turns would arrive after the
+        // conversation was emptied and start the new one off.
+        if(s.working) {
+            t.add(kind::note, "a reply is still coming -- wait for it, or "
+                              "Escape it, and then /new");
+
+            return true;
+        }
+
+        const std::size_t had = s.conversation.size();
+
+        s.conversation.clear();
+
+        t.add(kind::note, "a fresh conversation: the " + std::to_string(had) +
+                          " earlier prompt(s) will not be sent; the files are "
+                          "read afresh either way");
+
         return true;
     }
 
@@ -1789,6 +1904,14 @@ void absorb(const event& e, state& s, transcript& t) {
         s.dropped = e.dropped;
         s.estimate = e.estimate;
         s.laid_out = true;
+        s.carried = e.carried;
+        s.forgotten = e.forgotten;
+        s.carried_cost = e.carried_cost;
+
+        return;
+
+    case news::remember:
+        s.conversation.push_back(e.turns);
 
         return;
 

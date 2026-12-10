@@ -104,7 +104,18 @@ Two more hazards were found by thinking about the keyboard rather than in the de
 
 It stops a reply. Returning false from the body sink abandons the response and closes the socket, and a closed socket is what jserve notices — in `peer_gone()` between tokens and, since #402, during prefill — so Escape frees the server's model rather than merely stopping the rendering. What had arrived stays in the transcript.
 
-**What the design said next was wrong.** It said Escape stops a reply *without ending the conversation, because the turns so far are the context for the next prompt*. juanaco has never carried turns between prompts: each one is laid out afresh, from the system prompt, the files as they are on disk now, and the new request. A follow-up reaches the model with no memory of the exchange before it. That is #461, and the design question in it is real — replaying earlier turns means replaying them against files the edits have since changed.
+**What the design said next was wrong until #461.** It said Escape stops a reply *without ending the conversation, because the turns so far are the context for the next prompt* — and every prompt was laid out afresh, so there was no conversation to keep. Now there is, and an Escape keeps every round the model finished; the round it cut off stays in the transcript and is not sent.
+
+## A conversation, and the files as they are now
+
+Each prompt carries the ones before it (#461). The design question was real: replaying earlier turns means replaying them against files the edits have since changed. juanaco answers it the way aider does, with one addition:
+
+- **The files are laid out fresh every prompt**, as they are on disk now, next to the new request — so the model always sees its own edits, written.
+- **The earlier turns go between the system prompt and that request**, in order, so a follow-up knows what it was asked and what it answered.
+- **What would be a stale copy is not replayed.** An earlier request goes without the files that were in front of it. An edit block in an earlier reply becomes a line — `[an edit to hello.cc was here, and was written; it is not repeated, because the file has changed since]`, or `was not written` — which on a whole-file reply is also most of its size. An earlier tool result becomes a line saying how long it was: a file read two prompts ago is not the file now, and reading it again is a call away. The prose is all kept.
+- **Files get the budget first**, then the newest earlier prompts, each whole or not at all; the oldest go first, and the transcript and `/files` say how many. A model answering from a stale memory of a file is worse than one that has forgotten the conversation.
+
+`/new` starts a fresh conversation. A prompt the model never answered — cancelled before its first round finished — is not kept, because it would sit in front of the next one as a second question; the transcript already shows it. The pieces are `jcode::remember()` and `jcode::fit()`, and `until_built()` now hands back the conversation as it ended; jcode's own CLI is one prompt and does not use them.
 
 **And it cannot land instantly during prefill.** The sink is where cancellation is noticed, and the sink is not called until something arrives — so an Escape in the silent stretch is recorded, the status line says `cancelling`, a note says it takes effect at the first token, and it does. #451's prefill chunk would close the gap, and is the same addition that would give the clock something real to show.
 
@@ -127,7 +138,8 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | --- | --- |
 | `/model` | what the server lists, each with its context, the one in use marked; `/model NAME` chooses, and a name the server does not list is refused on the spot |
 | `/stats` | tokens in and out across the session, **context used against the model's ceiling**, the layout budget, and the last request's rounds, attempts and seconds |
-| `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget |
+| `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget — and how many earlier prompts went with it |
+| `/new` | a fresh conversation: earlier prompts are no longer sent |
 | `/mode` | edit format (`whole` or `hunks`), build on or off, rounds, attempts |
 | `/help`, `/quit` | |
 
@@ -170,7 +182,7 @@ Prefill is superlinear — doubling the prompt roughly triples the wait — and 
 
 There is no progress bar, deliberately. Prefill is superlinear and machine-dependent, so a client-side estimate would be fabricated, and a fabricated bar is worse than a counter that is merely unhelpful.
 
-**That a follow-up remembers.** Each prompt is a fresh conversation (#461).
+**That replaying a conversation helps a small model in general.** Measured once, small: two dependent follow-ups against Qwen2.5-Coder-7B through jserve, each with the conversation and with `/new` before it. "Do the same for product()", after "in sum(), skip negative numbers", and "now do that in average() too", after a rename in count(). With the conversation it did what was meant both times. Without it, it changed nothing in one case and made an unrelated change in the other. Two cases on small files is a direction, not a rate.
 
 **That any endpoint but jserve works.** v1 points at jserve only. An arbitrary OpenAI-compatible endpoint brings key handling and rate limits, and `context_length` and the usage chunk's shape are jserve's to promise; `--url` exists, so this is a scope decision rather than a missing mechanism.
 

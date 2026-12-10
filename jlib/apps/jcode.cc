@@ -689,6 +689,11 @@ attempts until_built(std::vector<ai::message> turns,
 
         out.calls.insert(out.calls.end(), talk.calls.begin(), talk.calls.end());
 
+        // Whichever way this attempt ends, it is the conversation so far
+        // (#461) -- the build's complaint is added below only when it is
+        // about to be sent.
+        out.turns = talk.turns;
+
         if(talk.why != ending::answered) {
             out.why = settled::failed;
             out.detail = std::string(spell(talk.why)) +
@@ -1464,6 +1469,186 @@ reply gather(const std::vector<std::string>& replies,
 
 namespace {
 
+/**
+ * A reply with its edit blocks replaced by a line saying what each was --
+ * see remember(). What counts as an edit is what parse() counts: in a reply
+ * with search/replace blocks those, and its fences are prose; otherwise its
+ * fences. A block's name is the line before it, cleaned, or the block's
+ * before it, or the only file sent.
+ */
+std::string elide(const std::string& text,
+                  const std::vector<std::string>& written,
+                  const std::vector<std::string>& known)
+{
+    std::vector<std::string> lines;
+
+    {
+        std::istringstream in(text);
+        std::string line;
+
+        while(std::getline(in, line)) lines.push_back(line);
+    }
+
+    // **One format or the other, as parse() reads it.** A fence in a reply
+    // that has hunks is an aside -- and taking it for an edit would give it
+    // the hunk's file and replace the aside with a line about that file.
+    bool hunks = false;
+
+    for(const std::string& l : lines)
+        if(util::trim(l).compare(0, 7, "<<<<<<<") == 0) hunks = true;
+
+    std::vector<std::string> kept;
+
+    std::string last;
+
+    for(std::size_t i = 0; i < lines.size();) {
+        std::string info;
+
+        const bool hunk = util::trim(lines[i]).compare(0, 7, "<<<<<<<") == 0;
+        const bool fence = !hunks && fenced(lines[i], info);
+
+        if(!hunk && !fence) { kept.push_back(lines[i++]); continue; }
+
+        std::size_t end = i + 1;
+
+        if(hunk)
+            while(end < lines.size() &&
+                  util::trim(lines[end]).compare(0, 7, ">>>>>>>") != 0)
+                end++;
+        else
+            while(end < lines.size() && !fenced(lines[end], info)) end++;
+
+        // A block that never closed was not an edit, and is kept as it came.
+        if(end >= lines.size()) {
+            while(i < lines.size()) kept.push_back(lines[i++]);
+
+            break;
+        }
+
+        std::size_t at = kept.size();
+
+        while(at > 0 && util::trim(kept[at - 1]).empty()) at--;
+
+        std::vector<std::string> why;
+
+        std::string name = at > 0 ? clean(kept[at - 1], known, why)
+                                  : std::string();
+
+        const bool named = !name.empty();
+
+        if(!named) name = !last.empty() ? last
+                        : known.size() == 1 ? known[0] : std::string();
+
+        if(name.empty()) {
+            // Code with no file to belong to is an illustration, and prose.
+            for(; i <= end; i++) kept.push_back(lines[i]);
+
+            continue;
+        }
+
+        if(named) kept.erase(kept.begin() + std::ptrdiff_t(at - 1), kept.end());
+
+        const bool wrote =
+            std::find(written.begin(), written.end(), name) != written.end();
+
+        const std::string note =
+            "[an edit to " + name + " was here" +
+            (wrote ? ", and was written; it is not repeated, because the file "
+                     "has changed since]"
+                   : ", and was not written]");
+
+        // Three hunks on one file are one edit, said once.
+        if(kept.empty() || kept.back() != note) kept.push_back(note);
+
+        last = name;
+        i = end + 1;
+    }
+
+    std::string out;
+
+    for(std::size_t k = 0; k < kept.size(); k++)
+        out += kept[k] + (k + 1 < kept.size() ? "\n" : "");
+
+    return out;
+}
+
+/** What a turn costs to send, by the same estimate as everything else. */
+std::size_t cost_of(const ai::message& m) {
+    std::size_t c = estimate_tokens(m.content) + 4;   // the role's markup
+
+    for(const auto& t : m.tool_calls)
+        c += estimate_tokens(t.name) + estimate_tokens(t.arguments);
+
+    return c;
+}
+
+}
+
+std::vector<ai::message> remember(const std::vector<ai::message>& ended,
+                                  const std::string& request,
+                                  const std::vector<std::string>& written,
+                                  const std::vector<std::string>& known)
+{
+    std::vector<ai::message> out;
+
+    bool first = true;
+
+    for(const ai::message& m : ended) {
+        if(m.role == "system") continue;
+
+        ai::message k = m;
+
+        if(m.role == "user" && first) {
+            k.content = request;
+            first = false;
+        }
+        else if(m.role == "assistant")
+            k.content = elide(m.content, written, known);
+        else if(m.role == "tool")
+            k.content = "[an earlier result of " +
+                        std::to_string(m.content.size()) +
+                        " bytes, not repeated: call again for it as it is now]";
+
+        out.push_back(k);
+    }
+
+    return out;
+}
+
+std::vector<ai::message> fit(const std::vector<std::vector<ai::message> >& earlier,
+                             std::size_t budget, std::size_t& forgotten,
+                             std::size_t& cost)
+{
+    cost = 0;
+
+    std::size_t keep = 0;
+
+    // Newest first, and stopping at the first that does not fit: keeping an
+    // older prompt past a newer one that was dropped would hand the model a
+    // conversation with a hole in the middle of it.
+    for(std::size_t k = earlier.size(); k > 0; k--) {
+        std::size_t one = 0;
+
+        for(const ai::message& m : earlier[k - 1]) one += cost_of(m);
+
+        if(cost + one > budget) break;
+
+        cost += one;
+        keep++;
+    }
+
+    forgotten = earlier.size() - keep;
+
+    std::vector<ai::message> out;
+
+    for(std::size_t k = forgotten; k < earlier.size(); k++)
+        out.insert(out.end(), earlier[k].begin(), earlier[k].end());
+
+    return out;
+}
+
+namespace {
+
 /** The resolved directory a name lands in, or empty if it cannot be had. */
 std::string parent_of(const std::string& root, const std::string& name) {
     const std::string full = root + "/" + name;
@@ -2207,7 +2392,7 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
 }
 
 bool deliver(const reply& r, const std::string& root, const teller& say,
-             const asker& ask, bool dry_run)
+             const asker& ask, bool dry_run, std::vector<std::string>* written)
 {
     for(const std::string& g : r.guesses()) say("guessed: " + g);
 
@@ -2288,6 +2473,8 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
         // shows it even under --yes, where nobody was asked (#464).
         const bool landed = w.what == outcome::written ||
                             w.what == outcome::created;
+
+        if(landed && written) written->push_back(w.name);
 
         say(std::string(spell(w.what)) + " " + w.name +
             (landed ? ", " + extent(w) : std::string()) +
