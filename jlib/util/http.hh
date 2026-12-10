@@ -67,11 +67,39 @@ namespace http {
 
 class error : public std::exception {
 public:
-    error(const std::string& msg = "") { m_msg = "http error: " + msg; }
+    /**
+     * @param msg    the diagnosis, for the operator
+     * @param status what a server should answer, for the client
+     *
+     * **The status travels with the fact.** 400 is the default and is right
+     * for the great majority of these -- a message this layer cannot read is
+     * a bad request. Two cases are not bad requests at all, and RFC 9110 has
+     * a code for each: a head over the cap is 431 and a body over it is 413
+     * (#361). Those are well-formed messages that are larger than this server
+     * will read, which calls for a different response from whatever sent
+     * them: 413 in particular means "the same request, smaller", where 400
+     * means "that was nonsense".
+     *
+     * Carried on the exception rather than recovered by the server from the
+     * message text, for the reason #438 settled one layer down: the thrower
+     * knows, and reconstructing it downstream from a string is how a rule
+     * comes to miss by one word.
+     */
+    error(const std::string& msg = "", int status = 400)
+        : m_status(status)
+    {
+        m_msg = "http error: " + msg;
+    }
+
     virtual ~error() {}
     virtual const char* what() const noexcept { return m_msg.c_str(); }
+
+    /** What a server should answer. 400 unless the thrower said otherwise. */
+    int status() const { return m_status; }
+
 protected:
     std::string m_msg;
+    int m_status = 400;
 };
 
 /**

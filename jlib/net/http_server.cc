@@ -1908,7 +1908,30 @@ bool server::path_of(const std::string& target, std::string& path,
         encoded = "/";
     }
     else if(encoded[0] != '/') {
-        why = "a request target that is not an absolute path\n";
+        // **Name the form when it is one** (#360's message half). RFC 9112
+        // 3.2 gives a request-target four forms and this server implements
+        // two: origin-form and absolute-form. The other two are valid HTTP
+        // and simply not implemented here, so "not an absolute path" tells an
+        // operator what the target is *not* rather than what arrived.
+        //
+        // Production had `CONNECT azenv.nethttp:443` from a proxy probe
+        // refused as "not an absolute path". The target is a perfectly good
+        // authority-form; what is true is that this server is not a proxy.
+        // Against `target`, not `encoded`: the latter is what parse_reference
+        // made of the path, and for `azenv.net:443` that is "443" -- which is
+        // indeed not an absolute path, and says nothing about the form the
+        // client actually sent.
+        if(util::http::grammar().at("authority-form").try_parse(target)) {
+            why = "an authority-form request target, which is only for "
+                  "CONNECT and this server is not a proxy\n";
+        }
+        else if(util::http::grammar().at("asterisk-form").try_parse(target)) {
+            why = "an asterisk-form request target, which this server does "
+                  "not implement\n";
+        }
+        else {
+            why = "a request target that is not an absolute path\n";
+        }
 
         return false;
     }
@@ -2630,7 +2653,13 @@ void server::serve(sys::socketstream& s, const sys::peer& from) {
     catch(util::http::error& e) {
         // A message this cannot read at all.  Answer, so a client learns
         // something rather than seeing a bare close, and stop.
-        r.status(400).type("text/plain").body(UNFRAMABLE);
+        //
+        // The status comes off the exception rather than being 400 always
+        // (#361): a head over the cap is 431 and a body over it is 413, which
+        // are not bad requests but well-formed ones larger than this server
+        // will read. The body stays generic either way -- the diagnosis is
+        // the operator's, below.
+        r.status(e.status()).type("text/plain").body(UNFRAMABLE);
 
         // The diagnosis goes to the operator instead of to the client, which
         // is the only reason withholding it from the client costs nothing.
@@ -3321,6 +3350,12 @@ sys::task<bool> server::serve_request_async(sys::server::connection& c,
     // reads more directly and is not available here.
     std::string bad;
 
+    // Separate from `bad`, because three different cases set that string and
+    // only the unreadable-message one has a status of its own (#361). The
+    // other two -- a bad target, a bad authority -- are bad requests and stay
+    // 400 by this default.
+    int bad_status = 400;
+
     try {
         // Phase one: nothing has arrived yet, so this is silence rather than a
         // slow request, and which silence it is depends on whether this
@@ -3409,7 +3444,13 @@ sys::task<bool> server::serve_request_async(sys::server::connection& c,
     catch(util::http::error& e) {
         // A message this cannot read at all.  Answer, so a client learns
         // something rather than seeing a bare close, and stop.
+        //
+        // 431 for a head over the cap and 413 for a body over it, carried on
+        // the exception (#361). Both are well-formed messages larger than
+        // this server will read, which is a different thing to tell a client
+        // than "that was nonsense" -- 413 means "the same request, smaller".
         bad = UNFRAMABLE;
+        bad_status = e.status();
 
         m_transport->report(e, from);
     }
@@ -3454,7 +3495,7 @@ sys::task<bool> server::serve_request_async(sys::server::connection& c,
     if(!bad.empty()) {
         response r;
 
-        r.status(400).type("text/plain").body(bad);
+        r.status(bad_status).type("text/plain").body(bad);
 
         co_await out.send(r);
 

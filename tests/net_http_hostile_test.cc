@@ -1401,6 +1401,19 @@ static void the_two_pipelines_answer_alike(const tree& t) {
     all.push_back(limits[0]);
     all.push_back(limits[1]);
 
+    // **#360's message half.** A proxy probe, which production sent as
+    // `CONNECT azenv.nethttp:443` and which was refused as "a request target
+    // that is not an absolute path". The target is a valid authority-form;
+    // what is true is that this server is not a proxy. Refusing stays right
+    // either way -- what is asserted below is what the operator is told.
+    const probe proxy = {
+        "a CONNECT proxy probe",
+        "CONNECT azenv.net:443 HTTP/1.1\r\nHost: azenv.net\r\n"
+        "Connection: close\r\n\r\n"
+    };
+
+    all.push_back(proxy);
+
     for(std::size_t i = 0; i < all.size(); i++) {
         from_blocking.clear();
         from_async.clear();
@@ -1413,6 +1426,36 @@ static void the_two_pipelines_answer_alike(const tree& t) {
 
         ok(std::string("  ") + all[i].why + ": same status",
            sa == sb, std::to_string(sa) + " vs " + std::to_string(sb));
+
+        // **The right status, not merely the same one** (#361). Agreement
+        // between the pipelines was all this asserted, and both answered 400
+        // for a message that is well formed and simply too big. RFC 9110 has
+        // a code for each, and 413 is the one a client can act on: it means
+        // "the same request, smaller".
+        const std::string which = all[i].why;
+
+        if(which == "a head over the cap") {
+            ok("  #361 an over-cap head is 431 on both pipelines",
+               sa == 431 && sb == 431,
+               std::to_string(sa) + " vs " + std::to_string(sb));
+        }
+        else if(which == "a body over the cap") {
+            ok("  #361 an over-cap body is 413 on both pipelines",
+               sa == 413 && sb == 413,
+               std::to_string(sa) + " vs " + std::to_string(sb));
+        }
+        else if(which == "a CONNECT proxy probe") {
+            // Still refused, and still 400 -- authority-form is valid HTTP
+            // that this server does not implement, which is a bad request
+            // here. Only the diagnosis changes.
+            ok("  #360 a proxy probe is still refused 400",
+               sa == 400 && sb == 400,
+               std::to_string(sa) + " vs " + std::to_string(sb));
+
+            ok("  #360 and the operator is told it is authority-form",
+               from_blocking.reason.find("authority-form") != std::string::npos,
+               from_blocking.reason);
+        }
 
         // The record an operator is shown, which can differ while the client
         // sees the same thing -- which is exactly what #330 was.

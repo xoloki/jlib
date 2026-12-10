@@ -133,8 +133,10 @@ bool head_complete(const std::string& head) {
 /** The cap, which both read the same way. */
 void refuse_if_too_long(const std::string& head, std::size_t cap) {
     if(head.size() > cap) {
+        // 431, not 400: the head is not malformed, it is longer than this
+        // server will read, and RFC 9110 15.5.32 has a code that says so.
         throw error("no end to the message head within " +
-                    std::to_string(cap) + " octets");
+                    std::to_string(cap) + " octets", 431);
     }
 }
 
@@ -484,6 +486,82 @@ bool persistent(const Request& q) {
     return !connection_close(q.fields());
 }
 
+namespace {
+
+/**
+ * Why a request line did not parse, naming the part that failed.
+ *
+ * Returns "" when the line genuinely does not have the shape of a request
+ * line, which is when "not a request line" is the right thing to say.
+ *
+ * **The refusal was always right; the attribution was wrong** (#343). A path
+ * with a bare `[` is not a valid URI reference -- RFC 3986 2.2 makes the
+ * brackets reserved and 3.2.2 permits them only in an IP-literal host -- so
+ * refusing `GET /[locale]/* HTTP/1.1` is correct. But the grammar matched far
+ * enough to yield a method, a target and a version, and reporting that as
+ * "not a request line" sends an operator looking for a broken parser with
+ * evidence in hand. A log that misattributes is worse than a quiet one,
+ * because it is believed.
+ */
+std::string request_line_fault(const std::string& line) {
+    // A TLS ClientHello: content type 22 (handshake) and a protocol version
+    // of 3.0 through 3.4. Checked first because it is not a damaged request
+    // line, it is the wrong protocol -- somebody spoke HTTPS to the cleartext
+    // port -- and that is what an operator needs to be told. Seen in
+    // production as `not a request line: "\x16\x03\x01`, which is true and
+    // useless.
+    if(line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0x16 &&
+       static_cast<unsigned char>(line[1]) == 0x03 &&
+       static_cast<unsigned char>(line[2]) <= 0x04)
+    {
+        return "a TLS handshake on a cleartext port";
+    }
+
+    // RFC 9112 3: request-line = method SP request-target SP HTTP-version,
+    // and no part of it may contain a space. So exactly two spaces is the
+    // shape, and whether the line has it is decidable before any production
+    // is tried.
+    const std::string::size_type a = line.find(' ');
+
+    if(a == std::string::npos) return std::string();
+
+    const std::string::size_type b = line.find(' ', a + 1);
+
+    if(b == std::string::npos || line.find(' ', b + 1) != std::string::npos)
+        return std::string();
+
+    const std::string method = line.substr(0, a);
+    const std::string target = line.substr(a + 1, b - a - 1);
+    const std::string version = line.substr(b + 1);
+
+    // An empty part means consecutive spaces, which is a line that does not
+    // have the shape rather than one with an invalid part. #343 names the
+    // case: `SSTP_DUPLEX_POST  HTTP/1.0`, two spaces and no target, where
+    // "not a request line" is exactly right -- and where an earlier draft of
+    // this function said `an invalid request target: ""`, which is both less
+    // true and sillier.
+    if(method.empty() || target.empty() || version.empty())
+        return std::string();
+
+    if(!grammar().at("method").try_parse(method))
+        return "an invalid method: \"" + method + "\"";
+
+    if(!grammar().at("request-target").try_parse(target))
+        return "an invalid request target: \"" + target + "\"";
+
+    if(!grammar().at("HTTP-version").try_parse(version))
+        return "an invalid HTTP version: \"" + version + "\"";
+
+    // Every part parses alone and the line does not. That would be a
+    // disagreement inside the grammar rather than anything about this
+    // request, so say nothing and let the caller report the whole line --
+    // which is the one case where "not a request line" is the honest answer
+    // even though the shape is right.
+    return std::string();
+}
+
+}
+
 Request parse_request_head(std::string_view head) {
     const std::vector<std::string> lines = split_lines(head, "request");
 
@@ -494,7 +572,13 @@ Request parse_request_head(std::string_view head) {
     {
         const abnf::parse_result p = grammar().at("request-line").try_parse(lines[0]);
 
-        if(!p) throw error("not a request line: \"" + lines[0] + "\"");
+        if(!p) {
+            const std::string fault = request_line_fault(lines[0]);
+
+            throw error(fault.empty()
+                        ? "not a request line: \"" + lines[0] + "\""
+                        : fault);
+        }
 
         const abnf::match m = p.root();
 
@@ -667,7 +751,7 @@ namespace {
     {
         if(so_far + n > cap) {
             throw error("a chunked body is larger than the " +
-                        std::to_string(cap) + " octets that will be read");
+                        std::to_string(cap) + " octets that will be read", 413);
         }
     }
 
@@ -675,14 +759,14 @@ namespace {
         if(n > cap) {
             throw error("the body claims " + std::to_string(n) +
                         " octets and the most that will be read is " +
-                        std::to_string(cap));
+                        std::to_string(cap), 413);
         }
     }
 
     void refuse_oversized_stream(std::size_t so_far, std::size_t cap) {
         if(so_far > cap) {
             throw error("a body read to end of stream passed the " +
-                        std::to_string(cap) + " octets that will be read");
+                        std::to_string(cap) + " octets that will be read", 413);
         }
     }
 
