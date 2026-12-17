@@ -69,8 +69,14 @@ def main():
 
         verdict = "**correct**" if r["correct"] else (r["cause"] or "wrong")
 
-        return "%s, ~%d tok, %ds" % (verdict, r["reply_tokens_est"],
-                                     round(r["seconds"]))
+        # Blank lines lost, beside the verdict and never in it (#468); a
+        # run from before the count existed says nothing rather than zero.
+        blank = r.get("blank_lost")
+
+        return "%s, ~%d tok, %ds%s" % (verdict, r["reply_tokens_est"],
+                                       round(r["seconds"]),
+                                       ", %d blank lines lost" % blank
+                                       if blank else "")
 
     for cid in order:
         print("| `%s` | %s | %s |" % (cid, cell(merged.get((cid, "hunks"))),
@@ -104,6 +110,17 @@ def main():
         for r in destroyed:
             print("         wrote it and lost %d lines of the original: %s" %
                   (r["lines_lost"], r["id"]))
+
+        # And the loss lines_lost() is built not to see (#468).
+        unknown = [r for r in mine if "blank_lost" not in r]
+        thinned = [r for r in mine if r.get("blank_lost")]
+
+        for r in thinned:
+            print("         lost %d blank lines: %s" % (r["blank_lost"], r["id"]))
+
+        if unknown:
+            print("         blank lines not counted in %d result(s): recorded "
+                  "before #468" % len(unknown))
 
 
 if __name__ == "__main__":
