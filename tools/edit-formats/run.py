@@ -71,6 +71,26 @@ def lines_lost(before, after):
     return sum(want.values())
 
 
+def blank_lost(before, after):
+    """How many blank lines the file has fewer of than it had (#468).
+
+    **Counted on its own because lines_lost() cannot see it**, by design: it
+    ignores blank lines so that a re-indent is not a loss, and that is exactly
+    the blind spot jcode fell into. From #365 to #467 every file it wrote whole
+    lost every empty line in it -- sampler.cc all 51 -- and every one of those
+    edits was scored correct.
+
+    Reported and never judged. A model may tidy blank lines on purpose, and a
+    case is about code; what this is for is that a reader sees the number. It
+    is a net count, so blank lines an edit adds offset ones it took: a function
+    added with its blank line, beside 51 lost, reads as 50.
+    """
+    def blanks(text):
+        return sum(1 for l in text.splitlines() if not l.strip())
+
+    return max(0, blanks(before) - blanks(after))
+
+
 def syntax(root, name, build, cflags):
     """Whether the file compiles with -fsyntax-only, the edited copy first.
 
@@ -198,6 +218,7 @@ def run_one(case, fmt, a, cflags, logdir):
         present = [p for p in case["must_not"] if re.search(p, after)]
 
         lost = lines_lost(before, after)
+        blank = blank_lost(before, after)
 
         ok_syntax, why = syntax(root, case["file"], a.build, cflags)
 
@@ -221,6 +242,7 @@ def run_one(case, fmt, a, cflags, logdir):
             "reply_bytes": len(r.stdout),
             "reply_tokens_est": int(len(r.stdout) / BYTES_PER_TOKEN),
             "lines_lost": lost, "max_lost": case["max_lost"],
+            "blank_lost": blank,
             "missing": missing, "forbidden_present": present,
             "syntax_ok": ok_syntax, "syntax_err": why[:400],
             "exit": r.returncode,
@@ -298,10 +320,11 @@ def main():
 
             results.append(r)
 
-            print("%-20s %-6s %-9s %-7s %6.1fs  reply ~%5d tok  lost %d/%d  %s" % (
+            print("%-20s %-6s %-9s %-7s %6.1fs  reply ~%5d tok  lost %d/%d  "
+                  "blank -%-3d %s" % (
                 r["id"], fmt, r["outcome"], "correct" if r["correct"] else "WRONG",
                 r["seconds"], r["reply_tokens_est"], r["lines_lost"],
-                r["max_lost"], r["cause"]), flush=True)
+                r["max_lost"], r["blank_lost"], r["cause"]), flush=True)
 
             with open(os.path.join(a.out, "results.json"), "w") as f:
                 json.dump(results, f, indent=1)
@@ -329,6 +352,14 @@ def main():
 
         for k, n in sorted(causes.items(), key=lambda x: -x[1]):
             print("         %2d  %s" % (n, k))
+
+        # Beside the verdicts and never in them: see blank_lost().
+        thinned = [r for r in mine if r["blank_lost"]]
+
+        if thinned:
+            print("         blank lines lost in %d case(s): %s" % (
+                len(thinned), ", ".join("%s -%d" % (r["id"], r["blank_lost"])
+                                        for r in thinned)))
 
 
 if __name__ == "__main__":

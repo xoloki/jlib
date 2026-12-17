@@ -24,6 +24,8 @@ An edit is correct only if all of these hold, which is deliberately stricter tha
 
 **Lines lost is the one that matters most for `whole`.** A model returning a whole file can write `// ... rest unchanged` in place of the rest, and the result parses and is written, and the code is gone. jcode's system prompt asks it not to; nothing in `parse()` detects it. Counted as a multiset of stripped, non-blank lines, so a re-indent is not a loss. A hand-made elision of `sampler.cc` — the right change, and the second half replaced by a comment — loses 71 lines; a correct edit loses at most the lines it rewrites.
 
+**Blank lines lost are counted on their own, because lines lost is built not to see them** (#468). That leniency is what hid jcode deleting every empty line of every file it wrote whole, from #365 until #467: the six whole-format edits scored correct above had all done it. `blank_lost()` is a net count, reported beside each result and in the summary and never part of the verdict, since a model may tidy blank lines on purpose. Results recorded before it existed say so rather than showing zero.
+
 ## The checks were checked
 
 Before any model was asked anything, an offline pass confirmed that the untouched file is judged wrong for every case, that a hand-made correct edit is judged right, and that the elision above is judged wrong. That pass also caught a broken case: `ringbuffer.hh` already had the `clear()` the first version of a case asked for, so a model that correctly said so would have been scored as failing. It asks for a `peek()` that does not exist instead.
