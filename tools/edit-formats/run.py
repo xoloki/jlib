@@ -114,6 +114,32 @@ def syntax(root, name, build, cflags):
     return r.returncode == 0, r.stderr
 
 
+def build_command(root, name, build, cflags):
+    """syntax()'s compile, as one command jcode can run with --build (#476).
+
+    **The same check the verdict uses**, so a reply the loop lets through is
+    one the judge will pass and the other way round. jcode splits the command
+    on whitespace and runs no shell, so every path is absolute and none may
+    contain a space -- checked, rather than discovered as a build that fails
+    for a reason no edit can fix. A header is compiled as C++ directly, where
+    syntax() pipes a one-line unit that includes it: jcode's builder cannot
+    feed stdin, and the two check the same thing.
+    """
+    parts = ["c++", "-std=c++20", "-fsyntax-only", "-w",
+             "-I", root, "-I", REPO, "-I", build] + cflags
+
+    path = os.path.join(root, name)
+
+    parts += (["-x", "c++", path] if name.endswith(".hh") else [path])
+
+    for p in parts:
+        if not p or any(c.isspace() for c in p):
+            raise SystemExit("cannot hand jcode a build command with %r in it: "
+                             "it splits on whitespace" % p)
+
+    return " ".join(parts)
+
+
 def cause(err, what, lost, max_lost, missing, ok_syntax):
     """Why an edit is wrong, so the summary can tell format from everything else.
 
@@ -191,6 +217,14 @@ def run_one(case, fmt, a, cflags, logdir):
 
         if a.model: argv[1:1] = ["--model", a.model]
 
+        # **The build loop, as jcode runs it in real use** (#476): a reply
+        # that does not compile goes back to the model with the compiler's
+        # words, up to --attempts times, before anything is scored.
+        if a.loop:
+            argv[1:1] = ["--build", build_command(root, case["file"], a.build,
+                                                  cflags),
+                         "--attempts", str(a.attempts)]
+
         t0 = time.monotonic()
 
         r = subprocess.run(argv, text=True, capture_output=True, timeout=4000)
@@ -208,6 +242,10 @@ def run_one(case, fmt, a, cflags, logdir):
         what = outcome(r.stderr)
 
         counted = re.search(r"the server counted (\d+)", r.stderr)
+
+        # One line per write, and the loop writes once an attempt: more than
+        # one means a compile error went back and the model tried again.
+        writes = len(re.findall(r"^jcode: (written|created) ", r.stderr, re.M))
 
         # **"Must" means "appears more than it did"**, not "appears". A
         # pattern already in the untouched file -- std::sort elsewhere in a
@@ -243,6 +281,7 @@ def run_one(case, fmt, a, cflags, logdir):
             "reply_tokens_est": int(len(r.stdout) / BYTES_PER_TOKEN),
             "lines_lost": lost, "max_lost": case["max_lost"],
             "blank_lost": blank,
+            "loop": a.loop, "writes": writes,
             "missing": missing, "forbidden_present": present,
             "syntax_ok": ok_syntax, "syntax_err": why[:400],
             "exit": r.returncode,
@@ -266,6 +305,13 @@ def main():
     p.add_argument("--out", required=True, help="where logs and results go")
     p.add_argument("--formats", default="hunks,whole")
     p.add_argument("--only", default="", help="comma-separated case ids")
+
+    # Off by default, so a run is comparable with the ones before it.
+    p.add_argument("--loop", action="store_true",
+                   help="hand jcode the syntax check as --build, so a reply "
+                        "that does not compile goes back to the model (#476)")
+    p.add_argument("--attempts", type=int, default=3,
+                   help="with --loop, how many times jcode may write and build")
 
     a = p.parse_args()
 
@@ -321,10 +367,11 @@ def main():
             results.append(r)
 
             print("%-20s %-6s %-9s %-7s %6.1fs  reply ~%5d tok  lost %d/%d  "
-                  "blank -%-3d %s" % (
+                  "blank -%-3d writes %d  %s" % (
                 r["id"], fmt, r["outcome"], "correct" if r["correct"] else "WRONG",
                 r["seconds"], r["reply_tokens_est"], r["lines_lost"],
-                r["max_lost"], r["blank_lost"], r["cause"]), flush=True)
+                r["max_lost"], r["blank_lost"], r["writes"], r["cause"]),
+                flush=True)
 
             with open(os.path.join(a.out, "results.json"), "w") as f:
                 json.dump(results, f, indent=1)

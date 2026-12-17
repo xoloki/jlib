@@ -73,10 +73,17 @@ def main():
         # run from before the count existed says nothing rather than zero.
         blank = r.get("blank_lost")
 
-        return "%s, ~%d tok, %ds%s" % (verdict, r["reply_tokens_est"],
-                                       round(r["seconds"]),
-                                       ", %d blank lines lost" % blank
-                                       if blank else "")
+        # And how many writes the build loop took, when it took more than
+        # one -- a correct verdict on a second attempt is a different fact
+        # from one on the first (#476).
+        writes = r.get("writes", 0)
+
+        return "%s, ~%d tok, %ds%s%s" % (verdict, r["reply_tokens_est"],
+                                         round(r["seconds"]),
+                                         ", %d blank lines lost" % blank
+                                         if blank else "",
+                                         ", %d attempts" % writes
+                                         if writes > 1 else "")
 
     for cid in order:
         print("| `%s` | %s | %s |" % (cid, cell(merged.get((cid, "hunks"))),
