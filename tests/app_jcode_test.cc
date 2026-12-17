@@ -1143,6 +1143,56 @@ static void the_envelope_a_model_actually_sends() {
 }
 
 /**
+ * A failed build is sent back in the format the model was asked for (#476).
+ *
+ * The retry said "Return the whole file again" from when whole files were the
+ * only format, which in hunks mode asks the model to abandon the one it was
+ * told to use -- on the attempt where staying in it matters most.
+ */
+static void a_failed_build_asks_in_the_same_format() {
+    std::cout << "\na failed build is sent back in the same format (#476):\n";
+
+    std::vector<std::string> seen;
+
+    const jcode::exchange model = [&seen](const std::vector<ai::message>& turns,
+                                          const std::string&) {
+        seen.push_back(turns.back().content);
+
+        oa::answer a;
+
+        a.content = hunk("main.cc", "a\n", "b\n");
+
+        return a;
+    };
+
+    const jcode::writer takes = [](const jcode::reply&) { return true; };
+
+    std::size_t builds = 0;
+
+    const jcode::builder fails_once = [&builds]() {
+        jcode::built b;
+
+        b.passed = ++builds > 1;
+        b.output = b.passed ? "exit 0\n" : "exit 1\nmain.cc:3: 'on' redeclared";
+
+        return b;
+    };
+
+    jcode::until_built({ { "user", "fix it" } }, {}, model, takes, fails_once,
+                       KNOWN, 3);
+
+    const std::string retry = seen.size() == 2 ? seen[1] : "";
+
+    ok("the second attempt is sent the build's output",
+       retry.find("'on' redeclared") != std::string::npos, retry);
+
+    ok("  and asked for the change in the same format, not the whole file",
+       retry.find("same format") != std::string::npos &&
+           retry.find("whole file") == std::string::npos,
+       retry);
+}
+
+/**
  * One prompt's conversation, carried into the next (#461).
  *
  * juanaco laid every prompt out afresh, so a follow-up -- "now handle the
@@ -2572,6 +2622,7 @@ int main() {
     the_agent_loop();
     the_loop_knows_why_it_stopped();
     what_the_tools_look_like_on_the_wire();
+    a_failed_build_asks_in_the_same_format();
     a_conversation_carries_over();
     an_edit_in_an_earlier_reply();
     the_name_in_the_prompts_example();

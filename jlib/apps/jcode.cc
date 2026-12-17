@@ -750,10 +750,16 @@ attempts until_built(std::vector<ai::message> turns,
 
         ai::message said;
 
+        // **In the same form as before, not "the whole file"** (#476). This
+        // asked for the whole file again from the day it was written, when
+        // whole files were the only format -- and in hunks mode that asks the
+        // model to abandon the format it was told to use, on exactly the
+        // retry where staying in it matters.
         said.role = "user";
         said.content = "That did not work. The build says:\n\n" +
                        check.output +
-                       "\n\nReturn the whole file again with this fixed.";
+                       "\n\nSend the change again with this fixed, in the "
+                       "same format as before.";
 
         turns.push_back(said);
     }

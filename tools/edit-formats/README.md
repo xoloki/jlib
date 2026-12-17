@@ -24,6 +24,8 @@ An edit is correct only if all of these hold, which is deliberately stricter tha
 
 **Lines lost is the one that matters most for `whole`.** A model returning a whole file can write `// ... rest unchanged` in place of the rest, and the result parses and is written, and the code is gone. jcode's system prompt asks it not to; nothing in `parse()` detects it. Counted as a multiset of stripped, non-blank lines, so a re-indent is not a loss. A hand-made elision of `sampler.cc` — the right change, and the second half replaced by a comment — loses 71 lines; a correct edit loses at most the lines it rewrites.
 
+**`--loop` runs jcode's build loop** (#476). Without it a reply that does not compile is scored as it stands; with it jcode is handed the same `-fsyntax-only` compile the verdict uses, as `--build`, and a compile error goes back to the model up to `--attempts` times (3) before anything is scored — as it does in real use. Each result records `writes`, and a case that took more than one says how many attempts. Off by default, so a run stays comparable with the ones before it.
+
 **Blank lines lost are counted on their own, because lines lost is built not to see them** (#468). That leniency is what hid jcode deleting every empty line of every file it wrote whole, from #365 until #467: the six whole-format edits scored correct above had all done it. `blank_lost()` is a net count, reported beside each result and in the summary and never part of the verdict, since a model may tidy blank lines on purpose. Results recorded before it existed say so rather than showing zero.
 
 ## The checks were checked
