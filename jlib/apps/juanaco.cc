@@ -269,23 +269,22 @@ struct state {
     /**
      * Which shape to ask the model to answer in.
      *
-     * **`whole`, measured rather than assumed.** This read `hunks` until
-     * #447 pointed juanaco at a real jserve, and the default path failed on
-     * the first trivial edit: Qwen2.5-Coder-7B answered with
-     * `path/to/hello.cc` -- the prompt's own example prefix pasted back --
-     * and the edit was refused, because jcode's leniency was whole-only:
-     * `hunks_in` took the line before the marker raw and cleaned nothing.
+     * **`hunks`, measured** (#480), and back to where it started. With the
+     * build loop on, tools/edit-formats found hunks 9 of 10 correct in under
+     * two minutes a case and whole files six to ten minutes a case, which
+     * `/mode build on` multiplies by its retries. It matches jcode's default,
+     * which changed in the same branch. `/mode whole` is a command away.
      *
-     * **That reason is gone** -- #457 runs the hunks parser's names through
-     * the same `clean()`, and the same model, same request, three runs out of
-     * three, now sends `path/to/hello.cc` and has it rescued with the guess
-     * on the record. What keeps `whole` the default is the reason left over:
-     * it matches jcode, whose own is that `whole` is what jserve was verified
-     * against end to end. Switching it is now a choice rather than a
-     * workaround, and not one a fix should make on the way past. `hunks` is
-     * a `/mode` away -- #348 exists because the two fail differently.
+     * **In between it was `whole`, as a workaround.** #447 pointed juanaco at
+     * a real jserve, and the `hunks` default failed on the first trivial
+     * edit: Qwen2.5-Coder-7B answered with `path/to/hello.cc` -- the prompt's
+     * own example prefix pasted back -- and the edit was refused, because
+     * `hunks_in` took the line before the marker raw and cleaned nothing.
+     * #457 ran those names through `clean()`, and #465 made the prompt show
+     * the real file, which left the choice to be measured rather than made
+     * on the way past; #348 is why both formats exist.
      */
-    jcode::format edits = jcode::format::whole;
+    jcode::format edits = jcode::format::hunks;
 
     bool build = false;
     unsigned int rounds = 8;
