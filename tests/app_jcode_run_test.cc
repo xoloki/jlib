@@ -141,8 +141,11 @@ int main() {
         ok("  the request carried the file",
            sc.last_body.find("int main() { return 1; }") != std::string::npos);
 
-        ok("  and the format instructions",
-           sc.last_body.find("three backticks") != std::string::npos);
+        // **The default format's instructions, which are hunks'** (#480):
+        // this run names no --format, so what it was told is the default.
+        ok("  and the format instructions, for hunks by default",
+           sc.last_body.find("<<<<<<< SEARCH") != std::string::npos &&
+               sc.last_body.find("three backticks") == std::string::npos);
 
         // The estimate is checked against what the server counted, which is
         // the only place the true ratio is ever visible from this side.

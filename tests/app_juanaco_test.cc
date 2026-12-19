@@ -287,8 +287,9 @@ int main() {
            shown(p).find("fix the off-by-one") == 0,
            "on row " + std::to_string(shown(p).find("fix the off-by-one")));
 
-        // `whole` by default since #447 measured why; see state::edits.
-        ok("  and the mode", shown(p).row(0).find("whole") != std::string::npos,
+        // `hunks` by default since #480 measured why; see state::edits.
+        ok("  and the mode, hunks by default",
+           shown(p).row(0).find("hunks") != std::string::npos,
            shown(p).row(0));
 
         // Ctrl-J adds a line rather than submitting. On a screen this is

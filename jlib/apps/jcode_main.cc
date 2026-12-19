@@ -143,12 +143,15 @@ struct options {
     /**
      * Which shape to ask the model to answer in.
      *
-     * `whole` is the default because it is what jserve was verified against
-     * end to end and what #242 built on; `hunks` is #348, which exists
-     * because the two fail differently and the choice should be measured
-     * rather than assumed.
+     * **`hunks`, measured** (#480). `whole` was the default because it was
+     * what jserve was verified against end to end; #348 kept both because
+     * the two fail differently and the choice should be measured. It was,
+     * in tools/edit-formats: with the build loop on, hunks were 9 of 10
+     * correct in under two minutes a case, and a whole-file attempt took
+     * six to ten -- which a build loop multiplies by its retries. A hunk
+     * that is wrong is refused and writes nothing. `whole` is a flag away.
      */
-    jcode::format shape = jcode::format::whole;
+    jcode::format shape = jcode::format::hunks;
 
     bool dry_run = false;
     bool yes = false;
@@ -172,9 +175,9 @@ void usage(std::ostream& o, const char* me) {
       << "  --timeout S     seconds to wait for a reply (default 600; a\n"
       << "                  cold model can take a minute to say anything)\n"
       << "  --no-stream     wait for the whole reply rather than watching it\n"
-      << "  --format F      whole (default) or diff: whether the model\n"
-      << "                  returns entire files or search/replace\n"
-      << "                  blocks\n"
+      << "  --format F      hunks (default, also spelt diff) or whole:\n"
+      << "                  whether the model returns search/replace\n"
+      << "                  blocks or entire files\n"
       << "  --build CMD     a command the model may run, split on\n"
       << "                  spaces and run without a shell; also run\n"
       << "                  after writing, to say whether it still\n"
@@ -219,7 +222,7 @@ bool parse_args(int argc, char** argv, options& o, std::string& request,
             else if(f == "whole") o.shape = jcode::format::whole;
             else {
                 std::cerr << "jcode: unknown --format \"" << f
-                          << "\"; whole or diff\n";
+                          << "\"; hunks or whole\n";
 
                 return false;
             }
