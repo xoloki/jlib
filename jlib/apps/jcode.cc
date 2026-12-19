@@ -1034,6 +1034,36 @@ conversation converse(std::vector<ai::message> turns,
 
 namespace {
 
+/**
+ * `text` without a code fence around it: true, with what was inside and the
+ * fence's language, when its first line opens a fence and its last closes
+ * one (#478). The text inside keeps its own final newline.
+ */
+bool unfence(const std::string& text, std::string& inside, std::string& lang) {
+    std::vector<std::string> lines;
+
+    {
+        std::istringstream in(text);
+        std::string line;
+
+        while(std::getline(in, line)) lines.push_back(line);
+    }
+
+    std::string open, close;
+
+    if(lines.size() < 2 || !fenced(lines.front(), open) ||
+       !fenced(lines.back(), close))
+        return false;
+
+    inside.clear();
+
+    for(std::size_t k = 1; k + 1 < lines.size(); k++) inside += lines[k] + "\n";
+
+    lang = open;
+
+    return true;
+}
+
 /** The first line of a hunk's search text, for a refusal worth reading. */
 std::string first_line_of(const std::string& s) {
     const std::string::size_type at = s.find('\n');
@@ -2272,8 +2302,11 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
 
             bool bad = false;
 
+            bool unwrapped = false;
+
             for(std::size_t h = 0; h < e.hunks.size() && !bad; h++) {
-                const std::string& look = e.hunks[h].search;
+                std::string look = e.hunks[h].search;
+                std::string put = e.hunks[h].replace;
 
                 // An empty search would match at every position; a model that
                 // wrote one meant something it did not say.
@@ -2284,7 +2317,40 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
                     break;
                 }
 
-                const std::string::size_type at = want.find(look);
+                std::string::size_type at = want.find(look);
+
+                // **A search block in a code fence** (#478): the model wrote
+                // code in fences everywhere else, and did here too, inside
+                // the hunk. Tried only when the text as written matches
+                // nothing -- a fence can be real text, in a Markdown file or
+                // a doc comment, and an exact match always wins. What is
+                // inside then meets the rule every search does, just below:
+                // found twice, it is refused as twice. Measured: quant-upper's
+                // correct hunk was refused for the fence, and inside it the
+                // search matched once.
+                std::string inside, lang;
+
+                if(at == std::string::npos && unfence(look, inside, lang) &&
+                   !inside.empty()) {
+                    const std::string::size_type in = want.find(inside);
+
+                    if(in != std::string::npos) {
+                        std::string put_inside, put_lang;
+
+                        if(unfence(put, put_inside, put_lang)) put = put_inside;
+
+                        look = inside;
+                        at = in;
+
+                        // Once an edit, however many of its hunks it was.
+                        if(!unwrapped)
+                            one.guesses.push_back(
+                                "a search block was wrapped in a code fence (```" +
+                                lang + "); took what was inside it");
+
+                        unwrapped = true;
+                    }
+                }
 
                 if(at == std::string::npos) {
                     one.why = "a search block does not match anything in \"" +
@@ -2306,8 +2372,7 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
                     break;
                 }
 
-                want = want.substr(0, at) + e.hunks[h].replace +
-                       want.substr(at + look.size());
+                want = want.substr(0, at) + put + want.substr(at + look.size());
             }
 
             if(bad) { out.push_back(one); continue; }
@@ -2412,6 +2477,21 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
     // jcode's `const reply&` overload and fails to compile, from inside
     // <tuple>, nowhere near the call that caused it.
     const std::vector<result> dry = jcode::apply(r, root, true);
+
+    // **And the guesses apply() made**, which parse() could not (#478): a
+    // fence around a search block is only known to be one once the file has
+    // been looked at. Said before anything is asked, like the rest.
+    {
+        const std::vector<std::string> said = r.guesses();
+
+        for(const result& d : dry)
+            for(const std::string& g : d.guesses) {
+                const std::string line = d.name + ": " + g;
+
+                if(std::find(said.begin(), said.end(), line) == said.end())
+                    say("guessed: " + line);
+            }
+    }
 
     reply going;
 
