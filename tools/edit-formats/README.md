@@ -121,3 +121,17 @@ The conclusion above changes in one half: whole format destroyed no file here, a
 **Output**: a median hunk reply of ~84 tokens against ~1,776 for a whole file, and a median of 104 s against 258 s a case.
 
 What it says: **hunks apply now**, at a twentieth of the tokens; **whole was right more often in this run**, 9 of 9 against 5 of 10. Two of the wrong hunks went wrong in lines the hunk did not show — the uses of the renamed variables, the `on` already declared above — which a whole file makes the model write out, and one hunk's SEARCH was not the file's text. Neither format destroyed a file. Which should be the default is that trade, and it is worth measuring once more with a build loop on before deciding, to see how many of the wrong hunks a compile error recovers.
+
+## With the build loop on (#476)
+
+Run on master at 7c44b0d, 2026-12-18, with `--loop`: jcode handed the same compile the verdict uses, and up to three attempts (`build/edit-formats/loop-hunks`, `loop-whole`).
+
+**Hunks: 8 of 10 correct, all ten in 18 minutes**, a median of 71 seconds and about 150 tokens a case. Every case wrote once: nothing that applied failed to compile, so the loop never had to retry, and the model never called the build tool. The gain over the 6 of 10 before is not the retry. `--build` also offers the model a `build` tool, which changes the prompt, and a seeded model answers a different prompt differently. Whole files got the identical prompt. The two failures:
+
+- `directory-rename` misquoted the function's return type in its search text, and was refused correctly;
+- `quant-upper` wrapped its search text in a code fence inside the hunk, and was refused. Inside the fence the search matched exactly once, and #478 now takes it: replayed, it is correct, which would have made hunks 9 of 10.
+
+**Whole files: 5 of 5 correct before the run's two-hour limit stopped it**, at 6 to 10 minutes and 1,500 to 2,300 tokens a case. The sixth, `listener-reuseport`, ran about 80 minutes and left no output.
+
+**What it decided:** hunks. A whole-file attempt costs six to ten minutes, and a build loop multiplies that by its retries, so whole format is not usable in one. Hunks were nearly as accurate at a twelfth of the size and a fifth of the time. The rest of the whole-file half was not rerun, because no result from it could change that.
+

@@ -1143,6 +1143,124 @@ static void the_envelope_a_model_actually_sends() {
 }
 
 /**
+ * A search block wrapped in a code fence is what is inside it (#478).
+ *
+ * Measured with the build loop on: quant-upper's hunk was refused because the
+ * model fenced its SEARCH and REPLACE text, and inside the fence the search
+ * matched the file exactly once.
+ */
+static void a_fenced_search_block() {
+    std::cout << "\na search block in a code fence (#478):\n";
+
+    tree t;
+
+    if(t.path.empty()) { ok("a temp tree", false); return; }
+
+    const std::string file = "int a = 1;\nint b = 2;\n";
+
+    auto one = [&t](const std::string& reply) {
+        const std::vector<jcode::result> got =
+            jcode::apply(jcode::parse(reply, KNOWN), t.path);
+
+        jcode::result r;
+
+        if(got.size() == 1) r = got[0];
+
+        return r;
+    };
+
+    auto said = [](const jcode::result& r, const std::string& what) {
+        for(const std::string& g : r.guesses)
+            if(g.find(what) != std::string::npos) return true;
+
+        return false;
+    };
+
+    {
+        // **The measured shape.**
+        t.put("main.cc", file);
+
+        const jcode::result r = one(hunk("main.cc", "```cpp\nint a = 1;\n```\n",
+                                         "```cpp\nint a = 3;\n```\n"));
+
+        ok("a fenced search and replace is applied as what is inside them",
+           r.what == jcode::outcome::written &&
+               read(t, "main.cc") == "int a = 3;\nint b = 2;\n",
+           jcode::spell(r.what) + (r.why.empty() ? "" : ": " + r.why));
+
+        ok("  and says so, as a guess", said(r, "code fence (```cpp)"),
+           r.guesses.empty() ? "no guess" : r.guesses[0]);
+    }
+
+    {
+        t.put("main.cc", file);
+
+        const jcode::result r = one(hunk("main.cc", "```\nint a = 1;\n```\n",
+                                         "int a = 4;\n"));
+
+        ok("a fenced search with a bare replacement takes the replacement as it is",
+           r.what == jcode::outcome::written &&
+               read(t, "main.cc") == "int a = 4;\nint b = 2;\n",
+           read(t, "main.cc"));
+    }
+
+    {
+        // **A fence that is real text** -- Markdown, a doc comment -- matches
+        // as written, and the fence stays in the file.
+        const std::string doc = "intro\n```\nx\n```\nend\n";
+
+        t.put("main.cc", doc);
+
+        const jcode::result r = one(hunk("main.cc", "```\nx\n```\n", "```\ny\n```\n"));
+
+        ok("a fence that is in the file matches as written",
+           r.what == jcode::outcome::written &&
+               read(t, "main.cc") == "intro\n```\ny\n```\nend\n",
+           read(t, "main.cc"));
+
+        ok("  with nothing guessed", r.guesses.empty(),
+           r.guesses.empty() ? "" : r.guesses[0]);
+    }
+
+    {
+        // Inside the fence the text matches twice: which one was meant is not
+        // known, and the rule every search follows says so.
+        const std::string twice = "int a = 1;\nint a = 1;\n";
+
+        t.put("main.cc", twice);
+
+        const jcode::result r = one(hunk("main.cc", "```cpp\nint a = 1;\n```\n",
+                                         "```cpp\nint a = 5;\n```\n"));
+
+        ok("a fenced search that matches twice inside is still refused, as twice",
+           r.what == jcode::outcome::refused && read(t, "main.cc") == twice &&
+               r.why.find("more than once") != std::string::npos,
+           std::string(jcode::spell(r.what)) + ": " + r.why);
+    }
+
+    {
+        // And the person deciding is told, before anything is written.
+        t.put("main.cc", file);
+
+        std::vector<std::string> lines;
+
+        jcode::deliver(jcode::parse(hunk("main.cc", "```cpp\nint a = 1;\n```\n",
+                                         "```cpp\nint a = 3;\n```\n"), KNOWN),
+                       t.path,
+                       [&lines](const std::string& l) { lines.push_back(l); });
+
+        bool shown = false;
+
+        for(const std::string& l : lines)
+            if(l.find("guessed: main.cc: a search block was wrapped in a code fence") == 0)
+                shown = true;
+
+        ok("deliver() prints the guess apply() made", shown,
+           lines.empty() ? "nothing said" : lines[0]);
+    }
+}
+
+/**
  * A failed build is sent back in the format the model was asked for (#476).
  *
  * The retry said "Return the whole file again" from when whole files were the
@@ -2622,6 +2740,7 @@ int main() {
     the_agent_loop();
     the_loop_knows_why_it_stopped();
     what_the_tools_look_like_on_the_wire();
+    a_fenced_search_block();
     a_failed_build_asks_in_the_same_format();
     a_conversation_carries_over();
     an_edit_in_an_earlier_reply();
