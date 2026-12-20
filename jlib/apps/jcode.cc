@@ -617,16 +617,6 @@ std::string declare(const std::vector<tool>& tools) {
     return out->str();
 }
 
-namespace {
-
-/**
- * A path under `root`, resolved -- or empty if it is not under `root`.
- *
- * The same rule apply() enforces for writes, asked here for reads. Resolution
- * rather than inspection: `..`, an absolute path and a symlink pointing out
- * are one question with one answer, where three string checks would be three
- * chances to disagree.
- */
 std::string under(const std::string& root, const std::string& name) {
     char rootbuf[PATH_MAX];
 
@@ -655,6 +645,8 @@ std::string under(const std::string& root, const std::string& name) {
 
     return std::string();
 }
+
+namespace {
 
 /** The argument a call gave, or empty. */
 std::string argument(const std::string& json, const std::string& key) {

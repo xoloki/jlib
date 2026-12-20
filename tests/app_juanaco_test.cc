@@ -928,6 +928,147 @@ int main() {
     }
 
     {
+        // **`/add` and `/drop`** (#494): the files offered change between
+        // prompts, read back from what the scripted endpoint was sent.
+        std::cout << "\n/add and /drop (#494):\n";
+
+        tests::tree tr;
+
+        // The root is a directory inside the tree, so that there is
+        // something beside it for `..`, an absolute path and a symlink to
+        // reach.
+        const std::string root = tr.path + "/root";
+
+        ::mkdir(root.c_str(), 0700);
+        ::mkdir((root + "/dir").c_str(), 0700);
+
+        tr.put("root/hello.cc", "int HELLO_CONTENT;\n");
+        tr.put("root/other.cc", "int OTHER_CONTENT;\n");
+        tr.put("outside.cc", "int OUTSIDE_CONTENT;\n");
+
+        if(::symlink((tr.path + "/outside.cc").c_str(), (root + "/link.cc").c_str()) != 0)
+            ok("  the symlink could be made", false);
+
+        sc.content = "Nothing to change.";
+
+        tests::pty p({ prog, "--url", url, "--root", root, "--yes",
+                       "--instructions", "", "hello.cc" }, ROWS, COLS);
+
+        until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+        // One command, and whether the screen then shows `want`.
+        const auto says = [&p](const std::string& cmd, const std::string& want) {
+            p.send(cmd + "\r");
+
+            until(p, [&want](const tests::vt& v) { return v.shows(want); }, 10.0);
+
+            return shown(p).shows(want);
+        };
+
+        const auto ask = [&](const std::string& prompt) {
+            const int n = sc.requests + 1;
+
+            p.send(prompt + "\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            return std::string(sc.last_body);
+        };
+
+        ok("/add offers a file, and says what it costs",
+           says("/add other.cc", "-- added other.cc, about"), shown(p).dump());
+
+        ok("  ./other.cc is the same file",
+           says("/add ./other.cc", "-- already offered: other.cc"), shown(p).dump());
+
+        ok("  a name that is not there is refused",
+           says("/add missing.cc", "cannot add missing.cc: there is no such file"),
+           shown(p).dump());
+
+        ok("  so is a directory",
+           says("/add dir", "cannot add dir: it is not a file"), shown(p).dump());
+
+        ok("  and .. out of the root",
+           says("/add ../outside.cc", "cannot add ../outside.cc: it is not under"),
+           shown(p).dump());
+
+        ok("  and an absolute path outside it",
+           says("/add " + tr.path + "/outside.cc", "outside.cc: it is not under"),
+           shown(p).dump());
+
+        ok("  and a symlink pointing out",
+           says("/add link.cc", "cannot add link.cc: it is not under"), shown(p).dump());
+
+        ok("/files lists what is offered now, before any request",
+           says("/files", "2 file(s) offered under") && shown(p).shows("  other.cc"),
+           shown(p).dump());
+
+        const std::string both = ask("anything");
+
+        ok("  and the next request carries the added file and the first",
+           both.find("OTHER_CONTENT") != std::string::npos &&
+               both.find("HELLO_CONTENT") != std::string::npos &&
+               both.find("OUTSIDE_CONTENT") == std::string::npos,
+           both.substr(0, 300));
+
+        ok("/drop matches the same file by another path",
+           says("/drop ./hello.cc", "-- dropped hello.cc"), shown(p).dump());
+
+        const std::string one = ask("again");
+
+        ok("  and the next request does not carry it",
+           one.find("HELLO_CONTENT") == std::string::npos &&
+               one.find("OTHER_CONTENT") != std::string::npos,
+           one.substr(0, 300));
+
+        std::remove((root + "/other.cc").c_str());
+
+        ok("a file gone from disk is dropped by the name it was added under",
+           says("/drop other.cc", "-- dropped other.cc"), shown(p).dump());
+
+        ok("  and a name not offered is said",
+           says("/drop nope.cc", "-- not offered: nope.cc"), shown(p).dump());
+
+        // **While a reply is coming**, the list changes for the next one, and
+        // the request in flight keeps what it was laid out with.
+        sc.first_delay = 2.0;
+
+        const int n = sc.requests + 1;
+
+        p.send("a slow one\r");
+
+        until(p, [&sc, n](const tests::vt& v) {
+            return sc.requests >= n &&
+                   v.row(STATUS_ROW).find("idle") == std::string::npos;
+        }, 10.0);
+
+        ok("/add during a reply says it is for the next request",
+           says("/add hello.cc", "tokens; from the next request") &&
+               shown(p).shows("-- added hello.cc, about"),
+           shown(p).dump());
+
+        until(p, [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("idle") != std::string::npos;
+        }, 20.0);
+
+        ok("  and the request in flight was not changed",
+           sc.last_body.find("HELLO_CONTENT") == std::string::npos,
+           sc.last_body.substr(0, 300));
+
+        sc.first_delay = 0;
+
+        ok("  but the next one carries it",
+           ask("and now").find("HELLO_CONTENT") != std::string::npos);
+
+        p.send("/quit\r");
+
+        ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
         // **The project's instructions, in the request** (#492): read from
         // the scripted endpoint's copy of what was sent, which is the only
         // place it can be seen that they went at all.

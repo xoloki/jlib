@@ -141,6 +141,8 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | `/stats` | tokens in and out across the session, **context used against the model's ceiling**, the layout budget, and the last request's rounds, attempts and seconds |
 | `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget — and how many earlier prompts went with it |
 | `/new` | a fresh conversation: earlier prompts are no longer sent |
+| `/add NAME...` | offers these files too, from the next request, each with about what it costs |
+| `/drop NAME...` | stops offering these |
 | `/mode` | edit format (`whole` or `hunks`), build on or off, rounds, attempts |
 | `/help`, `/quit` | |
 
@@ -151,6 +153,10 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 **The ceiling comes from the server now.** The OpenAI model list carries names and nothing a client could size a request by, so jcode's `--context` was always *told, not asked*. #450 adds `context_length` to jserve's `/v1/models` — the GGUF's own key, read with the same function a load uses, so the ceiling reported is the ceiling enforced. A client that does not know the field ignores it. jserve reads it for every model at startup, about 10 ms a file, so the list never touches a disk. With several models offered and none chosen, juanaco shows `?` rather than guess which one the server will pick.
 
 Three bugs in these commands were found while making them real, and each was invisible from the outside. **`/model NAME` had never switched anything**: it set the field the top line drew from, and every request was built from `--model`. **`/stats`' token totals reset at every prompt**: the worker sent a running total and the UI assigned it. And the doc and a message both promised a conversation that did not exist (above).
+
+**`/add` and `/drop` change the files between prompts** (#494), which before meant quitting, naming them again, and losing the conversation with the process. They refuse what an edit would refuse, each with its reason: a name that does not exist, a directory, and anything outside `--root`, whether by `..`, an absolute path or a symlink pointing out. The check is jcode's `under()`, the function the read tool already asks, and the rule apply() enforces for a write (with the parent directory resolved instead, because a file being written may not exist yet), so a file `/add` takes is one an edit can land in. It resolves with `realpath` against the resolved root rather than inspecting the string, so the three ways out are one question.
+
+A name is kept as its path under the root, so `./util.cc` and `util.cc` are one file and the second `/add` says it is already there. `/drop` matches the name as offered first, and then the same file by another path, so a file deleted from disk can still be dropped by the name it was added under. While a reply is coming, both say they apply from the next request, because the one in flight was laid out when it was sent. Names are split on whitespace, as every command's arguments are, so a file with a space in its name cannot be added; there is no globbing, because there is no shell.
 
 ## Settings
 
