@@ -73,6 +73,7 @@ CURSES_TESTS = sys_pty_test app_juanaco_test
 endif
 
 TESTS = \
+	tests_vt_test \
 	math_test \
 	math_value_test \
 	math_plot_alloc_test \
@@ -183,6 +184,10 @@ check_PROGRAMS = $(TESTS)
 app_juanaco_test_SOURCES = app_juanaco_test.cc pty.hh vt.hh scripted.hh
 app_juanaco_test_LDADD   = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) \
                            $(JSYS_LA)
+
+# The screen model the pty tests read through, tested on its own (#485). No
+# curses and no pty: it feeds vt.hh bytes and checks what a terminal would show.
+tests_vt_test_SOURCES = tests_vt_test.cc vt.hh
 
 sys_pty_test_SOURCES  = sys_pty_test.cc pty.hh
 sys_pty_test_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
