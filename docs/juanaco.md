@@ -152,6 +152,58 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 
 Three bugs in these commands were found while making them real, and each was invisible from the outside. **`/model NAME` had never switched anything**: it set the field the top line drew from, and every request was built from `--model`. **`/stats`' token totals reset at every prompt**: the worker sent a running total and the UI assigned it. And the doc and a message both promised a conversation that did not exist (above).
 
+## Settings
+
+**Everything juanaco is told can be in a file, and a flag beats it** (#489). The file is `$XDG_CONFIG_HOME/juanaco/config`, or `~/.config/juanaco/config` when that is unset, which is where #484 decided configuration goes: in `$HOME`, never in the project. A relative `XDG_CONFIG_HOME` is ignored, as the basedir spec says, because it would name a different file in every directory juanaco starts from.
+
+```
+# every session
+url = http://127.0.0.1:8099/v1
+model = coder
+context = 16384
+
+# only under this directory
+[~/src/jlib]
+build = make -C build -j8
+loop = on
+```
+
+| setting | flag | default |
+| --- | --- | --- |
+| `url` | `--url` | `http://127.0.0.1:8080/v1` |
+| `model` | `--model` | the server's |
+| `context` | `--context` | 8192 |
+| `tokens` | `--tokens` | 0, the server's |
+| `timeout` | `--timeout` | 600 |
+| `build` | `--build` | none |
+| `loop` | `--loop`, `--no-loop` | off; `/mode build` |
+| `format` | `--format` | `hunks`; `/mode whole` |
+| `rounds` | `--rounds` | 8; `/mode rounds` |
+| `attempts` | `--attempts` | 3; `/mode attempts` |
+| `yes` | `--yes`, `--ask` | off |
+| `stream` | `--stream`, `--no-stream` | on |
+
+**A setting's name is its flag's, without the dashes**, so one table documents both, and one function applies both: a flag is turned into the setting of the same name and applied after the file. That is also why `--context 16k` is refused now. It went through `atoll` before and became 16, which is a working context of sixteen tokens and no error.
+
+**Every boolean flag has its opposite.** `--ask` undoes `yes = on`, and `--stream` undoes `stream = off`. A flag that cannot undo the file is not overriding it.
+
+**`loop` is new, and is the gap the file made visible.** `--build` names a command and has never turned it on; that was `/mode build on`, typed every session. A file that held the command and not the switch would have moved half of one setting.
+
+**A section is a project directory**, `[~/src/jlib]`, and applies when `--root` is that directory or under it. Several can apply, and they are applied from the least specific to the most, so the most specific wins whatever order the file has them in. They exist because the setting most worth not typing, the build command, means nothing outside its project. Both sides are compared as the filesystem names them, after `realpath`, so a symlink in either path does not change the answer, and `/a/bc` is not under `/a/b`. A section for a directory that does not exist matches nothing: a project that moved should not stop juanaco starting anywhere else.
+
+**What is not a setting:** `--root`, because it picks the sections, and `--task` and the file names, because they are what this one session is about.
+
+**Wrong is said before curses starts**, for the reason a usage error is: once curses has the screen, a message is painted over and lost when it gives the screen back. A name that is not a setting, a value that does not parse, a section that does not close, and a line that is not `name = value` are each refused with the file and line, and juanaco exits 1. A misspelt setting silently ignored is the usual way a config file fails, and here it cannot. A missing file is not an error, because most people never write one; a file that is there and cannot be read is.
+
+**Only a whole line is a comment.** A `#` after a value is part of it, because a build command can contain one.
+
+**The opening notes say which file was read and which sections applied, in order**, so a setting that came from somewhere is never a mystery:
+
+```
+-- settings from /Users/you/.config/juanaco/config
+-- for this project: [~/src], then [~/src/jlib]
+```
+
 ## How it is tested
 
 Through the pty harness from #445 and a scripted OpenAI endpoint (`tests/scripted.hh`), with no model, no GGUF and no network: `app_juanaco_test`, 136 assertions at #450. What it asserts on is the **screen**, reconstructed from the byte stream by a minimal terminal model (`tests/vt.hh`), not the stream itself — the pad bug above passed a stream-matching test, because every answer was in the stream and none of it was on screen.
@@ -187,7 +239,7 @@ There is still no estimate, deliberately: prefill is superlinear and machine-dep
 
 **That any endpoint but jserve works.** v1 points at jserve only. An arbitrary OpenAI-compatible endpoint brings key handling and rate limits, and `context_length` and the usage chunk's shape are jserve's to promise; `--url` exists, so this is a scope decision rather than a missing mechanism.
 
-**That a session survives the process.** There is no persistence in v1. Persistence is the first thing that turns into a file format.
+**That a session survives the process.** There is no persistence yet: settings are read from a file (#489), and a session is never written to one. That is #484's phase 6.
 
 **That two models can be resident at once.** jserve lists every model it was given, and #278's admission half is unbuilt, so choosing a second one is answered by whatever a failed allocation looks like — on this machine, a load that succeeds and pages. juanaco's part is to say so rather than appear to hang: a refused request is a transcript line with the server's reason, and a slow one is a clock that keeps counting.
 

@@ -57,12 +57,16 @@
 
 #include <chrono>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace oa = jlib::ai::openai;
@@ -252,6 +256,18 @@ int main() {
     const std::string prog = juanaco();
     const std::string jcode = jcode_path();
 
+    // **No developer's own config, before anything starts** (#489). juanaco
+    // reads $XDG_CONFIG_HOME/juanaco/config, and every child inherits this
+    // environment, so without it a `format = whole` in somebody's home
+    // directory would change what half of these assertions see. Empty until
+    // the config tests below write one, and removed again after.
+    tests::tree home;
+
+    ::setenv("XDG_CONFIG_HOME", home.path.c_str(), 1);
+    ::mkdir((home.path + "/juanaco").c_str(), 0700);
+
+    const std::string config = home.path + "/juanaco/config";
+
     std::cout << "juanaco's skeleton, through a pty:\n";
 
     {
@@ -419,6 +435,221 @@ int main() {
         const int status = p.wait_for_exit(10.0);
 
         ok("  /quit leaves", status == 0, std::to_string(status));
+    }
+
+    // ------------------------------------------------------- the config file
+
+    {
+        // **From the file, the most specific section last, and the flags
+        // over all of it** (#489). Read back through `/mode`, which prints
+        // the four settings it changes, and the opening notes.
+        std::cout << "\nsettings from the config file (#489):\n";
+
+        tests::tree tr;
+
+        // Short names, because the opening note is checked whole and the
+        // transcript cuts a line at the screen's width. `p/s` is a project's
+        // subdirectory, `b` is beside it, and `pq` starts with the same
+        // letters as `p` without being in it.
+        const std::string a = tr.path + "/p";
+        const std::string sub = a + "/s";
+
+        ::mkdir(a.c_str(), 0700);
+        ::mkdir(sub.c_str(), 0700);
+        ::mkdir((tr.path + "/b").c_str(), 0700);
+        ::mkdir((tr.path + "/pq").c_str(), 0700);
+
+        // A link to the project, so that --root names it by another path:
+        // the sections must apply all the same, which they do only if both
+        // sides are compared as the filesystem names them.
+        if(::symlink(a.c_str(), (tr.path + "/link").c_str()) != 0)
+            ok("  the symlink could be made", false);
+
+        // The deeper section is written first, so that it winning is the
+        // ordering's doing and not the file's.
+        //
+        // And `~` is this tree for the block, so that `[~/pq]` is tested
+        // without reading the real home directory.
+        const char* const was = std::getenv("HOME");
+        const std::string home_was = was ? was : "";
+
+        ::setenv("HOME", tr.path.c_str(), 1);
+
+        {
+            std::ofstream c(config);
+
+            c << "# every session\n"
+                 "format = whole\n"
+                 "   rounds =   5  \n"
+                 "yes = on\n"
+                 "\n"
+                 "[" << sub << "]\n"
+                 "rounds = 6\n"
+                 "attempts = 9\n"
+                 "\n"
+                 "[" << a << "]\n"
+                 "rounds = 7\n"
+                 "attempts = 4\n"
+                 "\n"
+                 "[" << tr.path << "/b]\n"
+                 "format = hunks\n"
+                 "\n"
+                 "[~/pq]\n"
+                 "format = hunks\n"
+                 "\n"
+                 "[/no/such/directory]\n"
+                 "format = hunks\n";
+        }
+
+        const auto mode = [&](const std::vector<std::string>& extra,
+                              const std::string& want, const std::string& what,
+                              const std::string& note) {
+            std::vector<std::string> argv = { prog, "--url", "http://127.0.0.1:1/v1" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            tests::pty p(argv, ROWS, COLS);
+
+            until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            // A failure here rather than a crash below: a refused file ends
+            // the program, and a key sent to it then has nowhere to go.
+            if(!shown(p).shows("juanaco.  /help")) {
+                ok(what + " -- but it did not start", false, p.seen());
+
+                return false;
+            }
+
+            p.send("/mode\r");
+
+            until(p, [&want](const tests::vt& v) { return v.shows(want); }, 10.0);
+
+            ok(what, shown(p).shows(want), shown(p).dump());
+
+            ok("  and the opening notes say which file",
+               shown(p).shows("-- settings from " + config), shown(p).dump());
+
+            ok("  and which sections, in the order they applied",
+               note.empty() ? !shown(p).shows("for this project")
+                            : shown(p).shows("-- for this project: " + note),
+               shown(p).dump());
+
+            const bool asks = shown(p).shows("every write is asked about first");
+
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+
+            return asks;
+        };
+
+        const bool asked = mode({ "--root", sub },
+            "-- edits whole, build off, rounds 6, attempts 9",
+            "  under the deeper directory, its section wins over the shallower one",
+            "[" + a + "], then [" + sub + "]");
+
+        ok("  yes = on means it does not say every write is asked about", !asked);
+
+        mode({ "--root", tr.path + "/link/s" },
+             "-- edits whole, build off, rounds 6, attempts 9",
+             "  through a symlink to the project, its sections apply all the same",
+             "[" + a + "], then [" + sub + "]");
+
+        mode({ "--root", a },
+             "-- edits whole, build off, rounds 7, attempts 4",
+             "  in the project itself, the deeper section does not apply",
+             "[" + a + "]");
+
+        mode({ "--root", tr.path + "/pq" },
+             "-- edits hunks, build off, rounds 5, attempts 3",
+             "  a directory that only starts with the same letters is not in it, and ~ is HOME",
+             "[~/pq]");
+
+        mode({ "--root", tr.path },
+             "-- edits whole, build off, rounds 5, attempts 3",
+             "  above every section, only the top of the file applies", "");
+
+        const bool asked_again =
+            mode({ "--root", sub, "--format", "hunks", "--attempts", "2",
+                   "--loop", "--ask", "--no-stream" },
+                 "-- edits hunks, build on, rounds 6, attempts 2, whole replies",
+                 "  a flag beats the file, the switches included",
+                 "[" + a + "], then [" + sub + "]");
+
+        ok("  --ask undoes yes = on", asked_again);
+
+        std::remove(config.c_str());
+
+        if(was) ::setenv("HOME", home_was.c_str(), 1);
+        else ::unsetenv("HOME");
+    }
+
+    {
+        // **Refused with its line, before curses starts** -- and so is a flag
+        // with a value that is not one, which before #489 was atoll's.
+        std::cout << "\na config that is wrong is said before curses starts:\n";
+
+        const auto refused = [&](const std::vector<std::string>& extra,
+                                 const std::string& want, const std::string& what) {
+            std::vector<std::string> argv = { prog, "--url", "http://127.0.0.1:1/v1" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            tests::pty p(argv, ROWS, COLS);
+
+            const int status = p.wait_for_exit(10.0);
+
+            ok(what, status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 1,
+               std::to_string(status));
+
+            // The bytes rather than the screen: with no curses they are
+            // only stderr, and the message is wider than the pty, so the
+            // screen model cuts it in two.
+            ok("  saying " + want, p.seen().find(want) != std::string::npos,
+               p.seen());
+
+            // The alternate screen is the first thing initscr asks for, and
+            // leaving it would wipe the message.
+            ok("  and never starting curses",
+               p.seen().find("\x1b[?1049h") == std::string::npos);
+        };
+
+        {
+            std::ofstream c(config);
+
+            c << "url = http://127.0.0.1:1/v1\n"
+                 "\n"
+                 "modle = coder\n";
+        }
+
+        refused({}, "config:3: no such setting: modle",
+                "  a misspelt setting is refused");
+
+        {
+            std::ofstream c(config);
+
+            c << "context = 16k\n";
+        }
+
+        refused({ "--context", "8192" }, "config:1: context is a number of tokens, not '16k'",
+                "  a value that does not parse is refused, even with a flag over it");
+
+        {
+            std::ofstream c(config);
+
+            c << "[/tmp\n";
+        }
+
+        refused({}, "config:1: a section is [directory]",
+                "  a section that does not close is refused");
+
+        std::remove(config.c_str());
+
+        refused({ "--context", "16k" }, "--context: context is a number of tokens, not '16k'",
+                "  and so is a flag that does not parse, which was atoll's 16");
+
+        refused({ "--format", "diff" }, "--format: format is whole or hunks, not 'diff'",
+                "  and a format that is not one");
     }
 
     // ------------------------------------------------- with somewhere to send
