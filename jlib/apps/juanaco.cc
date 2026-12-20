@@ -1287,10 +1287,10 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                                 r.emit(e);
                             }
 
-                            // Whole calls, because jserve sends them whole --
-                            // see openai::delta::calls.
-                            for(std::size_t i = 0; i < d.calls.size(); i++)
-                                a.calls.push_back(d.calls[i]);
+                            // Pieces, put back together by index: whole
+                            // from jserve, in fragments from a server that
+                            // streams as OpenAI does (#499).
+                            oa::gather(a.calls, d.calls);
                         }
                         catch(std::exception& e) {
                             say(kind::note, std::string("a chunk that did not "

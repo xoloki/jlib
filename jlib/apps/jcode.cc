@@ -984,12 +984,44 @@ conversation converse(std::vector<ai::message> turns,
             return out;
         }
 
+        // **Calls written as text, lifted here when the server did not**
+        // (#499). system_prompt() asks for `<tool_call>` markup, because
+        // Qwen's own is not stable, and jserve lifts it out of the model's
+        // text on the server side. A server that offers the tools natively
+        // leaves the model two instructions, and Claude has answered both
+        // ways on the same request: natively once, and in the markup the
+        // prompt asked for the next time -- which ended the conversation
+        // here, because only structured calls continue it. The same
+        // calls_in() jserve uses, so a reply means the same either way;
+        // against jserve this finds nothing, the server having taken them.
+        if(a.calls.empty() && !tools.empty()) {
+            std::string rest;
+
+            std::vector<ai::openai::call> lifted =
+                ai::openai::calls_in(a.content, rest);
+
+            if(!lifted.empty()) {
+                a.calls = lifted;
+                a.content = rest;
+            }
+        }
+
         // The model's own turn, carrying the calls it made -- see converse()
         // in the header for why the calls and not only their results.
         ai::message said;
 
         said.role = "assistant";
         said.content = a.content;
+
+        // **Every call has an id before it is recorded** (#499), because its
+        // result has to name it and the two must agree. The server's when it
+        // sent one; otherwise invented here, unique across the conversation
+        // -- the turn count is -- rather than left to calls_json, whose
+        // `call_N` restarts at every turn and is invisible to the result.
+        for(std::size_t i = 0; i < a.calls.size(); i++)
+            if(a.calls[i].id.empty())
+                a.calls[i].id = "call_" + std::to_string(turns.size()) + "_" +
+                                std::to_string(i);
 
         for(std::size_t i = 0; i < a.calls.size(); i++)
             said.tool_calls.push_back({ a.calls[i].id, a.calls[i].name,
@@ -1046,6 +1078,7 @@ conversation converse(std::vector<ai::message> turns,
 
             back.role = "tool";
             back.content = result;
+            back.tool_call_id = c.id;
 
             turns.push_back(back);
         }

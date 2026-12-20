@@ -77,13 +77,37 @@ namespace openai {
  *
  * **Streaming delivers this in pieces.** A chunk carries an `index`, and the
  * name arrives once while `arguments` accumulates across chunks -- so a
- * reader has to append rather than assign. See delta.
+ * reader has to append rather than assign. See delta, and gather().
  */
 struct call {
     std::string id;
     std::string name;
     std::string arguments;
+
+    /**
+     * Which call a streamed piece belongs to, or -1 when the chunk did not
+     * say -- which is how jserve sends a call, whole (#499).
+     */
+    int index = -1;
 };
+
+/**
+ * Put a stream's call pieces back together (#499): each of `pieces`, from one
+ * delta, onto `into`, the calls so far.
+ *
+ * A piece whose `index` matches a call already there is **appended** to it:
+ * its `arguments` added on, and its id and name taken if the call had none.
+ * Anything else is a new call -- including a whole one with no index, as
+ * jserve sends, which is why a jserve reply comes out the same as it did when
+ * each chunk's calls were taken whole. A piece with no name that joins
+ * nothing is dropped: it is the tail of a call whose head never arrived.
+ *
+ * Before #499 the readers took each chunk's calls whole and delta::parse
+ * dropped any piece without a name, so against a server that streams a call
+ * as OpenAI does, the call ran with the arguments of its first piece --
+ * usually none.
+ */
+void gather(std::vector<call>& into, const std::vector<call>& pieces);
 
 /**
  * The calls in a model's own output, by the `<tool_call>` convention.
@@ -290,14 +314,14 @@ struct delta {
     std::string content;
 
     /**
-     * The calls this chunk carries, if any.
+     * The call pieces this chunk carries, if any -- **pieces, not calls**.
      *
      * The protocol delivers a call in pieces, each with an `index` saying
-     * which call it belongs to, the name once and `arguments` accumulating.
-     * jserve sends a whole call in one chunk instead -- the streaming shape is
-     * about not making a client wait, and by the time a call has been read out
-     * of the text it is already complete, so there is nothing left to
-     * dribble. A client that appends deltas gets the same string either way.
+     * which call it belongs to, the name once and `arguments` accumulating,
+     * so a piece may have no name. jserve sends a whole call in one chunk
+     * instead -- by the time a call has been read out of the model's text it
+     * is already complete, so there is nothing left to dribble. gather() is
+     * how a reader puts either back together (#499).
      */
     std::vector<call> calls;
 

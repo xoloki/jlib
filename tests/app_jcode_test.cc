@@ -583,6 +583,115 @@ static void the_agent_loop() {
         if(m.role == "tool" && m.content == "int main(void){}") answered = true;
 
     ok("  alongside the result it was given", answered);
+
+    // **And the result names the call it answers** (#499), with the id the
+    // server gave it -- the field Anthropic refused a conversation without.
+    std::string named;
+
+    for(const ai::message& m : c.turns)
+        if(m.role == "tool") named = m.tool_call_id;
+
+    ok("  the result carries the call's id", named == "c1", "[" + named + "]");
+
+    // A server that gives no id, as a model's own text never does: one is
+    // invented, and the call and its result agree on it. Two rounds of two
+    // calls each, so that an id restarting every turn would collide.
+    std::size_t rounds_seen = 0;
+
+    const auto anonymous = [&rounds_seen](const std::vector<ai::message>&,
+                                          const std::string&) -> oa::answer {
+        oa::answer a;
+
+        if(rounds_seen++ < 2) {
+            a.calls.push_back({ "", "read_file", R"({"path":"a.c"})" });
+            a.calls.push_back({ "", "read_file", R"({"path":"b.c"})" });
+            a.why = oa::finish::tool_calls;
+        }
+        else a.content = "Done.";
+
+        return a;
+    };
+
+    const jcode::conversation unnamed =
+        jcode::converse({ { "user", "read both, twice" } }, { reader }, anonymous);
+
+    std::vector<std::string> called, results;
+
+    for(const ai::message& m : unnamed.turns) {
+        for(const ai::tool_call& t : m.tool_calls) called.push_back(t.id);
+
+        if(m.role == "tool") results.push_back(m.tool_call_id);
+    }
+
+    bool distinct = called.size() == 4;
+
+    for(std::size_t i = 0; i < called.size(); i++)
+        for(std::size_t j = i + 1; j < called.size(); j++)
+            if(called[i] == called[j] || called[i].empty()) distinct = false;
+
+    ok("an id is invented for a call that had none, unique across the rounds",
+       distinct, std::to_string(called.size()) + " calls");
+
+    ok("  and each result carries its own call's", results == called,
+       results.empty() ? "" : results[0] + " ...");
+
+    // **Calls written as markup, when the server left them in the text**
+    // (#499): what Claude did on the second live run, following the system
+    // prompt rather than the native tools the same request declared.
+    asked.clear();
+
+    std::size_t m = 0;
+
+    const auto as_text = [&m](const std::vector<ai::message>&,
+                              const std::string&) -> oa::answer {
+        oa::answer a;
+
+        if(m++ == 0)
+            a.content = "Let me look.\n<tool_call>\n{\"name\": \"read_file\", "
+                        "\"arguments\": {\"path\": \"main.c\"}}\n</tool_call>\n";
+        else a.content = "Looks fine.";
+
+        return a;
+    };
+
+    const jcode::conversation lifted =
+        jcode::converse({ { "user", "check main.c" } }, { reader }, as_text);
+
+    ok("a call written as markup is run", lifted.why == jcode::ending::answered &&
+       asked.size() == 1 && asked[0].find("main.c") != std::string::npos,
+       std::string(jcode::spell(lifted.why)) + ", " + std::to_string(asked.size()) + " run");
+
+    std::string lifted_id, answered_id, said_content;
+
+    for(const ai::message& t : lifted.turns) {
+        if(t.role == "assistant" && !t.tool_calls.empty()) {
+            lifted_id = t.tool_calls[0].id;
+            said_content = t.content;
+        }
+
+        if(t.role == "tool") answered_id = t.tool_call_id;
+    }
+
+    ok("  recorded as a call with an id, and its result names it",
+       !lifted_id.empty() && lifted_id == answered_id,
+       "[" + lifted_id + "] [" + answered_id + "]");
+
+    ok("  with the markup taken out of the text, as jserve takes it",
+       said_content.find("<tool_call>") == std::string::npos &&
+           said_content.find("Let me look.") != std::string::npos,
+       said_content);
+
+    // With no tools declared there is nothing to call, and the markup is
+    // only text.
+    m = 0;
+
+    const jcode::conversation untooled =
+        jcode::converse({ { "user", "check main.c" } }, {}, as_text);
+
+    ok("  but with no tools declared it is text, and nothing is run",
+       untooled.why == jcode::ending::answered && untooled.rounds == 1 &&
+           asked.size() == 1,
+       std::string(jcode::spell(untooled.why)) + " in " + std::to_string(untooled.rounds));
 }
 
 /** The three ways it stops that are not "answered". */

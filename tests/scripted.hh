@@ -59,6 +59,7 @@
 #include <jlib/ai/openai.hh>
 #include <jlib/sys/server.hh>
 #include <jlib/util/http.hh>
+#include <jlib/util/json.hh>
 
 #include <atomic>
 #include <fstream>
@@ -148,6 +149,36 @@ struct script {
     std::string last_authorization;
     std::string models_authorization;
 
+    /**
+     * Calls to answer the first round with (#499): any request whose
+     * conversation has no tool result yet is answered with these, and one
+     * that has is answered with `content`.
+     *
+     * **Streamed in pieces, interleaved**, the way OpenAI's protocol sends a
+     * call and Anthropic's compatibility layer does: every call's head (index,
+     * id, name, empty arguments), then the first half of every call's
+     * arguments, then the second. A reader that takes each chunk's calls
+     * whole, as juanaco did, runs them with no arguments; one that joins by
+     * position rather than by index mixes them up.
+     */
+    std::vector<ai::openai::call> calls;
+
+    /**
+     * Write `calls` as `<tool_call>` markup in the reply's text instead
+     * (#499), as Claude did when the system prompt asked for it, and as a
+     * server that does not lift them leaves them.
+     */
+    bool calls_as_text = false;
+
+    /**
+     * Why the last request was refused, or empty (#499). **A tool result
+     * must name a call made before it**, as Anthropic requires: one with no
+     * `tool_call_id`, or one naming no call, is answered with a 400 in that
+     * server's words. jserve never checked, so nothing here did, and the
+     * first real server found it.
+     */
+    std::string refused;
+
     /** Set before stop(), so a hanging handler lets go. */
     std::atomic<bool> closing{false};
 };
@@ -196,13 +227,80 @@ inline void serve(sys::socketstream& s, script& sc) {
         // The request decides.  Lenient about a body that will not parse:
         // one of these tests sends deliberate rubbish one day, and a server
         // that threw here would look like a client defect.
+        ai::openai::request asked;
+
         try {
-            const ai::openai::request asked = ai::openai::request::parse(body);
+            asked = ai::openai::request::parse(body);
 
             sc.stream = asked.stream;
             sc.include_usage = asked.include_usage;
         }
         catch(std::exception&) { sc.stream = false; sc.include_usage = false; }
+
+        // **A tool result names a call made before it, or is refused**, as
+        // Anthropic refuses it (#499).
+        sc.refused.clear();
+
+        bool answered_a_call = false;
+
+        {
+            std::vector<std::string> made;
+
+            for(std::size_t i = 0; i < asked.messages.size(); i++) {
+                const ai::message& m = asked.messages[i];
+
+                for(const ai::tool_call& t : m.tool_calls) made.push_back(t.id);
+
+                if(m.role != "tool") continue;
+
+                answered_a_call = true;
+
+                bool known = false;
+
+                for(const std::string& id : made) if(id == m.tool_call_id) known = true;
+
+                if(m.tool_call_id.empty() || !known) {
+                    sc.refused = "messages." + std::to_string(i) +
+                                 ".tool.tool_call_id: " +
+                                 (m.tool_call_id.empty() ? "Field required"
+                                                         : "names no call");
+                    break;
+                }
+            }
+        }
+
+        if(!sc.refused.empty()) {
+            const std::string err = "{\"error\": {\"type\": \"invalid_request_error\", "
+                                    "\"message\": \"" + sc.refused + "\"}}";
+
+            std::ostringstream out;
+
+            out << "HTTP/1.1 400 Bad Request\r\n"
+                << "Content-Type: application/json\r\n"
+                << "Content-Length: " << err.size() << "\r\n"
+                << "Connection: keep-alive\r\n\r\n" << err;
+
+            s << out.str() << std::flush;
+
+            continue;
+        }
+
+        // The first round asks for the calls; the round after their results
+        // is answered with the content.
+        const bool calling = !sc.calls.empty() && !answered_a_call;
+
+        // Structured, or written into the text as the system prompt asks.
+        const bool structured = calling && !sc.calls_as_text;
+
+        std::string said = sc.content;
+
+        if(calling && sc.calls_as_text) {
+            said = "Let me look.\n";
+
+            for(const ai::openai::call& c : sc.calls)
+                said += "<tool_call>\n{\"name\": \"" + c.name + "\", \"arguments\": " +
+                        c.arguments + "}\n</tool_call>\n";
+        }
 
         if(sc.hang) {
             for(int i = 0; i < 300 && !sc.closing.load(); i++)
@@ -232,18 +330,84 @@ inline void serve(sys::socketstream& s, script& sc) {
 
             // In pieces, because that is what a stream is and the reader has
             // to put them back together.
-            for(std::size_t at = 0; at < sc.content.size(); at += 7) {
-                ai::openai::delta d;
+            if(!structured)
+                for(std::size_t at = 0; at < said.size(); at += 7) {
+                    ai::openai::delta d;
 
-                d.content = sc.content.substr(at, 7);
+                    d.content = said.substr(at, 7);
 
-                events.push_back(
-                    ai::openai::event(ai::openai::chunk("id", "m", 1, d)));
+                    events.push_back(
+                        ai::openai::event(ai::openai::chunk("id", "m", 1, d)));
+                }
+
+            // The calls, as OpenAI streams them: heads, then each half of the
+            // arguments, interleaved across calls -- see `calls`.
+            const auto piece = [](std::size_t index, const ai::openai::call* head,
+                                  const std::string& args) {
+                namespace json = util::json;
+
+                json::object::ptr f = json::object::create();
+
+                if(head) f->add("name", head->name);
+
+                f->add("arguments", args);
+
+                json::object::ptr one = json::object::create();
+
+                one->add("index", int(index));
+
+                if(head) {
+                    one->add("id", head->id);
+                    one->add("type", std::string("function"));
+                }
+
+                one->add("function", f);
+
+                json::array::ptr list = json::array::create();
+
+                list->add(one);
+
+                json::object::ptr delta = json::object::create();
+
+                delta->add("tool_calls", list);
+
+                json::object::ptr choice = json::object::create();
+
+                choice->add("index", 0);
+                choice->add("delta", delta);
+
+                json::array::ptr choices = json::array::create();
+
+                choices->add(choice);
+
+                json::object::ptr root = json::object::create();
+
+                root->add("id", std::string("id"));
+                root->add("object", std::string("chat.completion.chunk"));
+                root->add("choices", choices);
+
+                return ai::openai::event(root->str());
+            };
+
+            if(structured) {
+                for(std::size_t k = 0; k < sc.calls.size(); k++)
+                    events.push_back(piece(k, &sc.calls[k], ""));
+
+                for(int half = 0; half < 2; half++)
+                    for(std::size_t k = 0; k < sc.calls.size(); k++) {
+                        const std::string& a = sc.calls[k].arguments;
+                        const std::size_t mid = a.size() / 2;
+
+                        events.push_back(piece(k, 0, half == 0 ? a.substr(0, mid)
+                                                               : a.substr(mid)));
+                    }
             }
 
             ai::openai::delta last;
 
             last.done = true;
+
+            if(structured) last.why = ai::openai::finish::tool_calls;
 
             events.push_back(
                 ai::openai::event(ai::openai::chunk("id", "m", 1, last)));
@@ -320,10 +484,15 @@ inline void serve(sys::socketstream& s, script& sc) {
             // A plausible count rather than a round number: a client prints
             // its estimate against this, and a made-up 40 would make the
             // drift line read like a defect in the estimator.
-            payload = ai::openai::completion("id", "m", 1, sc.content,
-                                             ai::openai::finish::stop,
-                                             unsigned(double(body.size()) / 3.8),
-                                             20);
+            payload = structured
+                ? ai::openai::completion("id", "m", 1, "",
+                                         ai::openai::finish::tool_calls,
+                                         unsigned(double(body.size()) / 3.8), 20,
+                                         sc.calls)
+                : ai::openai::completion("id", "m", 1, said,
+                                         ai::openai::finish::stop,
+                                         unsigned(double(body.size()) / 3.8),
+                                         20);
         }
 
         std::ostringstream out;

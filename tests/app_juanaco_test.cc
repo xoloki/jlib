@@ -928,6 +928,112 @@ int main() {
     }
 
     {
+        // **Tool calls against an endpoint as strict as Anthropic's** (#499):
+        // two calls streamed in interleaved pieces, and a refusal for any
+        // result that does not name its call. Read back from what the second
+        // request carried.
+        std::cout << "\ntool calls against a strict endpoint (#499):\n";
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "int HELLO_TOOL;\n");
+        tr.put("other.cc", "int OTHER_TOOL;\n");
+
+        sc.calls = { { "toolu_a", "read_file", R"({"path":"hello.cc"})" },
+                     { "toolu_b", "read_file", R"({"path":"other.cc"})" } };
+        sc.content = "Read them both.";
+
+        for(const bool stream : { true, false }) {
+            const std::string how = stream ? "streamed, in pieces" : "whole";
+
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path,
+                                              "--yes", "--instructions", "" };
+
+            if(!stream) argv.push_back("--no-stream");
+
+            tests::pty p(argv, ROWS, COLS);
+
+            until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            const int n = sc.requests + 2;
+
+            p.send("read hello.cc and other.cc\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 30.0);
+
+            const std::string second = sc.last_body;
+
+            ok("calls " + how + ": the endpoint did not refuse the results",
+               sc.refused.empty() && !shown(p).shows("the server refused"),
+               "[" + sc.refused + "]\n" + shown(p).dump());
+
+            ok("  each result names its call",
+               second.find(R"("tool_call_id": "toolu_a")") != std::string::npos &&
+                   second.find(R"("tool_call_id": "toolu_b")") != std::string::npos,
+               second.substr(0, 400));
+
+            // Run with the arguments the model gave, which arrived in halves
+            // when streamed: each file's content is in its result.
+            ok("  and each call ran with its own whole arguments",
+               second.find("HELLO_TOOL") != std::string::npos &&
+                   second.find("OTHER_TOOL") != std::string::npos,
+               second.substr(0, 400));
+
+            ok("  and the answer arrived", shown(p).shows("Read them both."),
+               shown(p).dump());
+
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        }
+
+        // **And written as markup in the text**, as Claude wrote them on the
+        // second live run: lifted, run, and answered by id, through the
+        // same strict endpoint.
+        sc.calls_as_text = true;
+
+        {
+            tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes",
+                           "--instructions", "" }, ROWS, COLS);
+
+            until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            const int n = sc.requests + 2;
+
+            p.send("read hello.cc and other.cc\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 30.0);
+
+            const std::string second = sc.last_body;
+
+            ok("calls written as markup are run, and the endpoint takes the results",
+               sc.refused.empty() && second.find("HELLO_TOOL") != std::string::npos &&
+                   second.find("OTHER_TOOL") != std::string::npos,
+               "[" + sc.refused + "] " + second.substr(0, 300));
+
+            ok("  each result naming its call",
+               second.find(R"("tool_call_id": "call_)") != std::string::npos,
+               second.substr(0, 400));
+
+            ok("  and the answer arrived", shown(p).shows("Read them both."),
+               shown(p).dump());
+
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        }
+
+        sc.calls_as_text = false;
+        sc.calls.clear();
+    }
+
+    {
         // **A key from a command** (#497): sent as a bearer token on the
         // completion and on the listing, read from what the scripted endpoint
         // was sent, and never anywhere in the bytes juanaco wrote.
