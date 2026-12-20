@@ -438,6 +438,12 @@ static void fuzz(http::server& s, const char* which, int rounds) {
         }
     }
 
+    // Four seconds is the sum of exchange_bounded's two-second send and
+    // receive timeouts: an exchange only gets there if the server neither read
+    // nor answered.  A healthy one is under a millisecond -- the 1,600
+    // exchanges of a standalone run finish inside a second of wall clock -- so
+    // this is a hang bound with three orders of magnitude in it (#483).
+    // `worst` is the worst *slow* exchange, and zero when there were none.
     ok("  nothing took longer than four seconds", slow == 0,
        std::to_string(slow) + " slow, worst " + std::to_string(worst) + "s");
 

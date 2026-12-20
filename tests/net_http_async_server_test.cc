@@ -262,7 +262,10 @@ static void a_slow_loris_is_dropped() {
            status.find("200") == std::string::npos,
            broke ? "the connection broke mid-request" : "\"" + status + "\"");
 
-        ok("  and is let go at about the deadline", took < 3.0,
+        // The other way this ends is the client's own ten-second read
+        // timeout, at about eleven and a half seconds; the deadline case
+        // measures 0.48s.  Six sits between them (#483).
+        ok("  and is let go at about the deadline", took < 6.0,
            std::to_string(took) + "s");
     }
 
@@ -502,8 +505,8 @@ static void the_handler_runs_on_a_worker() {
  * other connection, so four requests to a 100ms handler take four hundred
  * milliseconds and nothing else is served meanwhile.  With it they overlap.
  *
- * Asserted as a ratio rather than a duration: four concurrent requests to a
- * handler that sleeps must take closer to one sleep than to four.
+ * Asserted as a count rather than a duration: more than one request must be
+ * inside the handler's sleep at the same moment.
  */
 static void a_slow_handler_does_not_stop_the_server() {
     std::cout << "\na slow handler does not stop the server:\n";
@@ -515,10 +518,22 @@ static void a_slow_handler_does_not_stop_the_server() {
     http::server s(http::server::async_t(), 0, "127.0.0.1",
                    sys::tls_context(), p);
 
-    // Stands in for a file read, a query, a render.
-    s.route("GET", "/slow", [](const http::server::Request&,
-                               http::server::response& r) {
+    // Stands in for a file read, a query, a render.  live and most count how
+    // many are inside the sleep at once, which is the assertion.
+    std::atomic<int> live(0);
+    std::atomic<int> most(0);
+
+    s.route("GET", "/slow", [&live, &most](const http::server::Request&,
+                                           http::server::response& r) {
+        const int now = ++live;
+
+        int seen = most.load();
+        while(now > seen && !most.compare_exchange_weak(seen, now))
+            ;
+
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+        live--;
 
         r.status(200).type("text/plain").body("slow\n");
     });
@@ -552,9 +567,13 @@ static void a_slow_handler_does_not_stop_the_server() {
     ok("  all four were served", answered.load() == N,
        std::to_string(answered.load()) + " of " + std::to_string(N));
 
-    // Serialised on the reactor this is 0.4s; overlapped on four workers it is
-    // a little over 0.1s.  The midpoint is a wide margin either way.
-    ok("  and they overlapped rather than queueing", took < 0.25,
+    // Serialised on the reactor the peak is one, whatever the clock says;
+    // overlapped on the pool it is more.  This used to be `took < 0.25`
+    // against a measured 0.106s -- the tightest bound in the suite, 144ms of
+    // slack under make -j8 -- which was this same property measured through
+    // the scheduler (#483).  The time is still reported.
+    ok("  and they overlapped rather than queueing", most.load() > 1,
+       "peak " + std::to_string(most.load()) + ", " +
        std::to_string(took) + "s for " + std::to_string(N) +
        " x 100ms handlers");
 

@@ -45,6 +45,7 @@
 #include <cstdio>
 #include <iostream>
 #include <string>
+#include <atomic>
 #include <thread>
 
 namespace sys = jlib::sys;
@@ -221,7 +222,11 @@ static void plaintext_the_reactor_cannot_see(const std::string& cert,
         "HTTP/1.1 200 OK\r\nContent-Length: " +
         std::to_string(payload.size()) + "\r\n\r\n" + payload;
 
-    std::thread server([&l, &ctx, whole]{
+    // Set before the close, so a reader that finished can be asked whether
+    // the close is what finished it.
+    std::atomic<bool> closed{false};
+
+    std::thread server([&l, &ctx, whole, &closed]{
         try {
             const int fd = l.accept(10);
 
@@ -236,8 +241,14 @@ static void plaintext_the_reactor_cannot_see(const std::string& cert,
 
             // Held open, so nothing the client does can be satisfied by a
             // close -- which is the other thing that would wake a
-            // descriptor-only reader.
-            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            // descriptor-only reader.  A second and a half rather than the
+            // four hundred milliseconds it was: the right reader finishes in
+            // seven milliseconds and the wrong one when this close wakes it,
+            // the assertion below is about which came first, and the gap
+            // between them is the margin a loaded machine gets (#483).
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+
+            closed = true;
 
             ::close(fd);
         }
@@ -253,16 +264,23 @@ static void plaintext_the_reactor_cannot_see(const std::string& cert,
     // Driven by hand rather than with run_until_complete, and bounded.  A
     // reader that got this wrong does not return a wrong answer -- it *hangs*,
     // waiting on a descriptor that will never be readable again, and a test
-    // whose failure mode is a hung suite is a bad test.  Two seconds is far
-    // beyond the six milliseconds the right answer takes and comfortably short
-    // of the four hundred the server holds the connection for.
+    // whose failure mode is a hung suite is a bad test.  Three seconds is far
+    // beyond the seven milliseconds the right answer takes and past the
+    // second and a half the server holds the connection for, so a wrong
+    // reader finishes inside it -- woken by the close -- and is named below,
+    // rather than merely timing out here.
     const auto start = std::chrono::steady_clock::now();
-    const auto deadline = start + std::chrono::seconds(2);
+    const auto deadline = start + std::chrono::seconds(3);
 
     read_it.start();
 
     while(!read_it.done() && std::chrono::steady_clock::now() < deadline)
         r.run_one(std::chrono::milliseconds(50));
+
+    // Taken the moment the read is seen to be done, before anything else:
+    // had the server already closed?  The right reader is done long before;
+    // the wrong one is done *because* of it.
+    const bool after_close = closed.load();
 
     const double took =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
@@ -273,9 +291,9 @@ static void plaintext_the_reactor_cannot_see(const std::string& cert,
     // has nothing to report.
     // Two assertions, and only the second one catches the design error.  A
     // reader that asks the descriptor first still *finishes* -- the server's
-    // close four hundred milliseconds later wakes it -- so "did it finish"
-    // passes either way.  What separates them is how long it took: measured,
-    // 8.8ms against 406ms.
+    // close wakes it -- so "did it finish" passes either way.  What separates
+    // them is whether that close had happened yet: measured, 8.8ms against
+    // 406ms, back when the server closed at four hundred.
     ok("  the read finished at all", read_it.done(),
        read_it.done() ? std::to_string(took) + "s"
                       : "still parked after " + std::to_string(took) + "s");
@@ -292,8 +310,20 @@ static void plaintext_the_reactor_cannot_see(const std::string& cert,
     ok("  and the body came out of the SSL's own buffer", body == payload,
        std::to_string(body.size()) + " octets");
 
-    ok("  and without ever waiting on the descriptor", took < 0.35,
-       std::to_string(took) + "s");
+    // The assertion the section exists for, and it is an order of events
+    // rather than a clock.  It used to be `took < 0.35`: the right reader
+    // takes 7ms and the wrong one 406ms, so the bound sat 56ms under the
+    // failure it was there to catch and 343ms over the behaviour it was there
+    // to pass -- and under make -j8 a 343ms stall is not rare.  Now the wrong
+    // reader is the one the close woke, whenever that was, and a loaded
+    // machine has to stall this thread for the whole hold to fail the right
+    // one (#483).
+    ok("  and without ever waiting on the descriptor",
+       read_it.done() && !after_close,
+       !read_it.done() ? "never finished"
+       : (after_close ? "finished only after the server closed, at "
+                      : "finished before the server closed, at ") +
+         std::to_string(took) + "s");
 }
 
 /** A framing function converted for plain descriptors works over TLS unchanged. */
@@ -371,13 +401,20 @@ static void a_handshake_can_be_cancelled() {
     sys::listener l(0, "127.0.0.1");
 
     // Accepts and holds the connection open without speaking TLS at all.
-    std::thread mute([&l]{
+    // gave_up is set before the close, so the client can tell a cancellation
+    // it was handed at the deadline from one it only noticed when the peer
+    // went away.
+    std::atomic<bool> gave_up{false};
+
+    std::thread mute([&l, &gave_up]{
         try {
             const int fd = l.accept(10);
 
             if(fd < 0) return;
 
             std::this_thread::sleep_for(std::chrono::seconds(3));
+
+            gave_up = true;
 
             ::close(fd);
         }
@@ -406,16 +443,26 @@ static void a_handshake_can_be_cancelled() {
     try { sys::run_until_complete(r, shake); }
     catch(sys::cancelled&) { cancelled = true; }
 
+    // Read the moment the wait returns, before the join below makes it true
+    // for everybody.
+    const bool peer_had_gone = gave_up.load();
+
     const double took =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
         .count();
 
     ok("  a deadline ends it", cancelled);
 
-    // Without this it would sit until the peer closed at three seconds, or
-    // forever against one that did not.
-    ok("  well before the peer gives up", took < 1.5,
-       std::to_string(took) + "s");
+    // Without the deadline it would sit until the peer closed at three
+    // seconds, or forever against one that did not.  Asserted as an order of
+    // events: the cancellation arrived while the peer was still holding the
+    // connection.  It used to be `took < 1.5` against a measured 0.1s, which
+    // said the same thing through the clock and could not tell a deadline
+    // that *fired* at 100ms from one whose cancellation was only delivered
+    // when the close woke the task (#483).
+    ok("  well before the peer gives up", !peer_had_gone,
+       std::to_string(took) + "s" +
+       (peer_had_gone ? ", after the peer had closed" : ""));
 
     ok("  and it never established", !tls.established());
 

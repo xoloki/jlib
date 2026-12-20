@@ -51,8 +51,10 @@
 #include <atomic>
 #include <condition_variable>
 #include <map>
+#include <mutex>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -73,7 +75,30 @@ static double seconds_since(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
 }
 
-/** Send one line and read one back.  "" if anything went wrong. */
+/**
+ * How many ask() calls have failed, and what the last one said.  A client in
+ * a test that swallows its errors leaves a miss with nothing to say: #481 was
+ * "8/10" and no hint that the kernel had refused the other two.
+ */
+static std::atomic<int> asks_failed{0};
+static std::mutex ask_failure_lock;
+static std::string ask_failure;
+
+static std::string last_ask_failure() {
+    std::lock_guard<std::mutex> lock(ask_failure_lock);
+
+    return ask_failure;
+}
+
+static void ask_failed(const std::string& why) {
+    asks_failed++;
+
+    std::lock_guard<std::mutex> lock(ask_failure_lock);
+
+    ask_failure = why;
+}
+
+/** Send one line and read one back.  "" if anything went wrong -- counted. */
 static std::string ask(unsigned short port, const std::string& what) {
     try {
         sys::socketstream s("127.0.0.1", port, 5);
@@ -84,11 +109,28 @@ static std::string ask(unsigned short port, const std::string& what) {
         std::string line;
         std::getline(s, line);
 
+        // Only the connect throws.  A write or read that fails afterwards sets
+        // the stream's state and leaves errno, and a timeout sets timed_out();
+        // none of them is an exception.  That is how a connection the kernel
+        // completed and then reset -- which is what a full listen backlog does
+        // on this platform -- came out of here as "" and *uncounted* the first
+        // time the sabotage for #481 was run, with a counter in the catch
+        // below that never fired.  errno is taken before anything can touch it.
+        const int err = errno;
+
+        if(s.timed_out())
+            ask_failed("timed out waiting for the reply");
+        else if(!s)
+            ask_failed(err ? std::string("the stream failed: ") + std::strerror(err)
+                           : std::string("closed before replying"));
+
         while(!line.empty() && line.back() == '\r') line.pop_back();
 
         return line;
     }
-    catch(std::exception&) {
+    catch(std::exception& e) {
+        ask_failed(e.what());
+
         return std::string();
     }
 }
@@ -239,11 +281,16 @@ static void several_at_once_when_asked() {
 
     // The direct assertion that this is concurrent at all.  Serially, twelve
     // handlers of 150ms take at least 1.8 seconds and the maximum overlap is 1.
+    //
+    // The wall-clock time is reported, not asserted.  A second line used to
+    // follow this one -- "took less than serving them one by one would", 1.8s
+    // against a measured 0.46s -- and it is implied by this one, since two
+    // handlers overlapping for a millisecond already make the total shorter
+    // than the sum.  Unlike this one it was a claim about the scheduler, which
+    // under make -j8 is not this test's to make (#483).
     ok("more than one handler ran at once", most.load() > 1,
-       "peak " + std::to_string(most.load()));
-
-    ok("and it took less than serving them one by one would",
-       took < clients * 0.15, std::to_string(took) + "s");
+       "peak " + std::to_string(most.load()) + " in " +
+       std::to_string(took) + "s");
 
     // The cap is a cap.  Four threads means never five.
     ok("and never more than the cap", most.load() <= 4,
@@ -261,7 +308,17 @@ static void the_cap_holds_at_two() {
     sys::server::policy p;
     p.threads = 2;
 
-    sys::server srv(0, [&live, &most, &done](sys::socketstream& s, const sys::peer&) {
+    const int clients = 10;
+
+    // A listen backlog the clients fit in, said here rather than inherited.
+    // The claim at the end is that the eight who do not fit the pool wait in
+    // the kernel's backlog -- and the default backlog used to be eight, so
+    // when all ten connected before the first serve_one(), ten met a queue
+    // that held eight.  Under make -j8 they can: #481 measured two refused.
+    // A test that needs the kernel to hold N connections says N.
+    sys::listener l(0, "127.0.0.1", clients);
+
+    sys::server srv(std::move(l), [&live, &most, &done](sys::socketstream& s, const sys::peer&) {
         const int now = ++live;
 
         int seen = most.load();
@@ -276,10 +333,11 @@ static void the_cap_holds_at_two() {
 
         live--;
         done++;
-    }, "127.0.0.1", sys::tls_context(), p);
+    }, sys::tls_context(), p);
 
-    const int clients = 10;
     std::vector<std::thread> them;
+
+    const int failed_before = asks_failed.load();
 
     for(int i = 0; i < clients; i++)
         them.emplace_back([&srv] { ask(srv.port(), "go"); });
@@ -295,9 +353,16 @@ static void the_cap_holds_at_two() {
        "peak " + std::to_string(most.load()));
 
     // Nothing is dropped: the ones that did not fit waited in the kernel's
-    // listen backlog, which is where a connection is supposed to wait.
-    ok("and none of the ten was dropped", done.load() == clients,
-       std::to_string(done.load()) + "/" + std::to_string(clients));
+    // listen backlog, which is where a connection is supposed to wait, and
+    // which the listener above was sized to let them.  The clients are joined,
+    // so their failure count is final and says where a miss happened.
+    const int failed = asks_failed.load() - failed_before;
+
+    ok("and none of the ten was dropped", done.load() == clients && failed == 0,
+       std::to_string(done.load()) + "/" + std::to_string(clients) +
+       (failed ? ", " + std::to_string(failed) + " client(s) failed, last: " +
+                 last_ask_failure()
+               : ""));
 }
 
 static void the_two_paths_became_one() {
@@ -970,10 +1035,14 @@ static void stopping() {
 
     const double took = seconds_since(start);
 
-    // Promptly, which is the whole reason for the wake pipe: a loop that
-    // polled with a short timeout instead would take up to that timeout, and a
-    // loop that closed its own listening descriptor would be racing.
-    ok("run() returns as soon as stop() is called", took < 1.0,
+    // Promptly, which is the whole reason for the wake pipe: run() is
+    // serve_one(0), a run_one(forever), so a loop nothing woke would never
+    // return at all, and a loop that closed its own listening descriptor
+    // would be racing.  Measured, 0.0002s.  The bound separates "returned"
+    // from "hung" and nothing finer: five seconds does that as well as the
+    // one second it used to be, and a machine under make -j8 has to stall
+    // this thread for five to fail it wrongly (#483).
+    ok("run() returns as soon as stop() is called", took < 5.0,
        std::to_string(took) + "s");
 
     ok("and the server says it is stopped", srv.stopped());

@@ -341,6 +341,12 @@ static void it_is_quick_enough(const ai::tokenizer& t) {
     // Not a benchmark, a bound.  encode() is quadratic in the symbol count and
     // the header says so; this is here to notice if that ever stops being fine
     // for a prompt-sized input rather than to measure how fast it is.
+    //
+    // Measured, 0.21ms, so the bound is 236x over the figure.  This is pure
+    // CPU on one thread with no I/O and nothing to wait for, so a loaded
+    // machine costs it a contention factor and not a scheduler stall, and no
+    // plausible factor closes 236x.  A regression that did would be the
+    // quadratic going wrong, which is what this is for (#483).
     ok("  a twenty-token prompt encodes in under 50ms", ms < 50.0,
        std::to_string(ms) + "ms");
 

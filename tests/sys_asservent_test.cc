@@ -276,7 +276,9 @@ static void the_destructor_waits_for_the_worker() {
     // The assertion is that this returns at all.  Before the fix it returned
     // instantly and left the thread running on a destroyed object; a
     // destructor that joined without asking the loop to leave would never
-    // return.  Both failures are visible here, at opposite ends.
+    // return.  Both failures are visible here, at opposite ends.  Measured,
+    // 0.00003s: two seconds is a hang bound with five orders of magnitude in
+    // it, not a claim about how fast a join is (#483).
     ok("it returns, and promptly", took < 2.0, std::to_string(took) + "s");
 }
 
@@ -296,27 +298,37 @@ static void an_idle_worker_costs_nothing() {
     // indistinguishable from the worker's.
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
+    const unsigned long passes_before = c.passes();
     const double before = cpu_seconds();
 
     std::this_thread::sleep_for(std::chrono::seconds(3));
 
+    const unsigned long woke = c.passes() - passes_before;
     const double used = cpu_seconds() - before;
 
-    // Process-wide CPU, but the only two threads are this one -- asleep in
-    // nanosleep -- and the worker, which should be blocked on a condition
-    // variable.  Three measurements set the threshold:
+    // **Count the wakeups, do not time them.**
     //
-    //   0.040s  the old loop, polling the request pipe on a 1ms timeout
-    //   0.021s  a 1ms *timed* wait on the condition variable, which is the
-    //           cheaper way to write the same mistake and so the one the
-    //           threshold has to catch
-    //   0.00004s  blocking, which is below what getrusage can resolve
+    // The property is that an idle worker *blocks*: it waits on the condition
+    // variable with no timeout, so it should not come out of the wait at all
+    // while nothing arrives.  The old loop polled the request pipe on a 1ms
+    // timeout, which is ~3000 passes over this interval against zero -- and
+    // the 1ms *timed* wait somebody might write instead, the cheaper way to
+    // make the same mistake, has exactly the same signature here.
     //
-    // 5ms sits four times under the cheapest spin and a hundred times over
-    // the real figure.  An earlier 20ms threshold passed the middle case by
-    // 4%, which is not a threshold, it is a coin toss.
-    ok("three idle seconds burn no measurable CPU", used >= 0 && used < 0.005,
-       std::to_string(used) + "s over 3s idle");
+    // This used to assert `used < 0.005` CPU-seconds, the threshold
+    // sys_servent_test carried too, and the three measurements that set it
+    // were sound: 0.040s for the pipe poll, 0.021s for the timed wait,
+    // 0.00004s blocking.  But it was a claim about the host as much as about
+    // this loop: getrusage is process-wide, and under a thrashing host an
+    // idle process with nothing spinning measured 0.0059s and 0.0063s (#408),
+    // over the ceiling with nothing wrong.  Servent moved to counting in
+    // #413; this is the same move (#412).
+    //
+    // The CPU figure is still reported, because it is what somebody looking
+    // at a failure wants to see.  It is simply not what is asserted.
+    ok("an idle worker does not come out of its wait at all", woke == 0,
+       std::to_string(woke) + " passes in 3s idle, costing " +
+       std::to_string(used) + "s of CPU");
 
     ok("and the worker is still there afterwards",
        (c.push(job{2}), within(5, [&c] { return c.handled() == 2; })));
@@ -508,10 +520,17 @@ int main() {
     // recorded rather than fixed, and why the request side could not simply be
     // given a blocking write instead.
     //
-    // Not the idle measurement on a loaded machine.  getrusage is per-process
-    // and the other threads here are asleep, so load does not add CPU to this
-    // process -- but a machine thrashing hard enough to lengthen nanosleep
-    // would shorten the window rather than widen it, which fails safe.
+    // Not the idle measurement on a loaded machine, now that it counts the
+    // worker's wakeups rather than the process's CPU.  The paragraph that
+    // stood here said getrusage was per-process and so load could not add CPU
+    // to this process, and that a thrashing host would shorten the window and
+    // fail safe.  Both halves were wrong, measurably (#408): per-process
+    // accounting insulates a measurement from a host that is merely busy, not
+    // from one that is thrashing, which put 6ms on an idle process over three
+    // seconds; and the failure was a ceiling breached with nothing spinning,
+    // which reads as a regression of #121 -- unsafe, not safe.  Kept rather
+    // than deleted, so the next reader does not re-derive the same wrong
+    // conclusion from the same right observation (#412).
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
               << " failure(s)\n";
 
