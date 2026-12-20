@@ -46,10 +46,14 @@
  *
  * `CUP` (`ESC[r;cH`), `VPA` (`ESC[rd`), the four one-axis moves
  * (`ESC[nA/B/C/D`), `EL` (`ESC[K`, `ESC[0K`, `ESC[1K`, `ESC[2K`), `ED`
- * (`ESC[J`, `ESC[2J`), the three character edits -- `DCH` (`ESC[nP`), `ICH`
- * (`ESC[n@`) and `ECH` (`ESC[nX`) -- and `CR`, `LF` and `BS`. Every other
- * CSI -- colour, scroll regions, cursor visibility -- is parsed and
- * discarded, and the two character-set sequences (`ESC(B`) are skipped.
+ * (`ESC[J`, `ESC[0J`, `ESC[1J`, `ESC[2J`), the three character edits --
+ * `DCH` (`ESC[nP`), `ICH` (`ESC[n@`) and `ECH` (`ESC[nX`) -- **scrolling**:
+ * the region (`DECSTBM`, `ESC[t;br`), `SU` and `SD` (`ESC[nS`, `ESC[nT`),
+ * `IL` and `DL` (`ESC[nL`, `ESC[nM`), `IND`, `RI` and `NEL` (`ESC D`,
+ * `ESC M`, `ESC E`) -- and `CR`, `LF` and `BS`, with `LF` at the region's
+ * bottom margin scrolling it. Every other CSI -- colour, cursor visibility
+ * -- is parsed and discarded, and the two character-set sequences (`ESC(B`)
+ * are skipped.
  *
  * **The character edits were added after they bit, which is this file's
  * rule.** ncurses shortens a line in the middle with `DCH` when that is
@@ -60,17 +64,24 @@
  * whose length changes could have been failing, or passing, for the wrong
  * reason. xterm's terminfo offers all three, so all three are here.
  *
+ * **Scrolling was added the same way, and it bit harder** (#485). This list
+ * said ncurses set a scroll region but did not depend on it for the drawing
+ * asserted here. It does: once the transcript has more lines than its rows,
+ * ncurses moves the unchanged ones with `ESC[t;br` and `ESC[S` rather than
+ * rewriting them, and a model that discarded both left the old rows where
+ * they were and wrote the new text over them -- `written math.cc, 17 to 21
+ * lines& v) {`, the tail of a line that had scrolled away on any real
+ * terminal. That was reported as a juanaco redraw bug and put in #484 as a
+ * phase before anyone had looked at a real screen.
+ *
  * ### What it does not model, and where that will bite
  *
- * - **Scroll regions.** `ESC[r;sr` is discarded, so a program that sets one
- *   and relies on `LF` scrolling inside it will be modelled wrongly. ncurses
- *   does set one; it does not depend on it for the drawing asserted here.
  * - **Line wrap at the right margin.** A write past the last column is
  *   truncated rather than wrapped.
  * - **Width.** One byte is one cell, so a multi-byte character occupies as
  *   many cells as it has bytes and a wide character is counted as one. Enough
  *   for ASCII assertions and wrong for anything else.
- * - **Alternate screens, insert/delete line, tabs.**
+ * - **Alternate screens and tabs.**
  *
  * It is a diagnostic instrument, not a terminal. When an assertion disagrees
  * with a real terminal, this file is the thing to doubt first.
@@ -87,7 +98,8 @@ namespace tests {
 class vt {
 public:
     vt(int rows, int cols)
-        : m_rows(rows), m_cols(cols), m_cells(std::size_t(rows * cols), ' ')
+        : m_rows(rows), m_cols(cols), m_bottom(rows - 1),
+          m_cells(std::size_t(rows * cols), ' ')
     {}
 
     /** Apply bytes.  Can be called repeatedly as more arrive. */
@@ -98,7 +110,7 @@ public:
             if(c == 27) { i = escape(bytes, i); continue; }
 
             if(c == '\r') { m_col = 0; continue; }
-            if(c == '\n') { down(); m_col = 0; continue; }
+            if(c == '\n') { index(); m_col = 0; continue; }
             if(c == '\b') { if(m_col) m_col--; continue; }
             if(c == 7) continue;                        // bell
 
@@ -160,6 +172,40 @@ private:
 
     void down() { if(m_row < m_rows - 1) m_row++; }
 
+    /** Down a row, or at the region's bottom margin, scroll the region. */
+    void index() {
+        if(m_row == m_bottom) scroll_up(m_top, 1);
+        else down();
+    }
+
+    /** Up a row, or at the region's top margin, scroll it the other way. */
+    void reverse_index() {
+        if(m_row == m_top) scroll_down(m_top, 1);
+        else if(m_row > 0) m_row--;
+    }
+
+    /**
+     * Rows `from` to the region's bottom move up `k`, and blank rows come in
+     * at the bottom. With `from` the top margin it is SU; with the cursor's
+     * row it is DL.
+     */
+    void scroll_up(int from, int k) {
+        if(from < m_top || from > m_bottom) return;
+
+        for(int r = from; r <= m_bottom; r++)
+            for(int c = 0; c < m_cols; c++)
+                cell(r, c) = r + k <= m_bottom ? cell(r + k, c) : ' ';
+    }
+
+    /** The other way: SD, or IL at the cursor's row. */
+    void scroll_down(int from, int k) {
+        if(from < m_top || from > m_bottom) return;
+
+        for(int r = m_bottom; r >= from; r--)
+            for(int c = 0; c < m_cols; c++)
+                cell(r, c) = r - k >= from ? cell(r - k, c) : ' ';
+    }
+
     void erase_line(int mode) {
         if(m_row < 0 || m_row >= m_rows) return;
 
@@ -174,6 +220,16 @@ private:
         m_cells.assign(std::size_t(m_rows * m_cols), ' ');
     }
 
+    /** ED: 0 from the cursor to the end, 1 from the start to the cursor. */
+    void erase_display(int mode) {
+        if(mode == 2 || mode == 3) { erase_all(); return; }
+
+        const int at = m_row * m_cols + m_col;
+
+        for(int i = 0; i < m_rows * m_cols; i++)
+            if(mode == 1 ? i <= at : i >= at) m_cells[std::size_t(i)] = ' ';
+    }
+
     /** Consume one escape sequence; returns the index of its last byte. */
     std::size_t escape(const std::string& s, std::size_t at) {
         if(at + 1 >= s.size()) return at;
@@ -183,6 +239,12 @@ private:
         // ESC(B and friends: a character set selection, two bytes of payload.
         if(kind == '(' || kind == ')' || kind == '*' || kind == '+')
             return at + 2 < s.size() ? at + 2 : s.size() - 1;
+
+        // IND, RI and NEL: the two-byte forms of moving a row and scrolling
+        // at the margin.
+        if(kind == 'D') { index(); return at + 1; }
+        if(kind == 'M') { reverse_index(); return at + 1; }
+        if(kind == 'E') { index(); m_col = 0; return at + 1; }
 
         if(kind != '[') return at + 1;                  // ESC something: skip
 
@@ -225,7 +287,32 @@ private:
         case 'D': m_col -= n.empty() || !n[0] ? 1 : n[0]; break;
 
         case 'K': erase_line(n.empty() ? 0 : n[0]); break;
-        case 'J': erase_all(); break;
+        case 'J': erase_display(n.empty() ? 0 : n[0]); break;
+
+        // The scroll region. xterm homes the cursor when it is set, and so
+        // does ncurses' idea of it; a region that is not one is ignored.
+        case 'r': {
+            const int top = (n.size() > 0 && n[0] > 0 ? n[0] : 1) - 1;
+            const int bottom = (n.size() > 1 && n[1] > 0 ? n[1] : m_rows) - 1;
+
+            if(top < bottom && bottom < m_rows) {
+                m_top = top;
+                m_bottom = bottom;
+            }
+
+            m_row = 0;
+            m_col = 0;
+
+            break;
+        }
+
+        case 'S': scroll_up(m_top, n.empty() || !n[0] ? 1 : n[0]); break;
+        case 'T': scroll_down(m_top, n.empty() || !n[0] ? 1 : n[0]); break;
+
+        // Insert and delete lines, inside the region and from the cursor's
+        // row; outside the region they do nothing, as on xterm.
+        case 'L': scroll_down(m_row, n.empty() || !n[0] ? 1 : n[0]); break;
+        case 'M': scroll_up(m_row, n.empty() || !n[0] ? 1 : n[0]); break;
 
         // Delete characters: the rest of the line shifts left, and blanks
         // come in at the right margin.
@@ -259,7 +346,7 @@ private:
             break;
         }
 
-        default: break;                                 // SGR, scroll region…
+        default: break;                                 // SGR, and the rest
         }
 
         if(m_row < 0) m_row = 0;
@@ -301,6 +388,11 @@ private:
     int m_cols;
     int m_row = 0;
     int m_col = 0;
+
+    // The scroll region, inclusive; the whole screen until one is set.
+    int m_top = 0;
+    int m_bottom;
+
     std::vector<char> m_cells;
 };
 
