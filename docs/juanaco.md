@@ -182,6 +182,7 @@ loop = on
 | `attempts` | `--attempts` | 3; `/mode attempts` |
 | `yes` | `--yes`, `--ask` | off |
 | `stream` | `--stream`, `--no-stream` | on |
+| `instructions` | `--instructions` | `AGENTS.md`, else `CLAUDE.md`; empty for none |
 
 **A setting's name is its flag's, without the dashes**, so one table documents both, and one function applies both: a flag is turned into the setting of the same name and applied after the file. That is also why `--context 16k` is refused now. It went through `atoll` before and became 16, which is a working context of sixteen tokens and no error.
 
@@ -203,6 +204,28 @@ loop = on
 -- settings from /Users/you/.config/juanaco/config
 -- for this project: [~/src], then [~/src/jlib]
 ```
+
+## Project instructions
+
+**A file in the project root goes into the system prompt** (#492), as `CLAUDE.md` does for Claude Code. It is `AGENTS.md`, or `CLAUDE.md` when there is no `AGENTS.md`. The first is the name several harnesses have converged on, and the second is what this repository has, so juanaco pointed at jlib finds its rules without a copy. `instructions = NAME` names exactly one file instead, relative to `--root`, and can sit in a project's section; `instructions =`, empty, means none. Only the root is looked in: walking up to `/` and merging every file on the way is a policy about monorepos, and nothing here needs it yet.
+
+**They go in the system turn, after jcode's own**, introduced as the project's and naming their file, so the reply format still comes first and "always answer in British English" is not read as a change to it. They are read again for every request, as the files are, so an edit to them applies to the next prompt. They are never part of the carried conversation, because the system turn is laid out fresh each time.
+
+**They are costed after the files, and dropped whole when they do not fit.** Files win because a model without the file cannot edit it at all, while one without the instructions edits it without the house style. The earlier conversation is costed after both, so the order is: the format and the request, which are never dropped, then the files, then the instructions, then the conversation. A drop is said, in the transcript and in `/files`, as a file's is.
+
+**That rule is not academic.** Instructions are written for models with far bigger contexts than these: jlib's own `CLAUDE.md` is 29,888 bytes, 10,675 tokens by `estimate_tokens`. That is more than the default budget of 8,192 by itself, and two thirds of a 16k one. So the opening notes say how big the instructions are against the budget, before the first prompt finds out:
+
+```
+-- the project's instructions from CLAUDE.md, about 10675 tokens of 16384, sent when the files leave room
+```
+
+**So jlib has an `AGENTS.md` too**, written for a 7B model: the conventions a reply has to follow and how to build and test, and nothing about how the agents here work. It is 1,972 bytes, and juanaco says so:
+
+```
+-- the project's instructions from AGENTS.md, about 705 tokens of 8192, sent when the files leave room
+```
+
+`CLAUDE.md` stays the long version, for agents with the context to read it.
 
 ## How it is tested
 

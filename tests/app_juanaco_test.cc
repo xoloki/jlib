@@ -61,6 +61,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -924,6 +925,164 @@ int main() {
         p.send("/quit\r");
 
         ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
+        // **The project's instructions, in the request** (#492): read from
+        // the scripted endpoint's copy of what was sent, which is the only
+        // place it can be seen that they went at all.
+        std::cout << "\nthe project's instructions (#492):\n";
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "int main() { return 0; }\n");
+        tr.put("AGENTS.md", "RULE-FROM-AGENTS\n");
+        tr.put("CLAUDE.md", "RULE-FROM-CLAUDE\n");
+        tr.put("NOTES.md", "RULE-FROM-NOTES\n");
+
+        // Bigger than the default budget of 8192 by itself, as jlib's own
+        // CLAUDE.md is.
+        tr.put("BIG.md", std::string(40000, 'x') + "\n");
+
+        sc.content = "Nothing to change.";
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root",
+                                              tr.path, "--yes" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+            argv.push_back("hello.cc");
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        // One prompt, and what the endpoint was sent for it.
+        const auto ask = [&](tests::pty& p, const std::string& prompt) {
+            const int n = sc.requests + 1;
+
+            p.send(prompt + "\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            return std::string(sc.last_body);
+        };
+
+        const auto quit = [&](tests::pty& p) {
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        };
+
+        {
+            std::unique_ptr<tests::pty> p = start({});
+
+            ok("with both, the opening notes name AGENTS.md and its size",
+               shown(*p).shows("-- the project's instructions from AGENTS.md, "
+                               "about"), shown(*p).dump());
+
+            const std::string body = ask(*p, "anything");
+
+            ok("  and it is AGENTS.md that is sent",
+               body.find("RULE-FROM-AGENTS") != std::string::npos &&
+                   body.find("RULE-FROM-CLAUDE") == std::string::npos,
+               body.substr(0, 300));
+
+            p->send("/files\r");
+
+            until(*p, [](const tests::vt& v) {
+                return v.shows("instructions, from");
+            }, 10.0);
+
+            ok("  /files says they went",
+               shown(*p).shows("and the project's instructions, from AGENTS.md"),
+               shown(*p).dump());
+
+            // Read again for every request, as the files are.
+            tr.put("AGENTS.md", "RULE-EDITED\n");
+
+            const std::string again = ask(*p, "and again");
+
+            ok("  an edit to them reaches the next request",
+               again.find("RULE-EDITED") != std::string::npos &&
+                   again.find("RULE-FROM-AGENTS") == std::string::npos,
+               again.substr(0, 300));
+
+            quit(*p);
+        }
+
+        std::remove((tr.path + "/AGENTS.md").c_str());
+
+        {
+            std::unique_ptr<tests::pty> p = start({});
+
+            const std::string body = ask(*p, "anything");
+
+            ok("without AGENTS.md, CLAUDE.md is sent",
+               body.find("RULE-FROM-CLAUDE") != std::string::npos, body.substr(0, 300));
+
+            quit(*p);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--instructions", "NOTES.md" });
+
+            const std::string body = ask(*p, "anything");
+
+            ok("--instructions names exactly one file",
+               body.find("RULE-FROM-NOTES") != std::string::npos &&
+                   body.find("RULE-FROM-CLAUDE") == std::string::npos,
+               body.substr(0, 300));
+
+            quit(*p);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--instructions", "" });
+
+            const bool noted = shown(*p).shows("the project's instructions");
+
+            const std::string body = ask(*p, "anything");
+
+            ok("--instructions with nothing sends none, and says nothing",
+               body.find("RULE-FROM") == std::string::npos && !noted,
+               body.substr(0, 300));
+
+            quit(*p);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--instructions", "MISSING.md" });
+
+            ok("a named file that cannot be read is said at the start",
+               shown(*p).shows("cannot read the instructions"), shown(*p).dump());
+
+            quit(*p);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--instructions", "BIG.md" });
+
+            const std::string body = ask(*p, "anything");
+
+            // The file wins: it is what the edit is about.
+            ok("instructions bigger than the budget are left out whole, and the file is not",
+               body.find("xxxxxxxx") == std::string::npos &&
+                   body.find("int main() { return 0; }") != std::string::npos,
+               body.substr(0, 300));
+
+            ok("  and that is said",
+               shown(*p).shows("left out BIG.md, the project's instructions"),
+               shown(*p).dump());
+
+            quit(*p);
+        }
     }
 
     {

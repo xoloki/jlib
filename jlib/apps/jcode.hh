@@ -279,6 +279,9 @@ struct plan {
     /** The files that made it in, in the order they appear. */
     std::vector<std::string> sent;
 
+    /** The instructions' name if they made it in, and empty if not (#492). */
+    std::string instructed;
+
     /** What was left out, and why -- the same policy as every other guess. */
     std::vector<std::string> dropped;
 
@@ -299,11 +302,19 @@ struct plan {
  * own question does not fit is laid out anyway and left to the server to
  * refuse, because refusing it here would be this code deciding what the model
  * can read.
+ *
+ * **`instructions` are the project's own** (#492) -- an `AGENTS.md` -- and go
+ * in the system turn after jcode's, so the reply format still comes first.
+ * They are costed **after the files** and dropped whole when they do not
+ * fit, with a reason, like a file: a model without the file cannot edit it
+ * at all, and one without the instructions edits it without the house style.
+ * An empty `content` is none.
  */
 plan lay_out(const std::string& request, const std::vector<source>& files,
              std::size_t budget,
              const std::vector<tool>& tools = std::vector<tool>(),
-             format want = format::whole);
+             format want = format::whole,
+             const source& instructions = source());
 
 /**
  * How far the estimate was out, once a reply says what it really cost.

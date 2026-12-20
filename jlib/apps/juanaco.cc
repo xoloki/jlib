@@ -314,6 +314,7 @@ struct state {
     // and why, and what the estimator made of it.
     std::vector<std::string> sent;
     std::vector<std::string> dropped;
+    std::string instructed;   ///< the instructions' name, if they went (#492)
     std::size_t estimate = 0;
     bool laid_out = false;
 
@@ -446,6 +447,14 @@ struct options {
 
     /** The files put in front of the model, named on the command line. */
     std::vector<std::string> names;
+
+    /**
+     * The project's instructions (#492): with none named, `AGENTS.md` and
+     * then `CLAUDE.md` under the root; named, exactly that file, and named
+     * empty, none at all. See find_instructions().
+     */
+    std::string instructions;
+    bool instructions_named = false;
 };
 
 /**
@@ -500,6 +509,13 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "url") { o.url = v.value; return ""; }
     if(n == "model") { o.model = v.value; return ""; }
     if(n == "build") { o.build = v.value; return ""; }
+
+    if(n == "instructions") {
+        o.instructions = v.value;
+        o.instructions_named = true;
+
+        return "";
+    }
 
     if(n == "context") {
         if(!number(0xffffffffu) || u == 0)
@@ -788,6 +804,7 @@ struct event {
     // news::layout
     std::vector<std::string> sent;
     std::vector<std::string> dropped;
+    std::string instructed;
     std::size_t estimate = 0;
     std::size_t carried = 0;
     std::size_t forgotten = 0;
@@ -915,6 +932,9 @@ struct job {
     std::string root;
     std::string build;      ///< empty when /mode build is off, or none given
 
+    std::string instructions;       ///< see options::instructions
+    bool instructions_named = false;
+
     std::size_t context = 8192;
     unsigned int tokens = 0;
     double timeout = 600;
@@ -943,6 +963,9 @@ job compose(const options& o, const state& s, const std::string& request) {
     // was cosmetic from phase 2 until #450.
     j.model = s.model;
     j.root = o.root;
+
+    j.instructions = o.instructions;
+    j.instructions_named = o.instructions_named;
 
     // **`/mode build on` with no --build has nothing to turn on.** The build
     // tool is registered only when a command was named (see jcode::toolbox),
@@ -980,6 +1003,28 @@ bool read_file(const std::string& root, const std::string& name,
 
     into.name = name;
     into.content = all.str();
+
+    return true;
+}
+
+/**
+ * The project's instructions (#492), into `into`; false only when a file was
+ * named and cannot be read.
+ *
+ * **`AGENTS.md`, then `CLAUDE.md`**, when none is named: the first is the
+ * name several harnesses have converged on, and the second is what this
+ * repository has, so juanaco pointed at jlib finds its rules without a copy.
+ * Neither being there is not an error, and leaves `into` empty. **The root
+ * only**, not every directory above it: walking up and merging is a policy
+ * about monorepos, and nothing here needs it yet.
+ */
+bool find_instructions(const std::string& root, bool named,
+                       const std::string& name, jcode::source& into)
+{
+    if(named) return name.empty() || read_file(root, name, into);
+
+    for(const char* n : { "AGENTS.md", "CLAUDE.md" })
+        if(read_file(root, n, into)) return true;
 
     return true;
 }
@@ -1049,8 +1094,16 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
     const std::vector<jcode::tool> tools = jcode::toolbox(j.root, j.build);
 
+    // Read again for every request, as the files are, so an edit to them
+    // applies to the next prompt (#492).
+    jcode::source rules;
+
+    if(!find_instructions(j.root, j.instructions_named, j.instructions, rules))
+        say(kind::note, "cannot read the instructions " + j.root + "/" +
+                        j.instructions);
+
     const jcode::plan plan =
-        jcode::lay_out(j.request, files, j.context, tools, j.shape);
+        jcode::lay_out(j.request, files, j.context, tools, j.shape, rules);
 
     for(const std::string& d : plan.dropped) say(kind::note, "left out " + d);
 
@@ -1080,6 +1133,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         e.n = news::layout;
         e.sent = plan.sent;
         e.dropped = plan.dropped;
+        e.instructed = plan.instructed;
         e.estimate = plan.estimate;
         e.carried = j.earlier.size() - forgotten;
         e.forgotten = forgotten;
@@ -2137,6 +2191,10 @@ bool command(const std::string& line, state& s, transcript& t,
 
         for(const std::string& n : s.sent) t.add(kind::note, "  sent  " + n);
 
+        if(!s.instructed.empty())
+            t.add(kind::note, "  and the project's instructions, from " +
+                              s.instructed);
+
         // Each with its reason, which lay_out() records for exactly this --
         // "the same policy as every other guess".
         for(const std::string& d : s.dropped)
@@ -2246,6 +2304,7 @@ void absorb(const event& e, state& s, transcript& t) {
     case news::layout:
         s.sent = e.sent;
         s.dropped = e.dropped;
+        s.instructed = e.instructed;
         s.estimate = e.estimate;
         s.laid_out = true;
         s.carried = e.carried;
@@ -2376,6 +2435,10 @@ void usage(std::ostream& o, const char* me) {
       << "  --no-stream     wait for the whole reply rather than watching\n"
       << "                  it arrive; the only way to get a token count;\n"
       << "                  --stream watches\n"
+      << "  --instructions F\n"
+      << "                  the project's instructions, under --root;\n"
+      << "                  without it AGENTS.md, else CLAUDE.md, and\n"
+      << "                  empty for none\n"
       << "  --task TEXT     what the top line says\n"
       << "  --help\n"
       << "\n"
@@ -2400,7 +2463,7 @@ int main(int argc, char** argv) {
 
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
-        "rounds", "attempts", 0
+        "rounds", "attempts", "instructions", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a
@@ -2515,6 +2578,23 @@ int main(int argc, char** argv) {
 
         if(!sections.empty())
             t.add(kind::note, "for this project: " + sections);
+    }
+
+    // **How big the instructions are against the budget, before the first
+    // prompt finds out** (#492). They are written for bigger models than
+    // these: jlib's own CLAUDE.md is more than the default budget by itself.
+    {
+        jcode::source rules;
+
+        if(!find_instructions(o.root, o.instructions_named, o.instructions, rules))
+            t.add(kind::note, "cannot read the instructions " + o.root + "/" +
+                              o.instructions);
+        else if(!rules.content.empty())
+            t.add(kind::note, "the project's instructions from " + rules.name +
+                              ", about " +
+                              std::to_string(jcode::estimate_tokens(rules.content)) +
+                              " tokens of " + std::to_string(o.context) +
+                              ", sent when the files leave room");
     }
 
     if(!o.yes)

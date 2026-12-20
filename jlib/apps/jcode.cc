@@ -449,7 +449,8 @@ std::string system_prompt(const std::vector<tool>& tools, format want,
 }
 
 plan lay_out(const std::string& request, const std::vector<source>& files,
-             std::size_t budget, const std::vector<tool>& tools, format want)
+             std::size_t budget, const std::vector<tool>& tools, format want,
+             const source& instructions)
 {
     plan out;
 
@@ -496,7 +497,34 @@ plan lay_out(const std::string& request, const std::vector<source>& files,
         out.sent.push_back(f.name);
     }
 
-    out.turns.push_back(std::make_pair(std::string("system"), system));
+    // **The project's instructions, after the files** (#492), and whole or
+    // not at all for the reason a file is. Said to be the project's, so that
+    // a model reading "always answer in British English" does not take it
+    // for a change to the format above.
+    std::string told = system;
+
+    if(!instructions.content.empty()) {
+        const std::string block =
+            "\n\nThe project's own instructions follow, from " +
+            instructions.name + ". They are about the project; the reply "
+            "format above still applies.\n\n" + instructions.content;
+
+        const std::size_t cost = estimate_tokens(block);
+
+        if(used + cost > budget)
+            out.dropped.push_back(instructions.name + ", the project's "
+                                  "instructions (" + std::to_string(cost) +
+                                  " tokens; " + std::to_string(used) + " of " +
+                                  std::to_string(budget) + " already used)");
+        else {
+            told += block;
+            used += cost;
+
+            out.instructed = instructions.name;
+        }
+    }
+
+    out.turns.push_back(std::make_pair(std::string("system"), told));
 
     out.turns.push_back(std::make_pair(std::string("user"),
                                        body.empty()
