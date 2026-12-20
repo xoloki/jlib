@@ -457,6 +457,18 @@ std::vector<tool> toolbox(const std::string& root,
                           const std::string& build = std::string(),
                           std::size_t cap = 64 * 1024);
 
+/**
+ * A path under `root`, resolved -- or empty if it is not under `root`, or
+ * does not exist.
+ *
+ * The same rule apply() enforces for writes, asked for reads: the read tool
+ * uses it, and so does juanaco's `/add` (#494). Resolution rather than
+ * inspection: `..`, an absolute path and a symlink pointing out are one
+ * question with one answer, where three string checks would be three chances
+ * to disagree.
+ */
+std::string under(const std::string& root, const std::string& name);
+
 /** One run of the project's build: what it said, and whether it passed. */
 struct built {
     bool passed = false;

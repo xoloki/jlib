@@ -310,6 +310,13 @@ struct state {
     /** The budget lay_out() fits files into; `--context`, not the ceiling. */
     unsigned int budget = 8192;
 
+    /**
+     * The files offered now: the command line's, then whatever `/add` and
+     * `/drop` made of them (#494). A request is laid out from this as it was
+     * when the request was sent.
+     */
+    std::vector<std::string> names;
+
     // The last request's layout, for /files: what went in, what was left out
     // and why, and what the estimator made of it.
     std::vector<std::string> sent;
@@ -984,7 +991,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.shape = s.edits;
 
     j.request = request;
-    j.names = o.names;
+    j.names = s.names;
     j.earlier = s.conversation;
 
     return j;
@@ -1963,6 +1970,59 @@ std::vector<std::string> words(const std::string& line) {
     return out;
 }
 
+/**
+ * A name as its path under the root, so that `./a.cc` and `a.cc` are one
+ * file (#494) -- or empty, with `why` said, when it is not a file under it.
+ *
+ * **jcode's own rule, not a second one.** `under()` is what the read tool
+ * asks, and the rule apply() enforces for a write -- there with the parent
+ * resolved, because a file being written need not exist yet -- so a file
+ * `/add` takes is one an edit can land in, and `..`, an absolute path and a
+ * symlink pointing out are all refused by the same resolution.
+ */
+std::string offerable(const std::string& root, const std::string& name,
+                      std::string& why)
+{
+    const std::string at = jcode::under(root, name);
+
+    struct stat st;
+
+    if(at.empty()) {
+        const std::string full = !name.empty() && name[0] == '/'
+                                     ? name : root + "/" + name;
+
+        why = ::stat(full.c_str(), &st) != 0 ? "there is no such file"
+                                             : "it is not under " + root;
+
+        return "";
+    }
+
+    if(::stat(at.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+        why = "it is not a file";
+
+        return "";
+    }
+
+    return at.substr(jcode::under(root, ".").size() + 1);
+}
+
+/**
+ * Whether `offered` and `typed` name one file: as written, or after both are
+ * taken to their path under the root. As written first, so that a file gone
+ * from disk can still be dropped by the name it was offered under.
+ */
+bool same_file(const std::string& root, const std::string& offered,
+               const std::string& typed)
+{
+    if(offered == typed) return true;
+
+    std::string why;
+
+    const std::string a = offerable(root, offered, why);
+
+    return !a.empty() && a == offerable(root, typed, why);
+}
+
 const char* HELP[] = {
     "/help            this",
     "/quit            leave",
@@ -1973,6 +2033,8 @@ const char* HELP[] = {
     "/model           what the server offers, or /model NAME to choose",
     "/stats           tokens, context against the model's ceiling, rounds, attempts",
     "/files           what the last request put in front of the model, and why",
+    "/add NAME...     offer these files too, from the next request",
+    "/drop NAME...    stop offering these",
     "/new             start a fresh conversation: earlier prompts are not sent",
     "",
     "A prompt that starts with a slash is written //like-this.",
@@ -2165,19 +2227,83 @@ bool command(const std::string& line, state& s, transcript& t,
         return true;
     }
 
+    if(c == "add" || c == "drop") {
+        // **Between prompts, and said so during one** (#494): the request in
+        // flight was laid out when it was sent, from the list as it was then.
+        const std::string later = s.working ? "; from the next request" : "";
+
+        if(w.size() == 1) {
+            t.add(kind::note, c == "add"
+                                  ? "/add names the files to offer, under " + o.root
+                                  : "/drop names the files to stop offering; "
+                                    "/files lists them");
+
+            return true;
+        }
+
+        for(std::size_t i = 1; i < w.size(); i++) {
+            const std::string& typed = w[i];
+
+            std::vector<std::string>::iterator there = s.names.begin();
+
+            while(there != s.names.end() && !same_file(o.root, *there, typed))
+                ++there;
+
+            if(c == "drop") {
+                if(there == s.names.end())
+                    t.add(kind::note, "not offered: " + typed);
+                else {
+                    t.add(kind::note, "dropped " + *there + later);
+
+                    s.names.erase(there);
+                }
+
+                continue;
+            }
+
+            if(there != s.names.end()) {
+                t.add(kind::note, "already offered: " + *there);
+
+                continue;
+            }
+
+            std::string why;
+
+            const std::string name = offerable(o.root, typed, why);
+
+            if(name.empty()) {
+                t.add(kind::note, "cannot add " + typed + ": " + why);
+
+                continue;
+            }
+
+            jcode::source src;
+
+            read_file(o.root, name, src);
+
+            s.names.push_back(name);
+
+            t.add(kind::note, "added " + name + ", about " +
+                              std::to_string(jcode::estimate_tokens(src.content)) +
+                              " tokens" + later);
+        }
+
+        return true;
+    }
+
     if(c == "files") {
         // **What the model actually saw**, which is the question you most
         // want answered when it edits the wrong thing -- and which lay_out()
         // always decided and nothing showed after its one line scrolled away.
         if(!s.laid_out) {
-            if(o.names.empty())
-                t.add(kind::note, "no files were named on the command line");
+            if(s.names.empty())
+                t.add(kind::note, "no files are offered; /add offers one");
             else {
-                t.add(kind::note, std::to_string(o.names.size()) +
+                t.add(kind::note, std::to_string(s.names.size()) +
                                   " file(s) offered under " + o.root +
                                   "; nothing laid out until a request goes out:");
 
-                for(const std::string& n : o.names) t.add(kind::note, "  " + n);
+                for(const std::string& n : s.names) t.add(kind::note, "  " + n);
             }
 
             return true;
@@ -2544,6 +2670,7 @@ int main(int argc, char** argv) {
 
     // Where the choice starts; `/model` moves it, and compose() reads it.
     s.model = o.model;
+    s.names = o.names;
     s.budget = unsigned(o.context);
 
     // SIGINT only sets a flag: endwin() has to run from the normal path or
