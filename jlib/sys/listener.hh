@@ -23,6 +23,8 @@
 
 #include <jlib/sys/socketstream.hh>
 
+#include <sys/socket.h>
+
 #include <memory>
 #include <string>
 
@@ -120,11 +122,31 @@ public:
      *                 work: a host with the macOS application firewall set to
      *                 block incoming connections, or any equivalent, filters
      *                 exactly that and leaves loopback alone.
-     * @param backlog  listen(2)'s backlog.
+     * @param backlog  listen(2)'s backlog: how many completed handshakes the
+     *                 kernel holds for accept() before it stops completing
+     *                 them.  SOMAXCONN by default -- 128 on macOS, 4096 on
+     *                 Linux since 5.4 -- and the kernel silently caps it at
+     *                 its somaxconn sysctl, so asking for more than it allows
+     *                 is never an error.
+     *
+     *                 It was 8 from #107 until #481.  Fine for the loopback
+     *                 OAuth2 redirect this was written for; not fine once
+     *                 sys::server grew up around it, because that server's
+     *                 admission control deliberately leaves its overflow
+     *                 waiting *here* -- and jhttpd took this default on a
+     *                 public port, so the waiting room the design relies on
+     *                 held eight.  Measured in #481: ten connections against
+     *                 eight with nothing accepting yet, two refused.  Linux
+     *                 does not refuse by default, it drops the handshake's
+     *                 final ACK and the client retries a second later, which
+     *                 then completes and logs as an ordinary request -- so an
+     *                 access log never shows it.  A larger backlog costs
+     *                 nothing until it is used, and when it is used it is
+     *                 exactly what was wanted.
      */
     explicit listener(unsigned short port = 0,
                       const std::string& host = "127.0.0.1",
-                      int backlog = 8);
+                      int backlog = SOMAXCONN);
 
     ~listener();
 

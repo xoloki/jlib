@@ -444,14 +444,18 @@ static void a_pool_answers_them_at_once() {
 
     // The direct assertion that this is concurrent at all.  Serially, eight
     // handlers of 150ms take at least 1.2 seconds and the maximum overlap is 1.
+    //
+    // The time is reported, not asserted: "took less than answering them one
+    // by one would" used to be a third line here, 1.2s against a measured
+    // 0.31s, and it is implied by this one while being a claim about the
+    // scheduler rather than the server (#483).  sys_server_test says the same
+    // at more length.
     ok("more than one handler ran at once", most.load() > 1,
-       "peak " + std::to_string(most.load()));
+       "peak " + std::to_string(most.load()) + " in " +
+       std::to_string(took) + "s");
 
     ok("and never more than the pool", most.load() <= 4,
        "peak " + std::to_string(most.load()));
-
-    ok("and it took less than answering them one by one would",
-       took < clients * 0.15, std::to_string(took) + "s");
 }
 
 static void stopping_a_pool_without_draining() {

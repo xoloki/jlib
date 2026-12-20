@@ -25,6 +25,7 @@
 #include <jlib/sys/sync.hh>
 #include <jlib/sys/auto.hh>
 
+#include <atomic>
 #include <exception>
 #include <iostream>
 #include <string>
@@ -111,6 +112,23 @@ public:
     void stop();
     
     void start();
+
+    /**
+     * How many times the worker loop has gone round.
+     *
+     * Counted at the top of each trip, so a spurious wakeup that wait() itself
+     * absorbs is not a pass, and anything that comes out of the wait and goes
+     * round again is.  An idle worker is inside the wait, so a caller can take
+     * this before a quiet interval and after it and expect no change.  That
+     * is the property `an idle worker costs nothing` is about, and counting
+     * says it directly rather than inferring it from CPU time -- which is a
+     * measurement of the host as much as of this loop, and under contention
+     * the host wins (#408, #412).  Servent::passes() is the same thing for
+     * the same reason.
+     *
+     * Safe to read from another thread while the worker runs.
+     */
+    unsigned long passes() const;
     
     /**
      * A read descriptor for the response pipe, for an event loop to watch.
@@ -157,6 +175,10 @@ protected:
     bool m_exit = false;
     sys::sync<std::priority_queue<Request> > m_requests;
     sys::sync<std::queue<Response> > m_responses;
+
+    // Atomic rather than under m_requests' mutex: it is read from outside
+    // while the worker is blocked, and must not need the lock to be.
+    std::atomic<unsigned long> m_passes{0};
 };
     
 template<typename Request, typename Response>
@@ -242,6 +264,13 @@ ASServent<Request,Response>::stop() {
 
     m_worker.join();
 }
+
+template<typename Request, typename Response>
+inline
+unsigned long
+ASServent<Request,Response>::passes() const {
+    return m_passes.load();
+}
     
 template<typename Request, typename Response>
 inline
@@ -253,6 +282,14 @@ ASServent<Request,Response>::start() {
     // core doing nothing at all, which for a mail client sitting in a tray is
     // a battery cost rather than a CPU one.
     while(true) {
+        // Counted at the top, as Servent does, so that every way of going
+        // round is a pass: a wake with work, the wake that stop() sends, and
+        // -- the case this exists to catch -- a timed wait somebody wrote in
+        // place of the blocking one below, coming back empty and going round
+        // again.  An idle worker is inside wait() and makes none.  passes()
+        // says why that is the property worth having.
+        m_passes++;
+
         std::unique_lock<std::mutex> lock(m_requests);
 
         m_requests.wait(lock, [this] {

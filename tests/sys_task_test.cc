@@ -438,7 +438,9 @@ static void a_deadline_ends_a_wait_that_would_not() {
     ok("  the deadline ends it", threw);
 
     // One-sided below, generous above: early would be a bug, late is a loaded
-    // machine.  Before this commit it would not have ended at all.
+    // machine.  Before this commit it would not have ended at all.  Measured,
+    // 0.080s for an 80ms deadline; the upper bound is 37x that and separates
+    // "ended" from "did not" rather than saying how promptly (#483).
     ok("  at about the time it was set for", took >= 0.07 && took < 3.0,
        std::to_string(took) + "s");
 

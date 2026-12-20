@@ -403,6 +403,9 @@ static void stopping() {
 
         t.join();
 
+        // stop() at 100ms from another thread; measured, run() returns at
+        // 0.10s.  Five seconds is a hang bound -- without the wake this never
+        // returns -- and fifty times the figure (#483).
         ok("stop() from another thread ends run()", took < 5.0,
            std::to_string(took) + "s");
 
