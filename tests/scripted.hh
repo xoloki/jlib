@@ -107,6 +107,13 @@ struct script {
     double chunk_delay = 0;
 
     /**
+     * Prefill progress to report during the silence (#451), as jserve does:
+     * each a `: prefill DONE TOTAL` comment, `first_delay` after the last
+     * one before the reply. Empty is a server that says nothing.
+     */
+    std::vector<std::pair<std::size_t, std::size_t> > prefill;
+
+    /**
      * What `GET /v1/models` lists (#450).
      *
      * This answered *every* request with a chat completion, including a model
@@ -262,6 +269,19 @@ inline void serve(sys::socketstream& s, script& sc) {
                  << "Connection: keep-alive\r\n\r\n";
 
             s << head.str() << std::flush;
+
+            // How far prefill has got, each followed by the silence, so a
+            // client is seen showing it rather than racing past it.
+            for(const auto& p : sc.prefill) {
+                if(!s) return;
+
+                const std::string c = ai::openai::prefill(p.first, p.second);
+
+                s << std::hex << c.size() << std::dec << "\r\n" << c << "\r\n"
+                  << std::flush;
+
+                nap(sc, sc.first_delay);
+            }
 
             nap(sc, sc.first_delay);
 

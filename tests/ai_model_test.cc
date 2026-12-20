@@ -948,6 +948,28 @@ static void prefill_stops_when_asked() {
     ok("  and a prefill nobody interrupts generates", full.size() == prompt.size() + 4,
        std::to_string(full.size() - prompt.size()) + " tokens");
 
+    // **And says how far it has got, at the same boundaries** (#451): the
+    // total before the first chunk, then after each. 600 chunks twice, and
+    // the remainder is the decode loop's first pass, so it stops at 512.
+    std::vector<std::pair<std::size_t, std::size_t> > told;
+
+    ai::sampler s2(sc);
+
+    ai::generate<float>(m, b, prompt, 4, s2, ai::stops(), nullptr, nullptr,
+                        [&told](std::size_t done, std::size_t total) {
+                            told.push_back({ done, total });
+                        });
+
+    std::string said;
+
+    for(const auto& t : told)
+        said += std::to_string(t.first) + "/" + std::to_string(t.second) + " ";
+
+    ok("  and prefill says how far it has got: 0, 256, 512 of 600",
+       told == std::vector<std::pair<std::size_t, std::size_t> >{
+                   { 0, 600 }, { 256, 600 }, { 512, 600 } },
+       said);
+
     asked = 0;
 
     ai::sampler s1(sc);
