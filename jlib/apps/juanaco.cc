@@ -71,6 +71,7 @@
 #include <jlib/ai/openai.hh>
 #include <jlib/net/http.hh>
 #include <jlib/sys/relay.hh>
+#include <jlib/sys/sys.hh>
 #include <jlib/util/URL.hh>
 #include <jlib/util/utf8.hh>
 
@@ -462,6 +463,15 @@ struct options {
      */
     std::string instructions;
     bool instructions_named = false;
+
+    /**
+     * The program that prints the key (#497), split on whitespace and run
+     * with no shell, once, before curses -- and the key it printed, which is
+     * held here and nowhere else. See read_key() for why a command and not a
+     * variable.
+     */
+    std::string key_command;
+    std::string key;
 };
 
 /**
@@ -516,6 +526,8 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "url") { o.url = v.value; return ""; }
     if(n == "model") { o.model = v.value; return ""; }
     if(n == "build") { o.build = v.value; return ""; }
+
+    if(n == "key-command") { o.key_command = v.value; return ""; }
 
     if(n == "instructions") {
         o.instructions = v.value;
@@ -942,6 +954,8 @@ struct job {
     std::string instructions;       ///< see options::instructions
     bool instructions_named = false;
 
+    std::string key;                ///< see options::key; empty for none
+
     std::size_t context = 8192;
     unsigned int tokens = 0;
     double timeout = 600;
@@ -973,6 +987,7 @@ job compose(const options& o, const state& s, const std::string& request) {
 
     j.instructions = o.instructions;
     j.instructions_named = o.instructions_named;
+    j.key = o.key;
 
     // **`/mode build on` with no --build has nothing to turn on.** The build
     // tool is registered only when a command was named (see jcode::toolbox),
@@ -1208,6 +1223,8 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
         send.add("Content-Type", "application/json");
 
+        if(!j.key.empty()) send.add("Authorization", "Bearer " + j.key);
+
         oa::answer a;
 
         if(j.stream) {
@@ -1270,10 +1287,10 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                                 r.emit(e);
                             }
 
-                            // Whole calls, because jserve sends them whole --
-                            // see openai::delta::calls.
-                            for(std::size_t i = 0; i < d.calls.size(); i++)
-                                a.calls.push_back(d.calls[i]);
+                            // Pieces, put back together by index: whole
+                            // from jserve, in fragments from a server that
+                            // streams as OpenAI does (#499).
+                            oa::gather(a.calls, d.calls);
                         }
                         catch(std::exception& e) {
                             say(kind::note, std::string("a chunk that did not "
@@ -2382,7 +2399,96 @@ bool command(const std::string& line, state& s, transcript& t,
  * few seconds is a server that is not there, and the user should be told so
  * while they can still do something about the URL.
  */
-void list_models(sys::relay<event>& r, const std::string& url, double timeout) {
+/**
+ * Run `command` and take what it printed as the key (#497), or say why not.
+ *
+ * **A command, not a variable, and not the file.** The config file is read
+ * by anything that can read the home directory, which on this machine is
+ * every agent running as the user. And juanaco runs the build command as a
+ * child, so a key in `ANTHROPIC_API_KEY` would be handed to `make` and
+ * everything it starts. A command lets the key stay in the Keychain until
+ * asked for, and then live only in this process.
+ *
+ * **What it printed is never said**, in an error or anywhere else; the
+ * complaint is the program's name, its status and the first line of its
+ * stderr. And it must be one token: a key carrying a line break would be a
+ * second HTTP header, written by whatever printed it.
+ */
+bool read_key(const std::string& command, std::string& key, std::string& why) {
+    const std::vector<std::string> argv = words(command);
+
+    if(argv.empty()) { why = "names no program"; return false; }
+
+    std::string out, err;
+    int status = 0;
+
+    try { status = sys::run(argv, out, err); }
+    catch(std::exception& e) {
+        why = argv[0] + " could not be run: " + e.what();
+
+        return false;
+    }
+
+    if(status != 0) {
+        const std::string first = err.substr(0, err.find('\n'));
+
+        why = argv[0] + " exited " + std::to_string(status) +
+              (first.empty() ? std::string() : ": " + first);
+
+        return false;
+    }
+
+    const std::size_t from = out.find_first_not_of(" \t\r\n");
+
+    if(from == std::string::npos) { why = argv[0] + " printed nothing"; return false; }
+
+    const std::string got =
+        out.substr(from, out.find_last_not_of(" \t\r\n") - from + 1);
+
+    for(const char c : got)
+        if((unsigned char)c <= ' ' || c == 0x7f) {
+            why = argv[0] + " printed more than one word, or a control "
+                  "character; a key is one token";
+
+            return false;
+        }
+
+    key = got;
+
+    return true;
+}
+
+/**
+ * Whether a key may be sent to `url` (#497): over https, which jlib checks
+ * the certificate and host name of, or to this machine. A bearer key on plain
+ * http to anywhere else is readable by anyone on the path.
+ */
+bool may_carry_key(const std::string& url, std::string& why) {
+    try {
+        const util::URL u(url);
+
+        const std::string scheme = u.get_protocol();
+        const std::string host = u.get_host();
+
+        if(scheme == "https") return true;
+
+        if(scheme == "http" &&
+           (host == "localhost" || host == "::1" || host.rfind("127.", 0) == 0))
+            return true;
+
+        why = "a key is sent only over https, or to this machine, and " + url +
+              " is neither";
+    }
+    catch(std::exception& e) {
+        why = "the url does not parse: " + std::string(e.what());
+    }
+
+    return false;
+}
+
+void list_models(sys::relay<event>& r, const std::string& url,
+                 const std::string& key, double timeout)
+{
     event e;
 
     e.n = news::models;
@@ -2392,8 +2498,12 @@ void list_models(sys::relay<event>& r, const std::string& url, double timeout) {
 
         net.timeout = timeout;
 
+        util::http::fields send;
+
+        if(!key.empty()) send.add("Authorization", "Bearer " + key);
+
         const util::http::Response res =
-            http::get(util::URL(url + "/models"), util::http::fields(), net);
+            http::get(util::URL(url + "/models"), send, net);
 
         if(!res.ok())
             e.text = "the server answered " + std::to_string(res.status()) +
@@ -2561,6 +2671,10 @@ void usage(std::ostream& o, const char* me) {
       << "  --no-stream     wait for the whole reply rather than watching\n"
       << "                  it arrive; the only way to get a token count;\n"
       << "                  --stream watches\n"
+      << "  --key-command CMD\n"
+      << "                  a program that prints the endpoint's key, run\n"
+      << "                  once with no shell; sent only over https or to\n"
+      << "                  this machine, and never shown\n"
       << "  --instructions F\n"
       << "                  the project's instructions, under --root;\n"
       << "                  without it AGENTS.md, else CLAUDE.md, and\n"
@@ -2589,7 +2703,7 @@ int main(int argc, char** argv) {
 
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
-        "rounds", "attempts", "instructions", 0
+        "rounds", "attempts", "instructions", "key-command", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a
@@ -2668,6 +2782,19 @@ int main(int argc, char** argv) {
         }
     }
 
+    // **The key, before curses** (#497), and only when one is asked for:
+    // the command may show a Keychain dialog, and a failure is a usage
+    // error, said where it can be read.
+    if(!o.key_command.empty()) {
+        std::string why;
+
+        if(!read_key(o.key_command, o.key, why) || !may_carry_key(o.url, why)) {
+            std::cerr << argv[0] << ": key-command: " << why << "\n";
+
+            return 1;
+        }
+    }
+
     // Where the choice starts; `/model` moves it, and compose() reads it.
     s.model = o.model;
     s.names = o.names;
@@ -2724,6 +2851,11 @@ int main(int argc, char** argv) {
                               ", sent when the files leave room");
     }
 
+    // That a key goes, and which program gave it; never the key.
+    if(!o.key.empty())
+        t.add(kind::note, "with a key from " + words(o.key_command)[0] +
+                          ", sent with every request");
+
     if(!o.yes)
         t.add(kind::note, "every write is asked about first; --yes skips the "
                           "asking");
@@ -2746,9 +2878,11 @@ int main(int argc, char** argv) {
     std::unique_ptr<sys::relay<event> > probe(new sys::relay<event>());
 
     {
-        const std::string url = o.url;
+        const std::string url = o.url, key = o.key;
 
-        probe->start([url](sys::relay<event>& r) { list_models(r, url, 5.0); });
+        probe->start([url, key](sys::relay<event>& r) {
+            list_models(r, url, key, 5.0);
+        });
     }
 
     // When the request in flight went out, for the status line's clock.
@@ -2787,9 +2921,11 @@ int main(int argc, char** argv) {
 
             probe.reset(new sys::relay<event>());
 
-            const std::string url = o.url;
+            const std::string url = o.url, key = o.key;
 
-            probe->start([url](sys::relay<event>& r) { list_models(r, url, 5.0); });
+            probe->start([url, key](sys::relay<event>& r) {
+                list_models(r, url, key, 5.0);
+            });
         }
 
         // **Drained before a key is read, not after.** What the worker said

@@ -155,6 +155,50 @@ int main() {
     }
 
     {
+        // **Tool calls against an endpoint as strict as Anthropic's** (#499),
+        // through the program: streamed in interleaved pieces and whole, each
+        // result refused unless it names its call. jcode shares gather() and
+        // converse() with juanaco, and this is where its half is held.
+        std::cout << "\ntool calls against a strict endpoint (#499):\n";
+
+        tests::tree t;
+
+        t.put("hello.cc", "int HELLO_TOOL;\n");
+        t.put("other.cc", "int OTHER_TOOL;\n");
+
+        sc.calls = { { "toolu_a", "read_file", R"({"path":"hello.cc"})" },
+                     { "toolu_b", "read_file", R"({"path":"other.cc"})" } };
+        sc.content = "Read them both.";
+
+        for(const bool stream : { true, false }) {
+            std::vector<std::string> argv{ jcode, "--url", url, "--root", t.path,
+                                           "--yes", "read them" };
+
+            if(!stream) argv.insert(argv.begin() + 5, "--no-stream");
+
+            run_result r;
+
+            try { r.status = sys::run(argv, r.out, r.err); }
+            catch(std::exception& e) { r.err = e.what(); r.status = -1; }
+
+            const std::string how = stream ? "streamed, in pieces" : "whole";
+
+            ok("calls " + how + ": jcode succeeds, nothing refused",
+               r.status == 0 && sc.refused.empty(),
+               std::to_string(r.status) + " [" + sc.refused + "] " + r.err);
+
+            ok("  each result names its call, and ran with its own arguments",
+               sc.last_body.find(R"("tool_call_id": "toolu_a")") != std::string::npos &&
+                   sc.last_body.find(R"("tool_call_id": "toolu_b")") != std::string::npos &&
+                   sc.last_body.find("HELLO_TOOL") != std::string::npos &&
+                   sc.last_body.find("OTHER_TOOL") != std::string::npos,
+               sc.last_body.substr(0, 400));
+        }
+
+        sc.calls.clear();
+    }
+
+    {
         std::cout << "\na reply that stopped mid-file:\n";
 
         tests::tree t;

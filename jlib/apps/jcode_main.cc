@@ -401,10 +401,10 @@ int main(int argc, char** argv) {
 
                             got += d.content;
 
-                            // Whole calls, because jserve sends them whole --
-                            // see openai::delta::calls.
-                            for(std::size_t i = 0; i < d.calls.size(); i++)
-                                a.calls.push_back(d.calls[i]);
+                            // Pieces, put back together by index: whole
+                            // from jserve, in fragments from a server that
+                            // streams as OpenAI does (#499).
+                            oa::gather(a.calls, d.calls);
 
                             std::cout << d.content << std::flush;
                         }

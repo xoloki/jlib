@@ -59,6 +59,17 @@ struct message {
      * call missing and asks again.
      */
     std::vector<tool_call> tool_calls;
+
+    /**
+     * On a "tool" turn, which call it answers: the `id` of one of the
+     * `tool_calls` on the assistant turn before it (#499).
+     *
+     * **The protocol requires it, and jserve never asked.** A template that
+     * renders results in order has no use for it, so nothing here noticed it
+     * was missing until Anthropic's endpoint refused a conversation without
+     * it: `messages.3.tool.tool_call_id: Field required`.
+     */
+    std::string tool_call_id;
 };
 
 /**

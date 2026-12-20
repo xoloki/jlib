@@ -1189,6 +1189,115 @@ static void how_far_prefill_has_got() {
     }
 }
 
+/**
+ * **A tool result names its call, and a streamed call is put back together**
+ * (#499). Both were invisible against jserve, which needs neither, and both
+ * were found by Anthropic's endpoint refusing a conversation.
+ */
+static void calls_in_pieces_and_their_answers() {
+    std::cout << "\ncalls in pieces, and their answers (#499):\n";
+
+    {
+        oa::request r;
+
+        r.model = "m";
+        r.messages.push_back({ "user", "read it" });
+
+        ai::message said;
+
+        said.role = "assistant";
+        said.tool_calls.push_back({ "toolu_01", "read_file", R"({"path":"a.c"})" });
+
+        r.messages.push_back(said);
+
+        ai::message back;
+
+        back.role = "tool";
+        back.content = "int a;";
+        back.tool_call_id = "toolu_01";
+
+        r.messages.push_back(back);
+
+        const std::string body = r.str();
+
+        ok("a tool turn carries the id of the call it answers",
+           body.find(R"("tool_call_id": "toolu_01")") != std::string::npos, body);
+
+        const oa::request read = oa::request::parse(body);
+
+        ok("  and it is read back",
+           read.messages.size() == 3 && read.messages[2].tool_call_id == "toolu_01");
+
+        ok("  and no other turn carries one",
+           read.messages[0].tool_call_id.empty() && read.messages[1].tool_call_id.empty());
+    }
+
+    // The protocol's own shape: the id and name on the first piece, the
+    // arguments after, each saying which call by index. Two calls,
+    // interleaved, so that joining by position would get it wrong.
+    const char* const stream[] = {
+        R"({"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"toolu_a","type":"function","function":{"name":"read_file","arguments":""}}]}}]})",
+        R"({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"toolu_b","type":"function","function":{"name":"search","arguments":""}}]}}]})",
+        R"({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":"}}]}}]})",
+        R"({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{\"text\":\"main"}}]}}]})",
+        R"({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a.c\"}"}}]}}]})",
+        R"({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\"}"}}]}}]})",
+        0
+    };
+
+    {
+        const oa::delta tail = oa::delta::parse(stream[2]);
+
+        ok("a piece with no name is kept, with its index",
+           tail.calls.size() == 1 && tail.calls[0].index == 0 &&
+               tail.calls[0].name.empty() && tail.calls[0].arguments == "{\"path\":",
+           std::to_string(tail.calls.size()));
+    }
+
+    std::vector<oa::call> got;
+
+    for(const char* const* c = stream; *c; c++) oa::gather(got, oa::delta::parse(*c).calls);
+
+    ok("pieces are put back together into whole calls", got.size() == 2,
+       std::to_string(got.size()));
+
+    ok("  each with its own arguments, though they arrived interleaved",
+       got.size() == 2 &&
+           got[0].id == "toolu_a" && got[0].name == "read_file" &&
+           got[0].arguments == R"({"path":"a.c"})" &&
+           got[1].id == "toolu_b" && got[1].name == "search" &&
+           got[1].arguments == R"({"text":"main"})",
+       got.empty() ? "" : got[0].arguments + " / " +
+                          (got.size() > 1 ? got[1].arguments : ""));
+
+    {
+        // jserve's shape: whole calls, no index, two chunks. Each is its own.
+        std::vector<oa::call> whole;
+
+        oa::delta one, two;
+
+        one.calls.push_back({ "c1", "read_file", R"({"path":"a.c"})" });
+        two.calls.push_back({ "c2", "read_file", R"({"path":"b.c"})" });
+
+        oa::gather(whole, oa::delta::parse(oa::chunk("id", "m", 0, one)).calls);
+        oa::gather(whole, oa::delta::parse(oa::chunk("id", "m", 0, two)).calls);
+
+        ok("whole calls with no index stay whole and separate, as jserve sends them",
+           whole.size() == 2 && whole[0].arguments == R"({"path":"a.c"})" &&
+               whole[1].arguments == R"({"path":"b.c"})",
+           std::to_string(whole.size()));
+    }
+
+    {
+        std::vector<oa::call> none;
+
+        oa::gather(none, oa::delta::parse(stream[2]).calls);
+
+        ok("a tail whose head never came is dropped, not run", none.empty(),
+           std::to_string(none.size()));
+    }
+}
+
 static void a_refusal_read_back() {
     std::cout << "\na refusal, written and read:\n";
 
@@ -1243,6 +1352,7 @@ int main() {
     what_a_stream_may_contain();
     how_far_prefill_has_got();
     a_refusal_read_back();
+    calls_in_pieces_and_their_answers();
 
     // What a green run does not establish.
     //

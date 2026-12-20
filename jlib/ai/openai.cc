@@ -43,7 +43,7 @@ namespace {
  * protocol nests it that way and a reader that expects an object gets nothing.
  * It is carried as that string; see openai::call.
  */
-std::vector<call> calls_of(util::json::object::ptr m)
+std::vector<call> calls_of(util::json::object::ptr m, bool pieces = false)
 {
     std::vector<call> out;
 
@@ -61,6 +61,7 @@ std::vector<call> calls_of(util::json::object::ptr m)
         call c;
 
         c.id = one->get("id").str_or(std::string());
+        c.index = one->has("index") ? int(one->get("index").int_or(-1)) : -1;
 
         if(one->has("function") &&
            one->kind("function") == util::json::object::type_object) {
@@ -71,8 +72,10 @@ std::vector<call> calls_of(util::json::object::ptr m)
         }
 
         // A call with no name is not a call.  Dropped rather than carried as
-        // an empty one, which a caller would have to check for anyway.
-        if(!c.name.empty()) out.push_back(c);
+        // an empty one, which a caller would have to check for anyway --
+        // except as a streamed piece, where the name came in an earlier one
+        // and the index says which (#499).
+        if(!c.name.empty() || (pieces && c.index >= 0)) out.push_back(c);
     }
 
     return out;
@@ -247,6 +250,7 @@ request request::parse(const std::string& body) {
 
         turn.role = m->get("role").str_or("user");
         turn.content = content_of(m);
+        turn.tool_call_id = m->get("tool_call_id").str_or("");
 
         // **A replayed conversation carries the calls it made.**  Without
         // this the server sees an assistant turn with the call missing, the
@@ -647,6 +651,10 @@ std::string request::str() const {
         t->add("role", m.role);
         t->add("content", m.content);
 
+        // Which call a result answers (#499); see ai::message::tool_call_id.
+        if(m.role == "tool" && !m.tool_call_id.empty())
+            t->add("tool_call_id", m.tool_call_id);
+
         // **An assistant turn that called something has to say so.**  The
         // far end renders these back into the model's own markup, and a
         // conversation that replays only the *results* shows the model an
@@ -774,7 +782,7 @@ delta delta::parse(const std::string& json) {
     // The calls this chunk carries.  Written by chunk() since #316 and not
     // read back until now -- the same one-directional field the request's
     // round trip turned up, in the streaming direction.
-    if(dj) d.calls = calls_of(dj);
+    if(dj) d.calls = calls_of(dj, true);
 
     if(dj) {
         d.role = !dj->get("role").str_or("").empty();
@@ -782,6 +790,31 @@ delta delta::parse(const std::string& json) {
     }
 
     return d;
+}
+
+void gather(std::vector<call>& into, const std::vector<call>& pieces) {
+    for(const call& p : pieces) {
+        call* joined = 0;
+
+        if(p.index >= 0)
+            for(call& c : into)
+                if(c.index == p.index) { joined = &c; break; }
+
+        if(!joined) {
+            // The tail of a call whose head never came: nothing to join and
+            // nothing to run.
+            if(p.name.empty()) continue;
+
+            into.push_back(p);
+
+            continue;
+        }
+
+        joined->arguments += p.arguments;
+
+        if(joined->id.empty()) joined->id = p.id;
+        if(joined->name.empty()) joined->name = p.name;
+    }
 }
 
 answer answer::parse(const std::string& body) {
