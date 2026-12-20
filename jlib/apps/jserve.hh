@@ -601,13 +601,37 @@ private:
      * which outlives this, because sys::relay::join() is in its destructor
      * -- or by the engine session the caller holds.
      */
+    /**
+     * What the generation thread hands the writer: text, or -- during prefill,
+     * when there is no text -- how far it has got (#451). One relay for both,
+     * because the order is the information: progress, then the reply.
+     */
+    struct produced {
+        std::string text;
+        bool prefill = false;
+        std::size_t done = 0;
+        std::size_t total = 0;
+
+        static produced of(const std::string& t) { produced p; p.text = t; return p; }
+
+        static produced reading(std::size_t d, std::size_t n) {
+            produced p;
+
+            p.prefill = true;
+            p.done = d;
+            p.total = n;
+
+            return p;
+        }
+    };
+
     template<typename Session>
-    void launch(sys::relay<std::string>& ts, Session& s, const laid_out& plan,
+    void launch(sys::relay<produced>& ts, Session& s, const laid_out& plan,
                 ai::sampler& sampler, const ai::stops& ends,
                 unsigned int& made, http::server::async_responder& out)
     {
         ts.start([this, &s, &plan, &sampler, &ends, &made, &out]
-                 (sys::relay<std::string>& b) {
+                 (sys::relay<produced>& b) {
             // A byte-fallback vocabulary hands over one byte per token, and an
             // SSE event carries its content inside a JSON string -- so a
             // four-byte character emitted a piece at a time became four JSON
@@ -652,7 +676,7 @@ private:
 
                 const std::string whole = chars.feed(piece);
 
-                if(!whole.empty()) b.emit(whole);
+                if(!whole.empty()) b.emit(produced::of(whole));
 
                 return true;
             },
@@ -674,6 +698,11 @@ private:
                 // caveat applies: `sys::relay` joins in its destructor, so the
                 // generation cannot outlive the connection.
                 return b.wanted() && !out.peer_gone();
+            },
+                       [&](std::size_t done, std::size_t total) {
+                // **And how far it has got, at the same boundary** (#451): the
+                // only party that knows is this one.
+                b.emit(produced::reading(done, total));
             });
 
             // Whatever is still waiting for continuation bytes is not going to
@@ -716,7 +745,7 @@ private:
 
         unsigned int made = 0;
 
-        sys::relay<std::string> ts;
+        sys::relay<produced> ts;
 
         launch(ts, s, plan, sampler, ends, made, out);
 
@@ -734,7 +763,25 @@ private:
         // failed write, which is the same thing one layer earlier.
         const bool whole_reply = co_await sys::pump(
             ts, out.reactor(),
-            [&](const std::string& piece) -> sys::task<bool> {
+            [&](const produced& got) -> sys::task<bool> {
+                // **Prefill progress, as a comment** (#451) -- which every SSE
+                // client ignores by definition, so only one that reads the
+                // shape sees it. A failed write is the client gone, as below.
+                if(got.prefill) {
+                    try {
+                        co_await out.write(oa::prefill(got.done, got.total));
+                    }
+                    catch(std::exception&) {
+                        ts.stop();
+
+                        co_return false;
+                    }
+
+                    co_return true;
+                }
+
+                const std::string& piece = got.text;
+
                 oa::delta d;
 
                 d.content = tools.empty() ? piece : split.feed(piece);
@@ -832,7 +879,7 @@ private:
 
         unsigned int made = 0;
 
-        sys::relay<std::string> ts;
+        sys::relay<produced> ts;
 
         launch(ts, s, plan, sampler, ends, made, out);
 
@@ -840,8 +887,10 @@ private:
         // yet, so a failure here can still be answered -- which is the whole
         // difference between this path and the streaming one.
         co_await sys::pump(ts, out.reactor(),
-                      [&body](const std::string& piece) -> sys::task<bool> {
-                          body += piece;
+                      [&body](const produced& got) -> sys::task<bool> {
+                          // No stream to say it on: progress is for a reader
+                          // that is watching, and this one waits for the end.
+                          if(!got.prefill) body += got.text;
 
                           co_return true;
                       });

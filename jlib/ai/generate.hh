@@ -239,7 +239,9 @@ std::vector<int> generate(model<T>& m, backend<T>& b,
                           sampler& s,
                           const stops& ends = stops(),
                           std::function<bool(int)> on_token = nullptr,
-                          std::function<bool()> still_wanted = nullptr)
+                          std::function<bool()> still_wanted = nullptr,
+                          std::function<void(std::size_t, std::size_t)> on_prefill =
+                              nullptr)
 {
     if(prompt.empty())
         throw backend_error("generate: an empty prompt has no last position");
@@ -276,6 +278,14 @@ std::vector<int> generate(model<T>& m, backend<T>& b,
     if(m.caching() && feed.size() > prefill_chunk) {
         std::size_t at = 0;
 
+        // **How far, said at the same boundary** (#451): prefill is 93% of
+        // the wait on a coding prompt and nothing else is on the wire for it,
+        // so a client cannot tell it from a hang. Before the first chunk, so
+        // the total is known at once, and after each one. The last chunk is
+        // the decode loop's first pass below, so `done` stops short of
+        // `total` -- the next thing a caller sees is the first token.
+        if(on_prefill) on_prefill(0, feed.size());
+
         while(feed.size() - at > prefill_chunk) {
             const std::vector<int> part(feed.begin() + long(at),
                                         feed.begin() + long(at + prefill_chunk));
@@ -294,6 +304,8 @@ std::vector<int> generate(model<T>& m, backend<T>& b,
             b.wait();
 
             at += prefill_chunk;
+
+            if(on_prefill) on_prefill(at, feed.size());
 
             // **The one place prefill can be given up.**
             //

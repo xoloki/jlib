@@ -1129,6 +1129,66 @@ static void what_a_stream_may_contain() {
     }
 }
 
+/**
+ * Prefill progress is an SSE comment, which every other reader ignores (#451).
+ */
+static void how_far_prefill_has_got() {
+    std::cout << "\nhow far prefill has got (#451):\n";
+
+    ok("prefill() is a comment line and a blank one",
+       oa::prefill(512, 4096) == ": prefill 512 4096\n\n", oa::prefill(512, 4096));
+
+    {
+        oa::event_reader r;
+
+        std::size_t done = 9, total = 9;
+
+        ok("  a reader that has seen none says so", !r.prefill(done, total));
+
+        const std::vector<std::string> got = r.feed(
+            "data: {\"a\":1}\n\n" + oa::prefill(0, 4096) + oa::prefill(2048, 4096) +
+            "data: {\"b\":2}\n\n");
+
+        ok("  it is no payload: the events either side still arrive, and only they",
+           got.size() == 2 && got[0] == "{\"a\":1}" && got[1] == "{\"b\":2}",
+           std::to_string(got.size()) + " payloads");
+
+        ok("  and the last one reported is what the reader says",
+           r.prefill(done, total) && done == 2048 && total == 4096,
+           std::to_string(done) + " of " + std::to_string(total));
+    }
+
+    {
+        // A heartbeat, a near miss and a nonsense total: comments, not progress.
+        oa::event_reader r;
+
+        r.feed(": keep-alive\n\n: prefill 5\n\n: prefill 9 4\n\n: prefill 1 2 3\n\n");
+
+        std::size_t done = 0, total = 0;
+
+        ok("  any other comment is still only a comment", !r.prefill(done, total),
+           std::to_string(done) + " of " + std::to_string(total));
+    }
+
+    {
+        // Split across reads, as a network splits it.
+        oa::event_reader r;
+
+        const std::string c = oa::prefill(256, 1024);
+
+        r.feed(c.substr(0, 7));
+
+        std::size_t done = 0, total = 0;
+
+        const bool early = r.prefill(done, total);
+
+        r.feed(c.substr(7));
+
+        ok("  and a comment split across reads is read when it is whole",
+           !early && r.prefill(done, total) && done == 256 && total == 1024);
+    }
+}
+
 static void a_refusal_read_back() {
     std::cout << "\na refusal, written and read:\n";
 
@@ -1181,6 +1241,7 @@ int main() {
     chunks_read_back();
     a_stream_arriving_in_pieces();
     what_a_stream_may_contain();
+    how_far_prefill_has_got();
     a_refusal_read_back();
 
     // What a green run does not establish.

@@ -199,10 +199,18 @@ struct fake_session {
                               unsigned int max_new, ai::sampler&,
                               const ai::stops& = ai::stops(),
                               std::function<bool(int)> on_token = nullptr,
-                              std::function<bool()> still_wanted = nullptr)
+                              std::function<bool()> still_wanted = nullptr,
+                              std::function<void(std::size_t, std::size_t)>
+                                  on_prefill = nullptr)
     {
         g_script.saw_prompt = prompt;
         g_script.saw_budget = max_new;
+
+        // Told as the real loop tells it (#451): the total before the first
+        // chunk, and how far after each.
+        const std::size_t total = std::size_t(g_script.prefill_chunks) * 256 + 1;
+
+        if(on_prefill && g_script.prefill_chunks) on_prefill(0, total);
 
         std::vector<int> out = prompt;
 
@@ -215,6 +223,8 @@ struct fake_session {
                     std::chrono::milliseconds(g_script.per_chunk_ms));
 
             g_script.chunks_done = c + 1;
+
+            if(on_prefill) on_prefill(std::size_t(c + 1) * 256, total);
 
             if(still_wanted && !still_wanted()) return out;
         }
@@ -1378,6 +1388,64 @@ static void a_client_that_hangs_up_during_prefill(jlib::net::http::server& s) {
 }
 
 /**
+ * A stream says how far prefill has got, and a whole reply does not (#451).
+ *
+ * As SSE comments, before the first content: the fake reports the total
+ * before its first chunk and how far after each, as ai::generate does.
+ */
+static void prefill_progress_is_a_comment(jlib::net::http::server& s) {
+    std::cout << "\nprefill progress, as a comment (#451):\n";
+
+    g_script = script();
+
+    g_script.prefill_chunks = 2;
+    g_script.tokens = { int('o'), int('k') };
+
+    const reply a = post(s, R"({"model":"m","stream":true,"messages":[{"role":"user","content":"long"}]})");
+
+    const std::size_t first = a.body.find(": prefill 0 513\n\n");
+    // The first token's text, however the JSON is spaced.
+    const std::size_t content = a.body.find("\"o\"");
+
+    ok("a stream carries the total before the first chunk",
+       a.status == 200 && first != std::string::npos, a.body.substr(0, 300));
+
+    ok("  and how far after each",
+       a.body.find(": prefill 256 513\n\n") != std::string::npos &&
+           a.body.find(": prefill 512 513\n\n") != std::string::npos,
+       a.body.substr(0, 400));
+
+    ok("  all of it before the reply's first content",
+       first != std::string::npos && content != std::string::npos && first < content,
+       std::to_string(first) + " against " + std::to_string(content));
+
+    // What a client makes of it: the same payloads as ever, and the numbers.
+    oa::event_reader r;
+
+    std::string text;
+
+    for(const std::string& one : r.feed(a.body)) {
+        try { text += oa::delta::parse(one).content; }
+        catch(std::exception&) {}
+    }
+
+    std::size_t done = 0, total = 0;
+
+    ok("  a reader gets the reply whole, and the last progress",
+       text == "ok" && r.prefill(done, total) && done == 512 && total == 513,
+       "[" + text + "] " + std::to_string(done) + "/" + std::to_string(total));
+
+    const reply b = post(s, R"({"model":"m","messages":[{"role":"user","content":"long"}]})");
+
+    ok("a whole reply has nothing to say it on, and does not",
+       b.status == 200 && b.body.find("prefill") == std::string::npos &&
+           b.body.find("\"ok\"") != std::string::npos,
+       b.body.substr(0, 200));
+
+    g_script = script();
+}
+
+/**
  * The sweeper runs, runs off the reactor, and stops (#278).
  *
  * The endpoint's half of the idle timeout is not the freeing -- `ai_engine_test`
@@ -1498,6 +1566,7 @@ int main() {
     a_busy_model_answers_rather_than_waits(s);
     a_client_that_hangs_up(s);
     a_client_that_hangs_up_during_prefill(s);
+    prefill_progress_is_a_comment(s);
     a_whole_reply(s);
     a_streamed_reply(s);
     a_stream_that_asked_for_usage(s);

@@ -25,6 +25,8 @@ jcode is the odd one: it does not link the engine at all. It speaks the OpenAI w
 
 `GET /v1/models` and `POST /v1/chat/completions`, over `net::http::server`, answering the shape OpenAI clients expect — including `text/event-stream` when `stream` is set.
 
+**A stream says how far prefill has got** (#451). Prefill is most of the wait on a long prompt — 30 seconds of a 32-second reply at 4,096 tokens — and nothing else is on the wire during it, so a client cannot tell it from a hang. Between prefill chunks, every 256 tokens, jserve writes an SSE comment: `: prefill 512 4096`, once before the first chunk so the total is known at once. A comment and not a field in a chunk, because the SSE grammar says every client ignores a line beginning with `:`: the OpenAI clients and aider skip it by definition, and `ai::openai::event_reader` reads the numbers. A non-streaming reply has nowhere to say it and does not.
+
 **It is for loopback.** Nothing authenticates. An OpenAI-compatible endpoint reachable from anywhere is an open invitation to spend somebody else's GPU, and jcode takes the URL as a flag rather than defaulting to something it could reach past the machine.
 
 **The endpoint is templated on the engine**, and that is a testability decision with a cost the header argues about. The only consumer of `net::http::server` in the tree had no test in `make check`, because driving it meant loading a GGUF and nothing in CI can download one. What was uncovered was not the model — `ai::generate` has its own tests — but the *glue*: an OpenAI request becoming turns, the trimming, the system turn folded for a template that refuses one, the order of events in a stream, and every refusal.

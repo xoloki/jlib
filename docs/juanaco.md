@@ -62,8 +62,9 @@ The status line's last word says what is true, not what is likely:
 | `streaming 14s` | tokens arriving |
 | `asking 3s` | the worker is blocked on a write question — on you |
 | `cancelling 1s` | Escape was pressed and the work has not stopped yet |
+| `reading 2048 of 4096 12s` | the server is reading the prompt, and says how far it has got (#451) |
 
-**`waiting`, not `prefill`.** From the client's side a server that is prefilling and one that has died are the same thing, and the table at the end says how long that silence lasts. **`asking`, not `streaming`**, came from a live run that showed `streaming 7s` beside a dialog — busy, when it was in fact waiting for the person reading it.
+**`waiting`, not `prefill`, unless the server says.** From the client's side a server that is prefilling and one that has died are the same thing, and the table at the end says how long that silence lasts. Since #451 jserve says how far it has got, as an SSE comment every 256 tokens, and then the status line reads `reading 2048 of 4096`: the one number juanaco could not make up, from the only party that knows it. A server that says nothing still gets `waiting`, and never an estimate. **`asking`, not `streaming`**, came from a live run that showed `streaming 7s` beside a dialog — busy, when it was in fact waiting for the person reading it.
 
 ## Where the work runs
 
@@ -117,7 +118,7 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 
 `/new` starts a fresh conversation. A prompt the model never answered — cancelled before its first round finished — is not kept, because it would sit in front of the next one as a second question; the transcript already shows it. The pieces are `jcode::remember()` and `jcode::fit()`, and `until_built()` now hands back the conversation as it ended; jcode's own CLI is one prompt and does not use them.
 
-**And it cannot land instantly during prefill.** The sink is where cancellation is noticed, and the sink is not called until something arrives — so an Escape in the silent stretch is recorded, the status line says `cancelling`, a note says it takes effect at the first token, and it does. #451's prefill chunk would close the gap, and is the same addition that would give the clock something real to show.
+**And it cannot land instantly during prefill.** The sink is where cancellation is noticed, and the sink is not called until something arrives — so an Escape in the silent stretch is recorded, the status line says `cancelling`, a note says it takes effect at the first token, and it does. Against jserve since #451 something does arrive during prefill — a progress comment every 256 tokens — so the sink is called then too, and an Escape should land at the next one rather than at the first token. No test asserts that yet.
 
 ## Keys and commands
 
@@ -166,7 +167,7 @@ The default edit format is `hunks`, the same as jcode's (#480), and it has been 
 
 ## What a working juanaco does not establish
 
-**That the prefill wait is reported**, and it is the dominant fact about how this feels. Measured on `Qwen2.5-Coder-7B-Instruct-Q4_K_M` over Metal, machine quiet and swap empty throughout:
+**That the prefill wait is short.** It is reported now (#451), and still the dominant fact about how this feels. Measured on `Qwen2.5-Coder-7B-Instruct-Q4_K_M` over Metal, machine quiet and swap empty throughout:
 
 | prompt | time to first token | decode after it |
 | --- | --- | --- |
@@ -175,12 +176,12 @@ The default edit format is `hunks`, the same as jcode's (#480), and it has been 
 | 2048 | 12.30 s | 13.4 tok/s |
 | 4096 | 30.13 s | 9.6 tok/s |
 
-Prefill is superlinear — doubling the prompt roughly triples the wait — and at 4096 tokens, an ordinary context for a harness that sends whole files, it is **about 93% of the total**: thirty seconds of silence, then a 2.4 second reply. Nothing is on the wire for any of it, so the interface has elapsed time and nothing else.
+Prefill is superlinear — doubling the prompt roughly triples the wait — and at 4096 tokens, an ordinary context for a harness that sends whole files, it is **about 93% of the total**: thirty seconds, then a 2.4 second reply.
 
 - **Decode needs no attention at all.** At 9.6 to 20 tok/s, rendering a token at a time is free.
-- **An elapsed counter is the floor, not the answer.** Thirty seconds of a ticking number still reads as hung. #451 is the real fix and it belongs to jserve: the prefill loop already calls a predicate every 256 tokens, added in #402 so a departed client could be noticed, and a loop that asks "does anyone still want this?" can answer "and this is chunk 12 of 16" for nothing.
+- **The thirty seconds are now thirty seconds of a number that moves**, from the server, because the prefill loop that already asked every 256 tokens whether anyone was still listening (#402) now says how far it has got too. That makes the wait legible, not shorter.
 
-There is no progress bar, deliberately. Prefill is superlinear and machine-dependent, so a client-side estimate would be fabricated, and a fabricated bar is worse than a counter that is merely unhelpful.
+There is still no estimate, deliberately: prefill is superlinear and machine-dependent, so a number juanaco computed would be fabricated. What is shown is what jserve counted.
 
 **That replaying a conversation helps a small model in general.** Measured once, small: two dependent follow-ups against Qwen2.5-Coder-7B through jserve, each with the conversation and with `/new` before it. "Do the same for product()", after "in sum(), skip negative numbers", and "now do that in average() too", after a rename in count(). With the conversation it did what was meant both times. Without it, it changed nothing in one case and made an unrelated change in the other. Two cases on small files is a direction, not a rate.
 

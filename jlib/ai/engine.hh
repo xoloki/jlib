@@ -250,16 +250,19 @@ public:
          *
          * `still_wanted` is asked between prefill chunks, where `on_token`
          * cannot be because prefill produces none -- see ai::generate, and
-         * #283 for the held model that is.
+         * #283 for the held model that is. `on_prefill` is told how far
+         * prefill has got at the same boundaries (#451).
          */
         std::vector<int> generate(backend<T>& b, const std::vector<int>& prompt,
                                   unsigned int max_new, sampler& s,
                                   const stops& ends = stops(),
                                   std::function<bool(int)> on_token = nullptr,
-                                  std::function<bool()> still_wanted = nullptr)
+                                  std::function<bool()> still_wanted = nullptr,
+                                  std::function<void(std::size_t, std::size_t)>
+                                      on_prefill = nullptr)
         {
             return ai::generate<T>(model(), b, prompt, max_new, s, ends,
-                                   on_token, still_wanted);
+                                   on_token, still_wanted, on_prefill);
         }
 
         const std::string& name() const { return m_m->name; }

@@ -524,13 +524,42 @@ public:
     /** Whether the stream said `[DONE]`.  It may arrive mid-feed. */
     bool done() const { return m_done; }
 
+    /**
+     * The last prefill progress the stream reported (#451), from a
+     * `: prefill DONE TOTAL` comment -- see prefill() below. False until one
+     * has arrived; every other comment is still a heartbeat and nothing more.
+     */
+    bool prefill(std::size_t& done, std::size_t& total) const {
+        done = m_prefill_done;
+        total = m_prefill_total;
+
+        return m_prefill_total != 0;
+    }
+
     /** Bytes held because an event is incomplete.  For a test to look at. */
     std::size_t pending() const { return m_held.size(); }
 
 private:
     std::string m_held;
     bool m_done = false;
+
+    std::size_t m_prefill_done = 0;
+    std::size_t m_prefill_total = 0;
 };
+
+/**
+ * How far prefill has got, as an SSE **comment** (#451): `: prefill 512 4096`.
+ *
+ * Prefill is most of the wait on a long prompt and nothing else is on the
+ * wire for it. #451 weighed an empty-delta chunk (alive, but not how far), a
+ * named field in a chunk (how far, but an extension a strict client may
+ * refuse) and a second endpoint to poll. A comment is neither risk: the SSE
+ * grammar says every client ignores a line beginning with `:`, so the OpenAI
+ * clients and aider skip it by definition, and a client that knows the shape
+ * -- event_reader -- reads the numbers. A blank line ends it, which dispatches
+ * nothing.
+ */
+std::string prefill(std::size_t done, std::size_t total);
 
 /**
  * An error, in the shape the OpenAI clients unwrap.

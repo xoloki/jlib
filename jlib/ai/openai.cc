@@ -26,6 +26,7 @@
 
 #include <atomic>
 #include <algorithm>
+#include <cstdio>
 #include <sstream>
 
 namespace jlib {
@@ -864,6 +865,11 @@ bool failure::parse(const std::string& body, failure& f) {
     return true;
 }
 
+std::string prefill(std::size_t done, std::size_t total) {
+    return ": prefill " + std::to_string(done) + " " + std::to_string(total) +
+           "\n\n";
+}
+
 std::vector<std::string> event_reader::feed(const std::string& bytes) {
     std::vector<std::string> out;
 
@@ -908,7 +914,23 @@ std::vector<std::string> event_reader::feed(const std::string& bytes) {
             if(from < one.size() && one[end] == '\r' && one[from] == '\n')
                 from++;
 
-            if(line.empty() || line[0] == ':') continue;   // blank, or a comment
+            // **A comment, unless it is the one this reads** (#451): every
+            // other comment is a heartbeat and is skipped, as the SSE grammar
+            // says it must be.
+            if(!line.empty() && line[0] == ':') {
+                unsigned long d = 0, t = 0;
+                char extra = 0;
+
+                if(std::sscanf(line.c_str(), ": prefill %lu %lu%c", &d, &t,
+                               &extra) == 2 && t != 0 && d <= t) {
+                    m_prefill_done = d;
+                    m_prefill_total = t;
+                }
+
+                continue;
+            }
+
+            if(line.empty()) continue;
 
             if(line.compare(0, 5, "data:") != 0) continue; // event:, id:, retry:
 

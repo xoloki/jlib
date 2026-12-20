@@ -342,15 +342,25 @@ struct state {
     /**
      * Whether anything has come back yet for the request in flight.
      *
-     * **Not "whether the server is prefilling", which cannot be known from
-     * here.** Nothing is on the wire between a request arriving and the first
-     * token being generated -- #451 measured 30.13 seconds of it at a 4096
-     * token prompt, about 93% of the whole wait -- and from this side that is
+     * **Not "whether the server is prefilling", which this side cannot
+     * guess.** #451 measured 30.13 seconds between a 4096-token request and
+     * its first token, about 93% of the whole wait, and from here that is
      * indistinguishable from a server that has died. So the status line says
-     * `waiting`, which is what is true, rather than `prefill`, which is a
+     * `waiting` unless the server says how far it has got -- jserve does,
+     * since #451, and then it is `reading N of M`; see prefill_done. Never a
      * guess dressed as a fact.
      */
     bool streaming = false;
+
+    /**
+     * How far the server says prefill has got (#451), when it says: jserve
+     * sends `: prefill DONE TOTAL` between chunks, and that turns `waiting`
+     * into something true -- `reading 2048 of 4096`. Zero `total` when
+     * nothing has been said, which is every server but jserve and every
+     * prompt too short to be chunked.
+     */
+    std::size_t prefill_done = 0;
+    std::size_t prefill_total = 0;
 
     /** Seconds the request in flight has taken, for the status line. */
     long elapsed = 0;
@@ -457,7 +467,8 @@ enum class news {
     layout,    ///< what lay_out() decided, for /files
     tally,     ///< rounds and attempts consumed, at the end of a request
     models,    ///< what the server lists, or why it would not
-    remember   ///< this prompt's turns, for the next one (#461)
+    remember,  ///< this prompt's turns, for the next one (#461)
+    reading    ///< how far the server says prefill has got (#451)
 };
 
 struct event {
@@ -482,6 +493,10 @@ struct event {
 
     // news::remember
     std::vector<ai::message> turns;
+
+    // news::reading
+    std::size_t done = 0;
+    std::size_t total = 0;
 
     // news::tally
     unsigned int rounds = 0;
@@ -843,6 +858,9 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
             std::string got;
 
+            // The last progress passed on, so only a change is.
+            std::size_t said_done = 0, said_total = 0;
+
             // Kept for the failure path only. With a sink the Response comes
             // back with **no body in it** -- deliberately, says net::http, a
             // caller that said it would not hold the whole thing -- so a
@@ -898,6 +916,25 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                             say(kind::note, std::string("a chunk that did not "
                                                         "parse: ") + e.what());
                         }
+                    }
+
+                    // **And how far prefill has got, when the server says**
+                    // (#451) -- only when it moved, so a stream of tokens is
+                    // not also a stream of identical progress events.
+                    std::size_t done = 0, total = 0;
+
+                    if(events.prefill(done, total) &&
+                       (done != said_done || total != said_total)) {
+                        said_done = done;
+                        said_total = total;
+
+                        event e;
+
+                        e.n = news::reading;
+                        e.done = done;
+                        e.total = total;
+
+                        r.emit(e);
                     }
 
                     return true;
@@ -1501,11 +1538,10 @@ private:
         // waiting and while idle is the thing the worker was added to avoid
         // -- the user cannot tell "thinking" from "did not take my Return".
         //
-        // Elapsed seconds and nothing else, because elapsed seconds are all
-        // there is: nothing is on the wire during prefill, so a percentage
-        // would be invented. #451 is the protocol addition that would make a
-        // real one possible, and until then an honest clock beats a
-        // fabricated bar.
+        // Elapsed seconds, and during prefill how far the server says it has
+        // got -- never an estimate: prefill is superlinear and
+        // machine-dependent, so a bar computed here would be invented. A
+        // server that says nothing gets an honest clock.
         // **`asking`, while a write question is up**, because then the worker
         // is blocked on the person and not on the stream -- a live run read
         // `streaming 7s` beside a dialog, which says the program is busy
@@ -1513,9 +1549,16 @@ private:
         // than `prefill`: say what is true.
         if(!s.working) line += "   idle";
         else {
+            // **`reading N of M`, when the server has said** (#451): the one
+            // number juanaco could not have made up, from the one party that
+            // knows it. Without it, `waiting` is still what is true.
             line += s.cancelling        ? "   cancelling "
                   : !s.question.empty() ? "   asking "
                   : s.streaming         ? "   streaming "
+                  : s.prefill_total     ? "   reading " +
+                                              std::to_string(s.prefill_done) +
+                                              " of " +
+                                              std::to_string(s.prefill_total) + " "
                                         : "   waiting ";
 
             line += std::to_string(s.elapsed) + "s";
@@ -1957,6 +2000,16 @@ void absorb(const event& e, state& s, transcript& t) {
 
         return;
 
+    case news::reading:
+        // Prefill again, which a later round of a conversation does after a
+        // tool call: the status line says so rather than staying on the
+        // round before's `streaming`.
+        s.prefill_done = e.done;
+        s.prefill_total = e.total;
+        s.streaming = false;
+
+        return;
+
     case news::token:
         // The first fragment is what tells the status line that something is
         // on the wire at last; see state::streaming.
@@ -2330,6 +2383,10 @@ int main(int argc, char** argv) {
                 s.streaming = false;
                 s.cancelling = false;
                 s.elapsed = 0;
+
+                // A new request has said nothing yet: the last one's
+                // progress would be a stale number on the status line.
+                s.prefill_done = s.prefill_total = 0;
             }
 
             sc.draw(t, s, prompt, caret);

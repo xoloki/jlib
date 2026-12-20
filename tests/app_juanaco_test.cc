@@ -541,6 +541,64 @@ int main() {
     }
 
     {
+        // **`reading N of M`, from what the server says** (#451). The
+        // scripted endpoint reports progress through a silence, as jserve
+        // does, and the status line shows it rather than `waiting`.
+        std::cout << "\nprefill progress on the status line (#451):\n";
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "int main() { return 1; }\n");
+
+        sc.content = "Nothing to change.";
+        sc.prefill = { { 0, 4096 }, { 2048, 4096 } };
+        sc.first_delay = 1.0;
+
+        tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes", "hello.cc" },
+                     ROWS, COLS);
+
+        until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+        p.send("anything\r");
+
+        const bool shown_ = until(p, [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("reading 2048 of 4096") != std::string::npos;
+        }, 10.0);
+
+        ok("the status line says how far prefill has got",
+           shown_, "[" + shown(p).row(STATUS_ROW) + "]");
+
+        until(p, [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("idle") != std::string::npos;
+        }, 20.0);
+
+        // The next request says nothing about prefill, as a server that does
+        // not report it would not: the status line is back to `waiting`, not
+        // the last request's number.
+        sc.prefill.clear();
+
+        p.send("again\r");
+
+        const bool waits = until(p, [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("waiting") != std::string::npos;
+        }, 10.0);
+
+        ok("  and the next request, told nothing, says waiting -- not the last one's number",
+           waits && shown(p).row(STATUS_ROW).find("reading") == std::string::npos,
+           "[" + shown(p).row(STATUS_ROW) + "]");
+
+        until(p, [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("idle") != std::string::npos;
+        }, 20.0);
+
+        sc.first_delay = 0;
+
+        p.send("/quit\r");
+
+        ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
         // **The issue's own test** (#461): two dependent prompts, and the
         // second request carries the first exchange.
         std::cout << "\na follow-up carries the prompt before it (#461):\n";
