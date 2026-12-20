@@ -140,6 +140,14 @@ struct script {
     std::atomic<int> requests{0};
     std::string last_body;
 
+    /**
+     * The `Authorization` each kind of request carried (#497), so a test can
+     * see a key was sent, and to which -- and that none was, when none was
+     * asked for. Empty when the request had no such field.
+     */
+    std::string last_authorization;
+    std::string models_authorization;
+
     /** Set before stop(), so a hanging handler lets go. */
     std::atomic<bool> closing{false};
 };
@@ -165,6 +173,8 @@ inline void serve(sys::socketstream& s, script& sc) {
         if(q.method() == "GET" &&
            q.target().find("/models") != std::string::npos)
         {
+            sc.models_authorization = q.fields().get("Authorization");
+
             const std::string list = ai::openai::models(sc.models, 0);
 
             std::ostringstream out;
@@ -179,6 +189,7 @@ inline void serve(sys::socketstream& s, script& sc) {
             continue;
         }
 
+        sc.last_authorization = q.fields().get("Authorization");
         sc.requests++;
         sc.last_body = body;
 

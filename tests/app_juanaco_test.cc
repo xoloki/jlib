@@ -928,6 +928,162 @@ int main() {
     }
 
     {
+        // **A key from a command** (#497): sent as a bearer token on the
+        // completion and on the listing, read from what the scripted endpoint
+        // was sent, and never anywhere in the bytes juanaco wrote.
+        std::cout << "\na key from a command (#497):\n";
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "int main() { return 0; }\n");
+
+        // Scripts rather than `echo`, so that the command is one word and the
+        // test is not also a test of splitting.
+        const auto script = [&tr](const std::string& name, const std::string& body) {
+            tr.put(name, "#!/bin/sh\n" + body);
+            ::chmod((tr.path + "/" + name).c_str(), 0755);
+
+            return tr.path + "/" + name;
+        };
+
+        const std::string good = script("key.sh", "echo '  sk-test-KEY123  '\n");
+
+        sc.content = "Nothing to change.";
+        sc.last_authorization = sc.models_authorization = "unset";
+
+        {
+            tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes",
+                           "--instructions", "", "--key-command", good, "hello.cc" },
+                         ROWS, COLS);
+
+            until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            ok("the opening notes say a key goes, and which program gave it",
+               shown(p).shows("key.sh, sent with every request"), shown(p).dump());
+
+            const int n = sc.requests + 1;
+
+            p.send("anything\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            ok("  the completion carries it, trimmed, as a bearer token",
+               sc.last_authorization == "Bearer sk-test-KEY123",
+               "[" + sc.last_authorization + "]");
+
+            ok("  and so does the model listing",
+               sc.models_authorization == "Bearer sk-test-KEY123",
+               "[" + sc.models_authorization + "]");
+
+            p.send("/mode\r");
+
+            until(p, [](const tests::vt& v) { return v.shows("-- edits"); }, 10.0);
+
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+
+            // Everything it wrote to the terminal, curses and all, from start
+            // to /quit: the opening notes, a reply, /mode.
+            ok("  and the key is nowhere in what it wrote",
+               p.seen().find("KEY123") == std::string::npos);
+        }
+
+        {
+            sc.last_authorization = sc.models_authorization = "unset";
+
+            tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes",
+                           "--instructions", "", "hello.cc" }, ROWS, COLS);
+
+            until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            const int n = sc.requests + 1;
+
+            p.send("anything\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            ok("without a key-command, no Authorization at all",
+               sc.last_authorization.empty() && sc.models_authorization.empty(),
+               "[" + sc.last_authorization + "] [" + sc.models_authorization + "]");
+
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        }
+
+        // Refused before curses, with the status and stderr but never the
+        // output -- each of these prints something key-like to make sure.
+        const auto refused = [&](const std::vector<std::string>& extra,
+                                 const std::string& want, const std::string& what,
+                                 const std::string& secret) {
+            std::vector<std::string> argv = { prog, "--root", tr.path };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            tests::pty p(argv, ROWS, COLS);
+
+            const int status = p.wait_for_exit(10.0);
+
+            ok(what, status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 1,
+               std::to_string(status));
+
+            ok("  saying " + want, p.seen().find(want) != std::string::npos, p.seen());
+
+            ok("  before curses, and without what it printed",
+               p.seen().find("\x1b[?1049h") == std::string::npos &&
+                   p.seen().find(secret) == std::string::npos,
+               p.seen());
+        };
+
+        refused({ "--url", url, "--key-command",
+                  script("fail.sh", "echo sk-LEAKED\necho 'no such keychain item' >&2\nexit 44\n") },
+                "fail.sh exited 44: no such keychain item",
+                "a command that fails is refused", "LEAKED");
+
+        refused({ "--url", url, "--key-command", script("empty.sh", "exit 0\n") },
+                "empty.sh printed nothing",
+                "a command that prints nothing is refused", "\x1b[?1049h");
+
+        // A line break in a key would be a second header, written by
+        // whatever printed it.
+        refused({ "--url", url, "--key-command",
+                  script("two.sh", "printf 'sk-FIRST\\r\\nX-Injected: yes\\n'\n") },
+                "two.sh printed more than one word",
+                "a key with a line break in it is refused", "sk-FIRST");
+
+        refused({ "--url", "http://192.0.2.1:9/v1", "--key-command", good },
+                "a key is sent only over https, or to this machine",
+                "plain http to anywhere else is refused", "KEY123");
+
+        {
+            // https anywhere is allowed: started, said, and left. 0.0.0.0 is
+            // not one of the loopback names, so this is the https rule and
+            // not the loopback one, and a connect to it is refused at once.
+            // An address that does not answer would hold /quit for thirty
+            // seconds, because net::http does not apply its timeout to the
+            // connect (#498).
+            tests::pty p({ prog, "--url", "https://0.0.0.0:1/v1", "--root", tr.path,
+                           "--key-command", good }, ROWS, COLS);
+
+            until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            ok("https to anywhere is allowed",
+               shown(p).shows("key.sh, sent with every request"), shown(p).dump());
+
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(15.0) == 0);
+        }
+    }
+
+    {
         // **`/add` and `/drop`** (#494): the files offered change between
         // prompts, read back from what the scripted endpoint was sent.
         std::cout << "\n/add and /drop (#494):\n";

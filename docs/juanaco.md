@@ -189,6 +189,7 @@ loop = on
 | `yes` | `--yes`, `--ask` | off |
 | `stream` | `--stream`, `--no-stream` | on |
 | `instructions` | `--instructions` | `AGENTS.md`, else `CLAUDE.md`; empty for none |
+| `key-command` | `--key-command` | none: no `Authorization` is sent |
 
 **A setting's name is its flag's, without the dashes**, so one table documents both, and one function applies both: a flag is turned into the setting of the same name and applied after the file. That is also why `--context 16k` is refused now. It went through `atoll` before and became 16, which is a working context of sixteen tokens and no error.
 
@@ -210,6 +211,43 @@ loop = on
 -- settings from /Users/you/.config/juanaco/config
 -- for this project: [~/src], then [~/src/jlib]
 ```
+
+## A key, for an endpoint that wants one
+
+**juanaco sends a key only when a command gives it one** (#497). That is what an OpenAI-compatible endpoint other than jserve needs, such as Anthropic's [compatibility layer](https://platform.claude.com/docs/en/api/openai-sdk):
+
+```
+[~/src/jlib]
+url = https://api.anthropic.com/v1
+model = claude-sonnet-5-5
+context = 100000
+key-command = security find-generic-password -a me -s anthropic-api-key -w
+```
+
+**`key-command` names a program that prints the key**, as git's credential helpers do. It is run once, at startup and before curses, with no shell: split on whitespace, as the build command is. Its output, trimmed, is sent as `Authorization: Bearer KEY` on every completion and on the model listing.
+
+**A command, and not the file or a variable, for two reasons.**
+
+- The config file is readable by anything that can read the home directory. On a machine where several agents run as the same user, that is all of them. A key in the Keychain stays there until juanaco asks, and an agent cannot answer the Keychain's prompt for it.
+- juanaco runs the build command as a child, and a child inherits the environment. A key in `ANTHROPIC_API_KEY` would be handed to `make` and everything it starts. A key read from a command lives in juanaco's memory and nowhere else.
+
+**When the Keychain asks, choose Allow, not Always Allow.** Always Allow gives the `security` program standing access to the item, and then any script running as you can read the key without a prompt, which is what a file would have been.
+
+**Refused before curses, each with its reason:**
+
+- a command that exits non-zero, said with its status and the first line of its stderr;
+- one that prints nothing;
+- one whose output is more than one token. A line break in a key would be a second HTTP header, written by whatever printed it.
+- a key and a plain `http` URL to anywhere but this machine. A bearer key on plain http is readable by anyone on the path. jlib's TLS client verifies the certificate and the host name, so `https` means the host named.
+
+**The key is never on the screen.** The opening note says a key was read and which program gave it, and the tests check that the key appears nowhere in the bytes juanaco wrote to the terminal, from the first draw to `/quit`. What the command printed is not repeated in any refusal either.
+
+**What the compatibility layer does not give juanaco**, from its own documentation:
+
+- **No prefill progress**, which is jserve's (#451). The status line says `waiting`, which is true.
+- **A model list that is not jserve's.** It may carry no `context_length`, or may not answer a bearer key at all. juanaco says "could not list the models" and shows the ceiling as `?` rather than guessing, so set `context` in the section.
+- **A key scoped to an organisation needs an `anthropic-workspace-id` header.** juanaco sends no arbitrary headers yet.
+- **A `temperature` below 1 is a 400 on recent Claude models.** juanaco sends none unless asked, so nothing changes.
 
 ## Project instructions
 
@@ -266,7 +304,7 @@ There is still no estimate, deliberately: prefill is superlinear and machine-dep
 
 **That replaying a conversation helps a small model in general.** Measured once, small: two dependent follow-ups against Qwen2.5-Coder-7B through jserve, each with the conversation and with `/new` before it. "Do the same for product()", after "in sum(), skip negative numbers", and "now do that in average() too", after a rename in count(). With the conversation it did what was meant both times. Without it, it changed nothing in one case and made an unrelated change in the other. Two cases on small files is a direction, not a rate.
 
-**That any endpoint but jserve works.** v1 points at jserve only. An arbitrary OpenAI-compatible endpoint brings key handling and rate limits, and `context_length` and the usage chunk's shape are jserve's to promise; `--url` exists, so this is a scope decision rather than a missing mechanism.
+**That any endpoint but jserve works.** juanaco can send a key since #497, which is what Anthropic's compatibility layer needs, and that layer documents streaming, `stream_options` and tools as supported. No test here can establish that it answers: `make check` has no key and no network. Rate limits, `context_length` and the usage chunk's shape remain jserve's to promise and another server's to differ on.
 
 **That a session survives the process.** There is no persistence yet: settings are read from a file (#489), and a session is never written to one. That is #484's phase 6.
 
