@@ -2449,10 +2449,9 @@ int main(int argc, char** argv) {
         // What it cannot do is land instantly during prefill. The sink is
         // where cancellation is noticed and the sink is not called until
         // something arrives, so an Escape in the silent stretch is
-        // *recorded* and honoured at the first chunk. #451's prefill chunk
-        // would close that gap -- the same addition that would give the
-        // clock above something real to show, which is why they are one
-        // issue and not two.
+        // *recorded* and honoured at the next thing the server sends: a
+        // progress report from a server that makes them (#451), every 256
+        // tokens, and otherwise the first token.
         if(c == 27) {
             if(worker && !s.cancelling) {
                 worker->stop();
@@ -2474,14 +2473,23 @@ int main(int argc, char** argv) {
                 // the feedback that the key was seen; the worker says
                 // `cancelled` when it has actually stopped, in order.
                 //
-                // During the silent stretch there is no open entry to split
-                // and nothing else is coming, so there the note is the only
-                // way to know the key registered -- and it has to say that
-                // it is recorded rather than done.
+                // During prefill there is no open entry to split, so there
+                // the note is the only way to know the key registered -- and
+                // it has to say that it is recorded rather than done, and
+                // when it will be. A server that reports progress (#451) is
+                // heard from every 256 tokens, and the cancel lands at the
+                // next report; one that does not is silent until the first
+                // token. Before anything has arrived juanaco cannot tell
+                // which it is talking to, so it says only what is true of
+                // both.
                 if(!s.streaming)
-                    t.add(kind::note, "cancelling; nothing has arrived yet, "
-                                      "so it takes effect at the first token "
-                                      "(#451)");
+                    t.add(kind::note,
+                          s.prefill_total
+                              ? "cancelling; the server is still reading the "
+                                "prompt, so it takes effect at its next "
+                                "progress report"
+                              : "cancelling; nothing has arrived yet, so it "
+                                "takes effect when something does");
 
                 sc.draw(t, s, prompt, caret);
             }
