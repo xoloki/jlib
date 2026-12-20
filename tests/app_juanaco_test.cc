@@ -1505,7 +1505,7 @@ int main() {
         p.send("\x1b");
 
         until(p, [](const tests::vt& v) {
-            return v.shows("takes effect at the first token");
+            return v.shows("takes effect when something does");
         }, 10.0);
 
         {
@@ -1513,9 +1513,9 @@ int main() {
 
             // **The honest version.** It would be easy to print "cancelled"
             // here and leave the request running, which is the lie this whole
-            // arc keeps finding. The gap is #451's to close.
+            // arc keeps finding.
             ok("  it says the cancel is recorded, not done",
-               v.shows("takes effect at the first token"), v.dump());
+               v.shows("takes effect when something does"), v.dump());
 
             ok("  and the status line says cancelling",
                v.row(STATUS_ROW).find("cancelling") != std::string::npos,
@@ -1540,6 +1540,70 @@ int main() {
 
         ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
 
+        sc.first_delay = 0;
+    }
+
+    {
+        // **And with a server that reports prefill, it lands at the next
+        // report** (#451). A live run against jserve saw it: Escape at
+        // `reading 1024 of 2797`, idle 2.77 seconds later, one report's
+        // interval, with no token yet.
+        std::cout << "\nEscape during prefill that is being reported:\n";
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "original\n");
+
+        sc.content = tests::listing("hello.cc", "too late\n");
+
+        // Sixteen reports a second apart, so the first token is fourteen
+        // seconds past the Escape and the next report one second.
+        sc.prefill.clear();
+
+        for(std::size_t done = 0; done < 4096; done += 256)
+            sc.prefill.push_back({ done, 4096 });
+
+        sc.first_delay = 1.0;
+
+        tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes",
+                       "hello.cc" }, ROWS, COLS);
+
+        until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+        p.send("this will be abandoned\r");
+
+        until(p, [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("reading 512 of 4096") != std::string::npos;
+        }, 20.0);
+
+        p.send("\x1b");
+
+        until(p, [](const tests::vt& v) {
+            return v.shows("takes effect at its next progress report");
+        }, 10.0);
+
+        ok("  it says the cancel lands at the next report",
+           shown(p).shows("takes effect at its next progress report"),
+           shown(p).dump());
+
+        // Five seconds is the bound: the next report is one second away and
+        // the first token fourteen, so this passes only if the report is
+        // what the cancel was honoured at.
+        const bool idle = until(p, [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("idle") != std::string::npos;
+        }, 5.0);
+
+        ok("  and is honoured there, long before the first token",
+           idle, "[" + shown(p).row(STATUS_ROW) + "]");
+
+        ok("  with nothing written", tr.get("hello.cc") == "original\n",
+           "[" + tr.get("hello.cc") + "]");
+
+        p.send("/quit\r");
+
+        ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+
+        sc.prefill.clear();
         sc.first_delay = 0;
     }
 
