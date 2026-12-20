@@ -79,9 +79,12 @@
 // after it gets its own identifiers rewritten.
 #include <ncurses.h>
 
+#include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <clocale>
 #include <condition_variable>
+#include <deque>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -93,6 +96,7 @@
 #include <string>
 #include <vector>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace ai = jlib::ai;
@@ -443,6 +447,304 @@ struct options {
     /** The files put in front of the model, named on the command line. */
     std::vector<std::string> names;
 };
+
+/**
+ * One `name = value`, from the config file or from a flag (#489).
+ *
+ * **One shape for both, so there is one table and one parser.** A flag is
+ * the setting of the same name with `--` in front, and a boolean flag is the
+ * setting with `on` or `off`. So `--context 16k` and `context = 16k` are
+ * refused by the same words, which before #489 they were not: the flag went
+ * through `atoll` and became 16.
+ */
+struct setting {
+    std::string name;
+    std::string value;
+    std::string where;   ///< `FILE:LINE`, or the flag, for the complaint
+};
+
+/** A whole number with nothing after it, or false. */
+bool whole_number(const std::string& v, unsigned long long& n) {
+    if(v.empty() || v.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+
+    errno = 0;
+    n = std::strtoull(v.c_str(), 0, 10);
+
+    return errno == 0;
+}
+
+/**
+ * Apply one setting, or say why not.
+ *
+ * Into `options` for what is decided once, and into `state` for what `/mode`
+ * changes later -- the split `options` describes -- so the defaults stay
+ * where they are documented rather than being copied here.
+ */
+std::string apply(const setting& v, options& o, state& s) {
+    const std::string& n = v.name;
+
+    unsigned long long u = 0;
+
+    const auto number = [&](unsigned long long most) -> bool {
+        return whole_number(v.value, u) && u <= most;
+    };
+
+    const auto onoff = [&](bool& b) -> std::string {
+        if(v.value == "on" || v.value == "true") { b = true; return ""; }
+        if(v.value == "off" || v.value == "false") { b = false; return ""; }
+
+        return n + " is on or off, not '" + v.value + "'";
+    };
+
+    if(n == "url") { o.url = v.value; return ""; }
+    if(n == "model") { o.model = v.value; return ""; }
+    if(n == "build") { o.build = v.value; return ""; }
+
+    if(n == "context") {
+        if(!number(0xffffffffu) || u == 0)
+            return "context is a number of tokens, not '" + v.value + "'";
+
+        o.context = std::size_t(u);
+
+        return "";
+    }
+
+    if(n == "tokens" || n == "rounds" || n == "attempts") {
+        if(!number(0xffffffffu))
+            return n + " is a whole number, not '" + v.value + "'";
+
+        (n == "tokens" ? o.tokens : n == "rounds" ? s.rounds : s.attempts) =
+            unsigned(u);
+
+        return "";
+    }
+
+    if(n == "timeout") {
+        char* end = 0;
+
+        errno = 0;
+
+        const double d = v.value.empty() ? 0 : std::strtod(v.value.c_str(), &end);
+
+        if(v.value.empty() || *end || errno || !(d > 0) || d > 1e9)
+            return "timeout is a number of seconds, not '" + v.value + "'";
+
+        o.timeout = d;
+
+        return "";
+    }
+
+    if(n == "format") {
+        if(v.value == "whole") { s.edits = jcode::format::whole; return ""; }
+        if(v.value == "hunks") { s.edits = jcode::format::hunks; return ""; }
+
+        return "format is whole or hunks, not '" + v.value + "'";
+    }
+
+    // `loop` is /mode build: `build` names the command, and this says
+    // whether it runs between attempts.
+    if(n == "loop") return onoff(s.build);
+    if(n == "yes") return onoff(o.yes);
+    if(n == "stream") return onoff(o.stream);
+
+    return "no such setting: " + n;
+}
+
+/**
+ * Where the config file is: `$XDG_CONFIG_HOME/juanaco/config`, or under
+ * `~/.config` when that is unset, as #484 decided.
+ *
+ * A relative `XDG_CONFIG_HOME` is ignored, because the basedir spec says to:
+ * it would mean a different file in every directory juanaco is started from.
+ * Empty when there is neither that nor a `HOME`.
+ */
+std::string config_path() {
+    const char* x = std::getenv("XDG_CONFIG_HOME");
+
+    if(x && x[0] == '/') return std::string(x) + "/juanaco/config";
+
+    const char* h = std::getenv("HOME");
+
+    if(h && *h) return std::string(h) + "/.config/juanaco/config";
+
+    return "";
+}
+
+/** A directory as the filesystem names it, or empty if there is none. */
+std::string real_directory(const std::string& path) {
+    char* r = ::realpath(path.c_str(), 0);
+
+    if(!r) return "";
+
+    const std::string out = r;
+
+    std::free(r);
+
+    return out;
+}
+
+/** What the file said, and which of its sections were for this project. */
+struct config {
+    std::string path;                      ///< empty if no file was read
+    std::vector<setting> settings;         ///< in the order they apply
+    std::vector<std::string> sections;     ///< as written, the ones applied
+};
+
+/**
+ * Read the config file for a project rooted at `root`: the lines before the
+ * first section, then each section `root` is in, least specific first, so
+ * the most specific is applied last and wins.
+ *
+ * **A missing file is not an error**, because most people never write one.
+ * A file that is there and cannot be read is, and so is a line that is not
+ * `name = value`, `[directory]`, a comment or blank: the error is said with
+ * its line before curses starts, which is the same reason usage errors are.
+ *
+ * **A section naming a directory that does not exist matches nothing.** A
+ * project that moved should not stop juanaco starting anywhere else.
+ *
+ * Only a whole line is a comment. A `#` after a value is part of it,
+ * because a build command can contain one.
+ */
+config read_config(const std::string& path, const std::string& root,
+                   std::string& error) {
+    config c;
+
+    if(path.empty()) return c;
+
+    // Asked of stat() rather than the stream, which promises nothing about
+    // errno: missing is fine, anything else that is not a readable file is
+    // not.
+    struct stat st;
+
+    if(::stat(path.c_str(), &st) != 0) {
+        if(errno == ENOENT) return c;
+
+        error = path + ": " + std::strerror(errno);
+
+        return c;
+    }
+
+    std::ifstream in(path.c_str());
+
+    if(S_ISDIR(st.st_mode) || !in) {
+        error = path + ": " + (S_ISDIR(st.st_mode) ? "a directory, not a file"
+                                                    : "cannot be read");
+
+        return c;
+    }
+
+    c.path = path;
+
+    const std::string here = real_directory(root.empty() ? "." : root);
+
+    struct section {
+        std::string written;
+        std::size_t depth = 0;
+        std::vector<setting> settings;
+    };
+
+    std::vector<setting> top;
+
+    // A deque, so `into` survives the next section being added.
+    std::deque<section> matched;
+
+    // Where the lines being read go: the top, a matching section, or nowhere.
+    std::vector<setting>* into = &top;
+    std::vector<setting> ignored;
+
+    std::string line;
+
+    for(unsigned int number = 1; std::getline(in, line); number++) {
+        const std::string where = path + ":" + std::to_string(number);
+
+        const std::size_t first = line.find_first_not_of(" \t\r");
+
+        if(first == std::string::npos || line[first] == '#') continue;
+
+        const std::size_t last = line.find_last_not_of(" \t\r");
+
+        const std::string text = line.substr(first, last - first + 1);
+
+        if(text[0] == '[') {
+            if(text.size() < 3 || text.back() != ']') {
+                error = where + ": a section is [directory]";
+
+                return c;
+            }
+
+            std::string dir = text.substr(1, text.size() - 2);
+
+            const char* h = std::getenv("HOME");
+
+            if(dir[0] == '~' && (dir.size() == 1 || dir[1] == '/') && h)
+                dir = h + dir.substr(1);
+
+            const std::string real = real_directory(dir);
+
+            const bool in_it =
+                !real.empty() && !here.empty() &&
+                (here == real || real == "/" ||
+                 here.compare(0, real.size() + 1, real + "/") == 0);
+
+            if(in_it) {
+                section sec;
+
+                sec.written = text.substr(1, text.size() - 2);
+                sec.depth = real == "/" ? 0 : real.size();
+
+                matched.push_back(sec);
+
+                into = &matched.back().settings;
+            }
+            else {
+                ignored.clear();
+
+                into = &ignored;
+            }
+
+            continue;
+        }
+
+        const std::size_t eq = text.find('=');
+
+        if(eq == std::string::npos || eq == 0) {
+            error = where + ": not name = value";
+
+            return c;
+        }
+
+        setting v;
+
+        v.name = text.substr(0, text.find_last_not_of(" \t", eq - 1) + 1);
+
+        const std::size_t value = text.find_first_not_of(" \t", eq + 1);
+
+        v.value = value == std::string::npos ? "" : text.substr(value);
+        v.where = where;
+
+        into->push_back(v);
+    }
+
+    // The order they apply in: the top, then the sections from the least
+    // specific to the most. Stable, so two sections for one directory apply
+    // in the order they were written.
+    std::stable_sort(matched.begin(), matched.end(),
+                     [](const section& a, const section& b) {
+                         return a.depth < b.depth;
+                     });
+
+    c.settings = top;
+
+    for(const section& sec : matched) {
+        c.sections.push_back(sec.written);
+        c.settings.insert(c.settings.end(), sec.settings.begin(),
+                          sec.settings.end());
+    }
+
+    return c;
+}
 
 /**
  * One thing the worker has to say.
@@ -2065,11 +2367,23 @@ void usage(std::ostream& o, const char* me) {
       << "  --timeout SECS  how long to wait for a reply (default 600)\n"
       << "  --build CMD     a build command the model may run, split on\n"
       << "                  whitespace; no shell is involved\n"
-      << "  --yes           write without asking\n"
+      << "  --loop          run it between attempts (/mode build on);\n"
+      << "                  --no-loop does not\n"
+      << "  --format F      whole or hunks (default hunks)\n"
+      << "  --rounds N      tool-call rounds a prompt may use (default 8)\n"
+      << "  --attempts N    build attempts a prompt may use (default 3)\n"
+      << "  --yes           write without asking; --ask asks\n"
       << "  --no-stream     wait for the whole reply rather than watching\n"
-      << "                  it arrive; the only way to get a token count\n"
+      << "                  it arrive; the only way to get a token count;\n"
+      << "                  --stream watches\n"
       << "  --task TEXT     what the top line says\n"
       << "  --help\n"
+      << "\n"
+      << "  Every option but --root, --task and --help can be set in\n"
+      << "  $XDG_CONFIG_HOME/juanaco/config (~/.config/juanaco/config) as\n"
+      << "  `name = value`, without the dashes: `yes = on`, `format = whole`.\n"
+      << "  Lines under `[DIR]` apply when --root is in DIR, the most\n"
+      << "  specific last. Options on the command line win.\n"
       << "\n"
       << "  Enter sends, Ctrl-J adds a line, Ctrl-U clears the prompt,\n"
       << "  Escape stops a reply, Ctrl-C or /quit leaves.\n";
@@ -2081,22 +2395,49 @@ int main(int argc, char** argv) {
     state s;
     options o;
 
+    // The flags, as settings, applied after the file so that they win.
+    std::vector<setting> flags;
+
+    static const char* const VALUED[] = {
+        "url", "model", "context", "tokens", "timeout", "build", "format",
+        "rounds", "attempts", 0
+    };
+
+    // A boolean flag and the value it sets: each has its opposite, because a
+    // flag that cannot undo the file is not overriding it.
+    static const char* const SWITCHES[][3] = {
+        { "--yes", "yes", "on" },       { "--ask", "yes", "off" },
+        { "--stream", "stream", "on" }, { "--no-stream", "stream", "off" },
+        { "--loop", "loop", "on" },     { "--no-loop", "loop", "off" },
+        { 0, 0, 0 }
+    };
+
     for(int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         const bool has_next = i + 1 < argc;
 
+        bool taken = false;
+
+        for(const char* const* v = VALUED; *v && !taken; v++)
+            if(a == std::string("--") + *v && has_next) {
+                flags.push_back({ *v, argv[++i], a });
+                taken = true;
+            }
+
+        for(int k = 0; SWITCHES[k][0] && !taken; k++)
+            if(a == SWITCHES[k][0]) {
+                flags.push_back({ SWITCHES[k][1], SWITCHES[k][2], a });
+                taken = true;
+            }
+
+        if(taken) continue;
+
         if(a == "--help" || a == "-h") { usage(std::cout, argv[0]); return 0; }
 
+        // Not settings: the root is what picks the config's sections, and
+        // the task and the files are what this one session is about.
         else if(a == "--task" && has_next)    s.task = argv[++i];
-        else if(a == "--url" && has_next)     o.url = argv[++i];
-        else if(a == "--model" && has_next)   o.model = argv[++i];
         else if(a == "--root" && has_next)    o.root = argv[++i];
-        else if(a == "--context" && has_next) o.context = std::size_t(std::atoll(argv[++i]));
-        else if(a == "--tokens" && has_next)  o.tokens = unsigned(std::atoi(argv[++i]));
-        else if(a == "--timeout" && has_next) o.timeout = std::atof(argv[++i]);
-        else if(a == "--build" && has_next)   o.build = argv[++i];
-        else if(a == "--yes")                 o.yes = true;
-        else if(a == "--no-stream")           o.stream = false;
 
         else if(!a.empty() && a[0] == '-') {
             // **Before initscr, and that is the point.** A usage error from
@@ -2110,6 +2451,32 @@ int main(int argc, char** argv) {
         }
 
         else o.names.push_back(a);
+    }
+
+    // **The file, then the flags, and every complaint before initscr** for
+    // the reason the usage error above gives (#489).
+    std::string bad;
+
+    const config cf = read_config(config_path(), o.root, bad);
+
+    if(!bad.empty()) {
+        std::cerr << argv[0] << ": " << bad << "\n";
+
+        return 1;
+    }
+
+    std::vector<setting> all = cf.settings;
+
+    all.insert(all.end(), flags.begin(), flags.end());
+
+    for(const setting& v : all) {
+        const std::string why = apply(v, o, s);
+
+        if(!why.empty()) {
+            std::cerr << argv[0] << ": " << v.where << ": " << why << "\n";
+
+            return 1;
+        }
     }
 
     // Where the choice starts; `/model` moves it, and compose() reads it.
@@ -2134,6 +2501,21 @@ int main(int argc, char** argv) {
                            ? std::string(", with no files offered")
                            : ", with " + std::to_string(o.names.size()) +
                              " file(s) under " + o.root));
+
+    // Which file and which sections, so that a setting that came from
+    // somewhere is never a mystery.
+    if(!cf.path.empty()) {
+        t.add(kind::note, "settings from " + cf.path);
+
+        // In the order they applied, which is why it says "then".
+        std::string sections;
+
+        for(std::size_t i = 0; i < cf.sections.size(); i++)
+            sections += (i ? ", then [" : "[") + cf.sections[i] + "]";
+
+        if(!sections.empty())
+            t.add(kind::note, "for this project: " + sections);
+    }
 
     if(!o.yes)
         t.add(kind::note, "every write is asked about first; --yes skips the "
