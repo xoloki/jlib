@@ -2700,6 +2700,74 @@ static void laying_out_a_request() {
         ok("  with every file dropped", p.sent.empty() && p.dropped.size() == 3,
            std::to_string(p.dropped.size()) + " dropped");
     }
+
+    // ------------------------------------------- the project's instructions
+
+    const jcode::source rules{ "AGENTS.md", "Tabs, never spaces.\n" };
+
+    const std::string base = jcode::system_prompt({}, jcode::format::whole);
+
+    {
+        const jcode::plan without = jcode::lay_out("make it faster", files, 100000);
+        const jcode::plan p = jcode::lay_out("make it faster", files, 100000, {},
+                                             jcode::format::whole, rules);
+
+        const std::string& sys = p.turns[0].second;
+
+        ok("the project's instructions go in the system turn (#492)",
+           sys.find("Tabs, never spaces.") != std::string::npos);
+
+        // After jcode's own, so the reply format is still what comes first.
+        ok("  after the format, which is unchanged ahead of them",
+           sys.compare(0, base.size(), base) == 0 && sys.size() > base.size());
+
+        ok("  said to be the project's, and from which file",
+           sys.find("from AGENTS.md") != std::string::npos);
+
+        ok("  and nowhere else", p.turns[1].second.find("Tabs") == std::string::npos);
+
+        ok("  recorded as sent", p.instructed == "AGENTS.md", p.instructed);
+
+        ok("  and costed", p.estimate > without.estimate,
+           std::to_string(p.estimate) + " against " +
+           std::to_string(without.estimate));
+    }
+
+    {
+        // **Files first.** A budget with room for the two small files or for
+        // one file and the instructions, but not all three: the files win.
+        const std::vector<jcode::source> two{ files[0], files[1] };
+
+        const jcode::plan fits = jcode::lay_out("make it faster", two, 100000);
+
+        const jcode::source long_rules{ "AGENTS.md", std::string(2800, 'r') };
+
+        const jcode::plan p = jcode::lay_out("make it faster", two,
+                                             fits.estimate + 10, {},
+                                             jcode::format::whole, long_rules);
+
+        ok("when the instructions and a file do not both fit, the file wins",
+           p.sent.size() == 2 && p.instructed.empty(),
+           std::to_string(p.sent.size()) + " sent, instructed '" +
+           p.instructed + "'");
+
+        ok("  the instructions are left out whole, with a reason",
+           p.dropped.size() == 1 &&
+           p.dropped[0].find("AGENTS.md, the project's instructions") == 0 &&
+           p.dropped[0].find("already used") != std::string::npos &&
+           p.turns[0].second.find("rrr") == std::string::npos,
+           p.dropped.empty() ? "" : p.dropped[0]);
+    }
+
+    {
+        const jcode::plan p = jcode::lay_out("make it faster", files, 100000, {},
+                                             jcode::format::whole,
+                                             jcode::source{ "AGENTS.md", "" });
+
+        ok("empty instructions are none: nothing sent, nothing dropped",
+           p.turns[0].second == base && p.instructed.empty() &&
+           p.dropped.empty());
+    }
 }
 
 static void the_estimate_reports_its_own_error() {
