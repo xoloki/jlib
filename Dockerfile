@@ -66,7 +66,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /src/jlib
 
-COPY autogen.sh configure.ac Makefile.am AUTHORS ChangeLog NEWS README ./
+COPY autogen.sh configure.ac Makefile.am AUTHORS ChangeLog NEWS README.md ./
 COPY m4/ ./m4/
 COPY jlib/ ./jlib/
 COPY tests/ ./tests/

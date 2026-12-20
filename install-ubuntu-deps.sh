@@ -2,7 +2,7 @@
 #
 # Install jlib's build dependencies on Debian and Ubuntu.
 #
-# README already lists every dependency, with versions, and INSTALLATION
+# README.md already lists every dependency, with versions, and INSTALLATION
 # already names pkg-config and autoconf-archive.  What it lists are the
 # *upstream* names -- "json-c >= 0.9" -- and the missing step is knowing that
 # Debian calls that libjson-c-dev.  This is that mapping, executable.
@@ -97,7 +97,7 @@ fi
 
 if ! command -v apt-get >/dev/null 2>&1; then
     echo "install-ubuntu-deps.sh: no apt-get here; this script is for Debian and Ubuntu." >&2
-    echo "Run with -n to see the package list, or read README." >&2
+    echo "Run with -n to see the package list, or read README.md." >&2
     exit 1
 fi
 
