@@ -62,6 +62,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -268,6 +269,10 @@ int main() {
     ::mkdir((home.path + "/juanaco").c_str(), 0700);
 
     const std::string config = home.path + "/juanaco/config";
+
+    // And nowhere in their home directory for the sessions these tests make,
+    // which every prompt that finishes now does (#503).
+    ::setenv("XDG_DATA_HOME", (home.path + "/data").c_str(), 1);
 
     // Nor their taste in colour, which the style tests below look at (#507).
     ::unsetenv("NO_COLOR");
@@ -887,6 +892,333 @@ int main() {
 
             quit(*p);
         }
+    }
+
+    {
+        // **A session outlives the program** (#503), read back from what the
+        // scripted endpoint is sent by the next one. What the file is like is
+        // app_session_test's.
+        std::cout << "\nsessions that persist (#503):\n";
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "int HELLO_CONTENT;\n");
+        tr.put("other.cc", "int OTHER_CONTENT;\n");
+        tr.put("third.cc", "int THIRD_CONTENT;\n");
+
+        // Says that it ran, for the refusals that must come before it.
+        tr.put("key.sh", "#!/bin/sh\necho ran >> '" + tr.path + "/key.ran'\necho sk-SECRET\n");
+        ::chmod((tr.path + "/key.sh").c_str(), 0755);
+
+        const std::string key = tr.path + "/key.sh";
+
+        ::setenv("XDG_DATA_HOME", (tr.path + "/data").c_str(), 1);
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--root", tr.path, "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto says = [](tests::pty& p, const std::string& cmd, const std::string& want) {
+            p.send(cmd + "\r");
+
+            until(p, [&want](const tests::vt& v) { return v.shows(want); }, 10.0);
+
+            return shown(p).shows(want);
+        };
+
+        const auto ask = [&](tests::pty& p, const std::string& prompt) {
+            const int n = sc.requests + 1;
+
+            p.send(prompt + "\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            return std::string(sc.last_body);
+        };
+
+        const auto quit = [](tests::pty& p) {
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        };
+
+        // juanaco with no terminal, for what it does before it wants one.
+        const auto plain = [&](const std::vector<std::string>& extra, std::string& out) {
+            std::vector<std::string> argv = { prog, "--root", tr.path };
+            std::string err;
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            const int status = sys::run(argv, out, err);
+
+            out += err;
+
+            return status;
+        };
+
+        std::string out;
+
+        ok("with none saved, --sessions says so and --resume is refused",
+           plain({ "--sessions" }, out) == 0 && out.find("no sessions saved") == 0 &&
+               plain({ "--resume" }, out) == 1 &&
+               out.find("--resume: ") != std::string::npos &&
+               out.find("none saved") != std::string::npos, out);
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--url", url });
+
+            quit(*p);
+
+            plain({ "--sessions" }, out);
+
+            ok("juanaco opened and left saves nothing", out.find("no sessions saved") == 0, out);
+        }
+
+        std::string id;
+
+        {
+            sc.content = "The first **answer**.";
+
+            std::unique_ptr<tests::pty> p =
+                start({ "--url", url, "--yes", "--model", "coder", "--key-command", key, "hello.cc" });
+
+            says(*p, "/add other.cc", "added other.cc");
+
+            ask(*p, "the first question");
+
+            // Before /quit, so by the prompt and not by leaving.
+            ok("a session is saved when a prompt finishes, not only on the way out",
+               plain({ "--sessions" }, out) == 0 &&
+                   out.find("1 prompt(s): the first question") != std::string::npos, out);
+
+            id = out.substr(0, out.find(' '));
+
+            says(*p, "/mode whole", "-- edits whole");
+            says(*p, "/mode rounds 5", "-- rounds 5");
+
+            quit(*p);
+
+            ok("  and leaving says how to come back to it",
+               p->seen().find("--resume " + id + " goes on from here") != std::string::npos);
+
+            std::string file;
+
+            sys::run({ "find", tr.path + "/data", "-name", id + ".json" }, file, out);
+
+            std::ifstream in(file.substr(0, file.find('\n')));
+            std::ostringstream all;
+
+            all << in.rdbuf();
+
+            ok("  with nothing of the key in the file, nor of the files offered",
+               all.str().find("the first question") != std::string::npos &&
+                   all.str().find("SECRET") == std::string::npos &&
+                   all.str().find("key.sh") == std::string::npos &&
+                   all.str().find("CONTENT") == std::string::npos, all.str());
+        }
+
+        {
+            // The config says otherwise, and the session was chosen since.
+            std::ofstream(config) << "rounds = 9\nmodel = configured\n";
+
+            std::unique_ptr<tests::pty> p = start({ "--url", url, "--resume" });
+
+            until(*p, [](const tests::vt& v) { return v.shows("The first"); }, 10.0);
+
+            const tests::vt v = shown(*p);
+
+            ok("--resume opens the last one, with what was said in the transcript",
+               v.shows("-- resuming session " + id) && v.shows("> the first question") &&
+                   v.shows("The first answer."), v.dump());
+
+            ok("  under the task it began with", v.find("the first question") == 0);
+
+            ok("  and does not bring back --yes", v.shows("every write is asked about first"),
+               v.dump());
+
+            ok("  the mode is the session's, not the config's",
+               says(*p, "/mode", "edits whole, build off, rounds 5"), shown(*p).dump());
+
+            sc.content = "The second answer.";
+
+            const std::string body = ask(*p, "the second question");
+
+            ok("  and the next request carries the conversation",
+               body.find("the first question") != std::string::npos &&
+                   body.find("The first **answer**.") != std::string::npos &&
+                   body.find("the second question") != std::string::npos,
+               body.substr(0, 400));
+
+            ok("  the files, the added one too",
+               body.find("HELLO_CONTENT") != std::string::npos &&
+                   body.find("OTHER_CONTENT") != std::string::npos, body.substr(0, 400));
+
+            ok("  and the model", body.find(R"("model": "coder")") != std::string::npos,
+               body.substr(0, 60));
+
+            quit(*p);
+
+            plain({ "--sessions" }, out);
+
+            ok("  and it is still one session, longer",
+               out.find(id + "  saved ") == 0 && out.find("2 prompt(s): the first") != std::string::npos &&
+                   out.find('\n') == out.size() - 1, out);
+
+            std::remove(config.c_str());
+        }
+
+        {
+            std::unique_ptr<tests::pty> p =
+                start({ "--url", url, "--resume", id, "--rounds", "2", "--model", "flagged",
+                        "./hello.cc", "third.cc" });
+
+            ok("a flag beats the session",
+               says(*p, "/mode", "edits whole, build off, rounds 2"), shown(*p).dump());
+
+            ok("  and a file named with it is offered as well, once",
+               says(*p, "/files", "3 file(s) offered") && shown(*p).shows("  third.cc"),
+               shown(*p).dump());
+
+            const std::string body = ask(*p, "a third question");
+
+            ok("  as is its model", body.find(R"("model": "flagged")") != std::string::npos,
+               body.substr(0, 60));
+
+            quit(*p);
+        }
+
+        {
+            // The same endpoint by another name is another endpoint.
+            const std::string elsewhere =
+                "http://user:hunter2@localhost:" + std::to_string(server.port()) + "/v1";
+
+            std::unique_ptr<tests::pty> p = start({ "--url", elsewhere, "--resume", "third.cc" });
+
+            ok("a file after --resume is a file, not an id",
+               shown(*p).shows("-- resuming session " + id), shown(*p).dump());
+
+            const std::string body = ask(*p, "a fourth question");
+
+            ok("the model is not carried to another endpoint",
+               body.find("flagged") == std::string::npos &&
+                   body.find("the first question") != std::string::npos, body.substr(0, 60));
+
+            quit(*p);
+
+            std::string err;
+
+            // Both, so that finding no password is not finding nothing.
+            sys::run({ "grep", "-rho", "hunter2\\|a fourth question", tr.path + "/data" },
+                     out, err);
+
+            ok("  whose password is not saved with it", out == "a fourth question\n",
+               out + err);
+        }
+
+        {
+            std::unique_ptr<tests::pty> a = start({ "--url", url, "--resume", id });
+            std::unique_ptr<tests::pty> b = start({ "--url", url, "--resume", id });
+
+            ask(*a, "asked in one");
+            ask(*b, "asked in the other");
+
+            until(*b, [](const tests::vt& v) { return v.shows("saved by another"); }, 10.0);
+
+            ok("two at once: the second to save says so, and goes on as another",
+               shown(*b).shows("session " + id + " has been saved by another juanaco since"),
+               shown(*b).dump());
+
+            quit(*b);
+
+            ok("/new says where the old one is", says(*a, "/new", "the one before is saved as " + id),
+               shown(*a).dump());
+
+            ask(*a, "something else");
+
+            const bool own = says(*a, "/sessions", "1 prompt(s): something else  (this one)");
+            const tests::vt v = shown(*a);
+
+            // By its id: the other juanaco's copy began with the same prompt.
+            const std::string old = v.row(v.find("-- " + id + "  saved "));
+
+            ok("  and what follows is a session of its own, the old one as it was",
+               own && old.find("5 prompt(s): the first question") != std::string::npos,
+               v.dump());
+
+            quit(*a);
+        }
+
+        {
+            plain({ "--sessions" }, out);
+
+            const std::string was = out;
+
+            std::unique_ptr<tests::pty> p = start({ "--url", url, "--resume", id });
+
+            quit(*p);
+
+            plain({ "--sessions" }, out);
+
+            ok("resuming one to look at it does not make it the last one", out == was,
+               was + out);
+        }
+
+        std::remove((tr.path + "/key.ran").c_str());
+
+        ok("an id that is not there is refused before the key is asked for",
+           plain({ "--resume", "20000101-000000", "--key-command", key }, out) == 1 &&
+               out.find("--resume: session exception: no session 20000101-000000") !=
+                   std::string::npos && tr.get("key.ran").empty(), out);
+
+        // A prompt is somebody's text, and --sessions prints it.
+        sys::run({ "sh", "-c", "for f in \"$0\"/*/*.json; do sed 's/something else/some\\\\u001b[31mthing/' "
+                               "\"$f\" > \"$f.x\" && mv \"$f.x\" \"$f\"; done",
+                   tr.path + "/data/juanaco" }, out, out);
+
+        ok("a list does not pass control characters to the terminal",
+           plain({ "--sessions" }, out) == 0 && out.find("some [31mthing") != std::string::npos &&
+               out.find('\x1b') == std::string::npos, out);
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--url", url });
+
+            ask(*p, "saved");
+
+            // A file where the directory was, which stops root as well.
+            std::rename((tr.path + "/data").c_str(), (tr.path + "/moved").c_str());
+            tr.put("data", "");
+
+            ask(*p, "not saved");
+            ask(*p, "nor this");
+
+            const tests::vt v = shown(*p);
+
+            int said = 0;
+
+            for(int r = FIRST_ROW; r <= LAST_ROW; r++)
+                if(v.row(r).find("-- this session is not being saved: ") == 0) said++;
+
+            ok("a save that fails is said, once, and nothing else stops",
+               said == 1 && v.shows("> nor this"), v.dump());
+
+            quit(*p);
+
+            ok("  and leaving does not offer to resume it",
+               p->seen().find("goes on from here") == std::string::npos);
+        }
+
+        ::setenv("XDG_DATA_HOME", (home.path + "/data").c_str(), 1);
     }
 
     {
