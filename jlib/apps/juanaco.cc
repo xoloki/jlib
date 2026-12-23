@@ -1658,6 +1658,32 @@ public:
     ui(const ui&) = delete;
     ui& operator=(const ui&) = delete;
 
+    /**
+     * Turn `pages` of the transcript, back when negative (#512).
+     *
+     * A page is a screen less two rows, so that the last lines read are still
+     * there to go on from.
+     */
+    void page(const transcript& t, int pages) {
+        const std::vector<line> ls = lines(t);
+
+        const std::size_t first = first_row(ls);
+        const std::size_t by = m_view > 3 ? m_view - 2 : 1;
+
+        const std::size_t to = pages > 0 ? first + by : first > by ? first - by : 0;
+
+        // first_row() sees to it if this is the end.
+        if(to < ls.size()) {
+            m_back = true;
+            m_entry = ls[to].entry;
+            m_at = ls[to].at;
+        }
+        else m_back = false;
+    }
+
+    /** Back to the end, and to following what arrives. */
+    void follow() { m_back = false; }
+
     /** Rebuild for the terminal's current size. */
     void layout() {
         getmaxyx(stdscr, m_rows, m_cols);
@@ -1706,13 +1732,34 @@ public:
         // everything else is in. One window, one refresh, nothing overlapping.
         const std::vector<line> ls = lines(t);
 
-        const std::size_t first =
-            ls.size() > std::size_t(view) ? ls.size() - std::size_t(view) : 0;
+        // A question is about what is at the end, so asking one goes there.
+        // Once: the pages still turn while it waits, to read what it is about.
+        if(s.question != m_question) {
+            if(!s.question.empty()) m_back = false;
 
-        for(std::size_t i = first; i < ls.size(); i++)
+            m_question = s.question;
+        }
+
+        m_view = std::size_t(view);
+
+        const std::size_t first = first_row(ls);
+        const std::size_t end = std::min(ls.size(), first + m_view);
+
+        for(std::size_t i = first; i < end; i++)
             show(2 + int(i - first), ls[i]);
 
         mvhline(2 + view, 0, ACS_HLINE, m_cols);
+
+        // On the rule, which is otherwise empty, because the one thing a
+        // reader who has scrolled back must not think is that this is all.
+        if(end < ls.size()) {
+            const std::string more = " " + std::to_string(ls.size() - end) +
+                                     " more below -- Ctrl-F, or End for the end ";
+
+            attrset(A_BOLD);
+            mvaddstr(2 + view, 2, head(more, std::size_t(m_cols > 3 ? m_cols - 3 : 1)).c_str());
+            attrset(A_NORMAL);
+        }
 
         const int prow = 3 + view;
 
@@ -1773,11 +1820,40 @@ private:
         if(m_colour) attroff(COLOR_PAIR(head_tone));
     }
 
-    /** One row of the transcript, and what it is a row of. */
+    /**
+     * One row of the transcript, what it is a row of, and where it came from:
+     * which entry, and how far into that entry's text as it is shown. Rows
+     * are made afresh at every width, and that is not, so it is what a
+     * reader's place is kept as.
+     */
     struct line {
         markup::styled what;
-        kind k;
+        kind k = kind::note;
+        std::size_t entry = 0;
+        std::size_t at = 0;
     };
+
+    /**
+     * The row at the top of the view (#512): the last screen's worth, or
+     * wherever a reader who has scrolled back is reading. Scrolled as far as
+     * the end, or with the end in view after a resize, is not scrolled back.
+     */
+    std::size_t first_row(const std::vector<line>& ls) {
+        const std::size_t last = ls.size() > m_view ? ls.size() - m_view : 0;
+
+        if(!m_back) return last;
+
+        std::size_t i = 0;
+
+        while(i + 1 < ls.size() &&
+              (ls[i + 1].entry < m_entry ||
+               (ls[i + 1].entry == m_entry && ls[i + 1].at <= m_at)))
+            i++;
+
+        if(i >= last) { m_back = false; return last; }
+
+        return i;
+    }
 
     /**
      * The transcript as screen lines, wrapped to the current width.
@@ -1807,8 +1883,12 @@ private:
             if(e.k == kind::model) all = markup::read(e.text, !m_colour);
             else all.add(tag + e.text, markup::PLAIN);
 
-            for(const markup::styled& l : wrap(all, std::strlen(tag)))
-                out.push_back({ l, e.k });
+            for(line& l : wrap(all, std::strlen(tag))) {
+                l.k = e.k;
+                l.entry = std::size_t(&e - &t.entries()[0]);
+
+                out.push_back(l);
+            }
         }
 
         return out;
@@ -1867,12 +1947,19 @@ private:
      * it, and neither the tag nor a line's indentation is one: breaking there
      * would leave `--` or nothing at all on a row of its own.
      */
-    std::vector<markup::styled> wrap(const markup::styled& all,
-                                     std::size_t lead) const
-    {
+    std::vector<line> wrap(const markup::styled& all, std::size_t lead) const {
         const std::string& text = all.text;
 
-        std::vector<markup::styled> out;
+        std::vector<line> out;
+
+        const auto add = [&out](const markup::styled& what, std::size_t at) {
+            line l;
+
+            l.what = what;
+            l.at = at;
+
+            out.push_back(l);
+        };
 
         const std::size_t width = m_cols > 1 ? std::size_t(m_cols - 1) : 1;
 
@@ -1884,7 +1971,7 @@ private:
 
             markup::styled rest = all.part(from, end - from);
 
-            if(rest.text.empty()) out.push_back(rest);
+            if(rest.text.empty()) add(rest, from);
 
             while(!rest.text.empty()) {
                 const std::string& line = rest.text;
@@ -1916,7 +2003,7 @@ private:
                     }
                 }
 
-                out.push_back(rest.part(0, take));
+                add(rest.part(0, take), end - line.size());
 
                 rest = rest.part(next);
                 lead = 0;
@@ -1925,7 +2012,7 @@ private:
             from = nl == std::string::npos ? text.size() : nl + 1;
         }
 
-        if(out.empty()) out.push_back(markup::styled());
+        if(out.empty()) add(markup::styled(), 0);
 
         return out;
     }
@@ -2074,6 +2161,18 @@ private:
     int m_rows = 0;
     int m_cols = 0;
     bool m_colour = false;
+
+    // How many rows of transcript the last draw had room for.
+    std::size_t m_view = 1;
+
+    // Whether somebody has scrolled back, and then where they are reading:
+    // see `line`. What arrives meanwhile goes on below and does not move it.
+    bool m_back = false;
+    std::size_t m_entry = 0;
+    std::size_t m_at = 0;
+
+    // The question last drawn, to tell a new one.
+    std::string m_question;
 };
 
 /** Whether a submitted line is a command rather than a prompt. */
@@ -2301,6 +2400,7 @@ const char* HELP[] = {
     "",
     "A prompt that starts with a slash is written //like-this.",
     "Enter sends; Ctrl-J adds a line without sending; Ctrl-U clears it.",
+    "Ctrl-B and Ctrl-F, or Page Up and Page Down, read back and forward; End returns.",
     "Each prompt carries the ones before it; Escape stops a reply and keeps them.",
     "Anything else is sent to the model.",
     "At a write question: y writes it, n leaves it, Escape leaves it and the rest.",
@@ -2964,6 +3064,7 @@ void usage(std::ostream& o, const char* me) {
       << "  specific last. Options on the command line win.\n"
       << "\n"
       << "  Enter sends, Ctrl-J adds a line, Ctrl-U clears the prompt,\n"
+      << "  Ctrl-B and Ctrl-F or the Page keys read back and forward,\n"
       << "  Escape stops a reply, Ctrl-C or /quit leaves.\n";
 }
 
@@ -3391,6 +3492,28 @@ int main(int argc, char** argv) {
 
         if(c == ERR) continue;
 
+        // **Reading back** (#512), and before the question below, which may
+        // be about something a page up. Ctrl-B and Ctrl-F are less's, and
+        // there because a Page key may not be: a laptop has it under fn, and
+        // a terminal may keep it, or its shifted one, for itself.
+        if(c == KEY_PPAGE || c == KEY_SPREVIOUS || c == 2) {
+            sc.page(t, -1);
+            sc.draw(t, s, prompt, caret);
+            continue;
+        }
+
+        if(c == KEY_NPAGE || c == KEY_SNEXT || c == 6) {
+            sc.page(t, 1);
+            sc.draw(t, s, prompt, caret);
+            continue;
+        }
+
+        if(c == KEY_END || c == KEY_SEND) {
+            sc.follow();
+            sc.draw(t, s, prompt, caret);
+            continue;
+        }
+
         // **While a question is up it owns the keyboard.** A `y` meant for
         // the dialog must not land in the prompt, and a letter meant for the
         // prompt must not answer the dialog -- so nothing else is read until
@@ -3442,6 +3565,9 @@ int main(int argc, char** argv) {
         // for why they are now different keys.
         if(c == '\r' || c == KEY_ENTER) {
             if(prompt.empty()) { sc.draw(t, s, prompt, caret); continue; }
+
+            // Whatever this is, what comes of it is at the end.
+            sc.follow();
 
             // **A request in flight blocks the next one, and the line stays
             // where it was typed.** Clearing it to say "not sent" would make
