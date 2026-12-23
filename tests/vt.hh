@@ -50,7 +50,7 @@
  * `DCH` (`ESC[nP`), `ICH` (`ESC[n@`) and `ECH` (`ESC[nX`) -- **scrolling**:
  * the region (`DECSTBM`, `ESC[t;br`), `SU` and `SD` (`ESC[nS`, `ESC[nT`),
  * `IL` and `DL` (`ESC[nL`, `ESC[nM`), `IND`, `RI` and `NEL` (`ESC D`,
- * `ESC M`, `ESC E`) -- and `CR`, `LF` and `BS`, with `LF` at the region's
+ * `ESC M`, `ESC E`) -- `REP` (`ESC[nb`), and `CR`, `LF` and `BS`, with `LF` at the region's
  * bottom margin scrolling it. Every other CSI -- colour, cursor visibility
  * -- is parsed and discarded, and the two character-set sequences (`ESC(B`)
  * are skipped.
@@ -73,6 +73,12 @@
  * lines& v) {`, the tail of a line that had scrolled away on any real
  * terminal. That was reported as a juanaco redraw bug and put in #484 as a
  * phase before anyone had looked at a real screen.
+ *
+ * **And `REP`, which only Linux sends** (#502). A long run of one character
+ * goes out as the character and `ESC[nb`, "n more of those", where the
+ * terminal's description offers it: Ubuntu's `xterm` does and macOS's does
+ * not. So a test drawing a row of `k`s passed on the one and, with this
+ * discarding the sequence, saw a single `k` on the other.
  *
  * ### What it does not model, and where that will bite
  *
@@ -164,6 +170,8 @@ private:
     char& cell(int r, int c) { return m_cells[std::size_t(r * m_cols + c)]; }
 
     void put(char ch) {
+        m_last = ch;
+
         if(m_row >= 0 && m_row < m_rows && m_col >= 0 && m_col < m_cols)
             m_cells[std::size_t(m_row * m_cols + m_col)] = ch;
 
@@ -346,6 +354,16 @@ private:
             break;
         }
 
+        // Repeat the character just written. More than a row of them would
+        // only be written over the last column.
+        case 'b': {
+            const int k = n.empty() || !n[0] ? 1 : n[0];
+
+            for(int c = 0; m_last && c < k && c < m_cols; c++) put(m_last);
+
+            break;
+        }
+
         default: break;                                 // SGR, and the rest
         }
 
@@ -388,6 +406,9 @@ private:
     int m_cols;
     int m_row = 0;
     int m_col = 0;
+
+    // What REP repeats; 0 until something has been written.
+    char m_last = 0;
 
     // The scroll region, inclusive; the whole screen until one is set.
     int m_top = 0;

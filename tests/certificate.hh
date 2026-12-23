@@ -61,11 +61,19 @@ inline bool make_cert(const std::string& cert_path, const std::string& key_path,
     X509_gmtime_adj(X509_getm_notAfter(x), 60 * 60);
     X509_set_pubkey(x, key);
 
-    X509_NAME* name = X509_get_subject_name(x);
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
-                               reinterpret_cast<const unsigned char*>(cn.c_str()),
-                               -1, -1, 0);
-    X509_set_issuer_name(x, name);
+    // A name of its own, which both setters copy, rather than the
+    // certificate's edited in place: X509_get_subject_name returns a const
+    // pointer as of OpenSSL 4 (#504).
+    X509_NAME* name = X509_NAME_new();
+    const bool named =
+        name && X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+                                           reinterpret_cast<const unsigned char*>(cn.c_str()),
+                                           -1, -1, 0) &&
+        X509_set_subject_name(x, name) && X509_set_issuer_name(x, name);
+
+    X509_NAME_free(name);
+
+    if(!named) { X509_free(x); EVP_PKEY_free(key); return false; }
 
     // A subject alternative name, not just a CN: SSL_set1_host checks the SAN,
     // and modern OpenSSL will not fall back to the common name.
