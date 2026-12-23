@@ -51,8 +51,8 @@ namespace juanaco {
  */
 class ui {
 public:
-    enum tone { plain = 0, you_tone, note_tone, tool_tone, build_tone, code_tone, head_tone,
-                ask_tone };
+    enum tone { plain = 0, you_tone, note_tone, tool_tone, build_tone, code_tone, ask_tone,
+                title_tone };
 
     /**
      * What key() gives for a key that is not a character. juanaco's own names,
@@ -158,20 +158,32 @@ private:
     /** The next key as curses has it, and the wheel; key() without the names. */
     int raw(int wait);
 
-    void header(const state& s);
+    void header(const std::string& says);
 
     /**
      * One row of the transcript, what it is a row of, and where it came from:
-     * which entry, and how far into that entry's text as it is shown. Rows
-     * are made afresh at every width, and that is not, so it is what a
-     * reader's place is kept as.
+     * which entry, how far into that entry's own text, and which it is of the
+     * rows that came from there, since a table's row can be several (#527).
+     * Rows are made afresh at every width, and a table laid out afresh with
+     * them, and the text an entry has is not, so that is what a reader's
+     * place is kept as.
      */
     struct line {
         markup::styled what;
         kind k = kind::note;
         std::size_t entry = 0;
         std::size_t at = 0;
+        std::size_t nth = 0;
     };
+
+    /**
+     * What the top line says when the view starts at `first` (#527): the
+     * prompt that what is there answers, so that somebody reading back can
+     * see what was asked, and at the end the one being worked on. Above the
+     * first there is none, and it says nothing. `--task` is a title, and stays.
+     */
+    std::string over(const transcript& t, const state& s, const std::vector<line>& ls,
+                     std::size_t first) const;
 
     /**
      * The row at the top of the view (#512): the last screen's worth, or
@@ -260,6 +272,10 @@ private:
     bool m_colour = false;
     bool m_mouse = false;
 
+    // Whether there is an orange, and the characters boxes are drawn with.
+    bool m_orange = false;
+    bool m_boxes = false;
+
     // How long a key is waited for, in milliseconds; screen.cc says why.
     static const int PULSE = 50;
 
@@ -271,6 +287,7 @@ private:
     bool m_back = false;
     std::size_t m_entry = 0;
     std::size_t m_at = 0;
+    std::size_t m_nth = 0;
 
     // The question last drawn, to tell a new one.
     std::string m_question;

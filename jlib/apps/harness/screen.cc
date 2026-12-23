@@ -32,6 +32,7 @@
 // after it gets its own identifiers rewritten.
 #include <ncurses.h>
 
+#include <langinfo.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -45,6 +46,9 @@ ui::ui(bool colour, bool mouse) : m_mouse(mouse) {
     // becomes four cells of rubbish. jalpaca found that with a model that
     // answers in emoji; a coding harness will meet it in a filename.
     std::setlocale(LC_ALL, "");
+
+    // Asked of the locale and not the terminal, which cannot say.
+    m_boxes = std::strcmp(::nl_langinfo(CODESET), "UTF-8") == 0;
 
     initscr();
     cbreak();
@@ -126,12 +130,18 @@ ui::ui(bool colour, bool mouse) : m_mouse(mouse) {
         // Markdown's.
         const int bright = COLORS >= 16 ? 8 : 0;
 
-        init_pair(you_tone, short(COLOR_CYAN + bright), -1);
+        // A prompt is the same red where it was asked and on the top line, so
+        // that one scrolling up to it is seen to be about to take its place.
+        init_pair(you_tone, short(COLOR_RED + bright), -1);
         init_pair(tool_tone, short(COLOR_MAGENTA + bright), -1);
         init_pair(build_tone, short(COLOR_GREEN + bright), -1);
         init_pair(code_tone, short(COLOR_CYAN + bright), -1);
-        init_pair(head_tone, short(COLOR_RED + bright), -1);
         init_pair(ask_tone, short(COLOR_YELLOW + bright), -1);
+
+        // Orange is only among the 256, where a theme has no say in it.
+        m_orange = COLORS >= 256;
+
+        if(m_orange) init_pair(title_tone, 208, -1);
 
         // Notes are most of the screen and say the least, so grey: one
         // that reads on black and on white, or the palette's own, or
@@ -238,6 +248,7 @@ void ui::scroll_by(const transcript& t, int rows) {
         m_back = true;
         m_entry = ls[to].entry;
         m_at = ls[to].at;
+        m_nth = ls[to].nth;
     }
     else m_back = false;
 }
@@ -285,8 +296,6 @@ void ui::draw(const transcript& t, const state& s, const std::string& prompt,
 
     erase();
 
-    header(s);
-
     mvhline(1, 0, ACS_HLINE, m_cols);
 
     // **Into stdscr, not into a pad.** A pad has to be blitted with
@@ -314,6 +323,8 @@ void ui::draw(const transcript& t, const state& s, const std::string& prompt,
 
     const std::size_t first = first_row(ls);
     const std::size_t end = std::min(ls.size(), first + m_view);
+
+    header(over(t, s, ls, first));
 
     for(std::size_t i = first; i < end; i++)
         show(2 + int(i - first), ls[i]);
@@ -359,19 +370,42 @@ void ui::draw(const transcript& t, const state& s, const std::string& prompt,
     refresh();
 }
 
-void ui::header(const state& s) {
-    const std::size_t room = std::size_t(m_cols > 2 ? m_cols - 2 : 1);
+std::string ui::over(const transcript& t, const state& s, const std::vector<line>& ls,
+                     std::size_t first) const
+{
+    if(s.titled) return s.task;
 
-    // One line of it, whatever it was typed as.
+    const std::vector<entry>& all = t.entries();
+
+    const bool asked = std::any_of(all.begin(), all.end(),
+                                   [](const entry& e) { return e.k == kind::you; });
+
+    // That there is no task yet, which is not a prompt.
+    if(!asked) return s.task;
+
+    if(!m_back || first >= ls.size()) return "> " + s.task;
+
+    for(std::size_t i = ls[first].entry + 1; i-- > 0; )
+        if(all[i].k == kind::you) return "> " + all[i].text;
+
+    // Above the first of them, where nothing had been asked.
+    return "";
+}
+
+void ui::header(const std::string& says) {
+    const std::size_t room = std::size_t(m_cols > 1 ? m_cols - 1 : 1);
+
+    // One line of it, whatever it was typed as, and from the edge, where a
+    // prompt starts everywhere else.
     std::string task;
 
-    for(const char c : s.task) task += (unsigned char)c < ' ' ? ' ' : c;
+    for(const char c : says) task += (unsigned char)c < ' ' ? ' ' : c;
 
     if(chars_in(task, task.size()) > room)
         task = head(task, room > 3 ? room - 3 : room) + (room > 3 ? "..." : "");
 
-    attrset(A_BOLD | (m_colour ? COLOR_PAIR(head_tone) : 0));
-    mvaddstr(0, 1, task.c_str());
+    attrset(A_BOLD | (m_colour ? COLOR_PAIR(you_tone) : 0));
+    mvaddstr(0, 0, task.c_str());
     attrset(A_NORMAL);
 }
 
@@ -384,7 +418,8 @@ std::size_t ui::first_row(const std::vector<line>& ls) {
 
     while(i + 1 < ls.size() &&
           (ls[i + 1].entry < m_entry ||
-           (ls[i + 1].entry == m_entry && ls[i + 1].at <= m_at)))
+           (ls[i + 1].entry == m_entry &&
+            (ls[i + 1].at < m_at || (ls[i + 1].at == m_at && ls[i + 1].nth <= m_nth)))))
         i++;
 
     if(i >= last) { m_back = false; return last; }
@@ -409,12 +444,24 @@ std::vector<ui::line> ui::lines(const transcript& t) const {
 
         markup::styled all;
 
-        if(e.k == kind::model) all = markup::read(e.text, !m_colour);
+        if(e.k == kind::model) {
+            markup::paper on;
+
+            on.colour = m_colour;
+            on.boxes = m_boxes;
+            on.width = std::size_t(m_cols > 1 ? m_cols - 1 : 1);
+
+            all = markup::read(e.text, on);
+        }
         else all.add(tag + e.text, markup::PLAIN);
 
         for(line& l : wrap(all, std::strlen(tag))) {
             l.k = e.k;
             l.entry = std::size_t(&e - &t.entries()[0]);
+            l.at = all.source(l.at);
+
+            if(!out.empty() && out.back().entry == l.entry && out.back().at == l.at)
+                l.nth = out.back().nth + 1;
 
             out.push_back(l);
         }
@@ -444,11 +491,22 @@ void ui::show(int row, const line& l) const {
                                          looks.size());
 
         // An edit is what happened to somebody's files, so it stands out
-        // from the build output it shares a colour with.
-        attr_t how = (looks[at] & markup::BOLD) || l.k == kind::edit
+        // from the build output it shares a colour with. A prompt is as it
+        // is on the top line.
+        const char look = looks[at];
+
+        attr_t how = (look & (markup::BOLD | markup::HEADING)) ||
+                             l.k == kind::edit || l.k == kind::you
                          ? A_BOLD : A_NORMAL;
 
-        if(m_colour) how |= COLOR_PAIR(looks[at] & markup::CODE ? code_tone : all);
+        // Bold is what `**bold**` is too, so a heading has something of its
+        // own: a colour, and where there is no orange, a line.
+        if((look & markup::HEADING) && !(m_colour && m_orange)) how |= A_UNDERLINE;
+
+        if(m_colour)
+            how |= COLOR_PAIR(look & markup::CODE                  ? code_tone
+                              : look & markup::FAINT               ? note_tone
+                              : (look & markup::HEADING) && m_orange ? title_tone : all);
 
         attrset(how);
         addnstr(l.what.text.c_str() + at, int(end - at));

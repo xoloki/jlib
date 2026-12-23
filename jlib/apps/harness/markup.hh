@@ -23,7 +23,7 @@
 
 /**
  * As much Markdown as a model's reply uses and a terminal can show (#507):
- * bold, inline code, headings and fenced blocks.
+ * bold, inline code, headings, fenced blocks and tables (#527).
  *
  * ## Code is not Markdown, and that decides every rule here
  *
@@ -37,7 +37,10 @@
  *   and neither touching a word on its other side;
  * - `*one star*` and underscores are never read, `a * b` and `__init__` being
  *   commoner here than italics;
- * - a heading keeps its `#`, which may be a comment in somebody's Python.
+ * - `## two hashes` or more make a heading. One may be a comment in
+ *   somebody's Python, so it is one only with a blank line on either side.
+ * - a table is a line with bars in it and, under it, a line of dashes with as
+ *   many columns. `a || b` is neither.
  *
  * ## It reads a reply that has not finished
  *
@@ -46,19 +49,33 @@
  * code block so far. Nothing is remembered between calls.
  */
 
+#include <cstddef>
 #include <string>
+#include <vector>
 
 namespace jlib {
 namespace apps {
 namespace markup {
 
-/** How a character looks, as bits. */
-enum look : char { PLAIN = 0, BOLD = 1, CODE = 2 };
+/** How a character looks, as bits. FAINT is the lines of a table. */
+enum look : char { PLAIN = 0, BOLD = 1, CODE = 2, HEADING = 4, FAINT = 8 };
 
 /** Text to draw, and for each byte of it a `look`. */
 struct styled {
     std::string text;
     std::string looks;   ///< as long as `text`, always
+
+    /**
+     * Where each line of `text` came from: that a line starting at `shown`
+     * was made of what starts at `source` in the reply. Several can come from
+     * one, and none is before the line above it. Empty when nothing was read.
+     */
+    struct origin {
+        std::size_t shown;
+        std::size_t source;
+    };
+
+    std::vector<origin> origins;
 
     void add(const std::string& s, char how) {
         text += s;
@@ -67,18 +84,39 @@ struct styled {
 
     /** `n` bytes from `at`, or all the rest. */
     styled part(std::size_t at, std::size_t n = std::string::npos) const {
-        return { text.substr(at, n), looks.substr(at, n) };
+        return { text.substr(at, n), looks.substr(at, n), {} };
     }
+
+    /** That the line about to be added came from `at` in the reply. */
+    void from(std::size_t at) { origins.push_back({ text.size(), at }); }
+
+    /** How far into the reply what is shown at `at` was: for a reader's
+     *  place, which is not to move when a table is laid out afresh. */
+    std::size_t source(std::size_t at) const;
+};
+
+/** What there is to draw on. */
+struct paper {
+    /** Without any, inline code keeps its backticks, which are then all that
+     *  says it is code. */
+    bool colour = true;
+
+    /** Whether it can show the characters boxes are drawn with. */
+    bool boxes = true;
+
+    /** Columns across, for laying out tables; 0 leaves them as written. */
+    std::size_t width = 0;
 };
 
 /**
- * Read a reply, taking out the markers it understands.
- *
- * @param ticks keep the backticks round inline code: for a terminal with no
- *              colour, where they are all that says it is code
+ * How many columns `text` takes up. Not how many characters: most of East
+ * Asia's are two wide, and so are the ticks and crosses that tables are full
+ * of, while an accent sent by itself is none.
  */
-styled read(const std::string& reply, bool ticks);
+std::size_t columns(const std::string& text);
 
+/** Read a reply, taking out the markers it understands. */
+styled read(const std::string& reply, const paper& on);
 }
 }
 }

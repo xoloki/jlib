@@ -57,6 +57,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <clocale>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -772,7 +773,8 @@ int main() {
 
         const auto start = [&](const std::vector<std::string>& extra) {
             std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path,
-                                              "--yes", "--instructions", "" };
+                                              "--yes", "--instructions", "",
+                                              "--task", "styles" };
 
             argv.insert(argv.end(), extra.begin(), extra.end());
 
@@ -825,11 +827,12 @@ int main() {
                    v.shows("x first second"), v.dump());
 
             ok("  a heading is bold and a fenced block is code",
-               v.style("## Heading") == "bold" && v.style("int **fenced;") == "36",
-               v.style("## Heading") + ", " + v.style("int **fenced;"));
+               !v.shows("## Heading") && v.style("Heading") == "bold" &&
+                   v.style("int **fenced;") == "36",
+               v.style("Heading") + ", " + v.style("int **fenced;"));
 
             ok("a prompt has its colour, and is not read as Markdown",
-               v.style("> a **prompt**") == "36", v.style("> a **prompt**"));
+               v.style("> a **prompt**") == "bold 31", v.style("> a **prompt**"));
 
             ok("  and a note has its own", v.style("-- asking http") == "33",
                v.style("-- asking http"));
@@ -868,7 +871,7 @@ int main() {
 
             ok("NO_COLOR has none, and code keeps its backticks to be told by",
                v.shows("Build it with `make check`, not") &&
-                   v.style("`make check`") == "plain" && v.style("> anything") == "plain",
+                   v.style("`make check`") == "plain" && v.style("> anything") == "bold",
                v.dump());
 
             ok("  and bold is still bold", v.style("Build") == "bold", v.style("Build"));
@@ -1043,7 +1046,7 @@ int main() {
                v.shows("-- resuming session " + id) && v.shows("> the first question") &&
                    v.shows("The first answer."), v.dump());
 
-            ok("  under the last thing asked", v.find("the first question") == 0);
+            ok("  under the last thing asked", v.row(0) == "> the first question", v.row(0));
 
             ok("  and does not bring back --yes", v.shows("every write is asked about first"),
                v.dump());
@@ -1085,7 +1088,7 @@ int main() {
                         "./hello.cc", "third.cc" });
 
             ok("a session of several prompts comes back under the last",
-               shown(*p).row(0) == " the second question", shown(*p).row(0));
+               shown(*p).row(0) == "> the second question", shown(*p).row(0));
 
             ok("a flag beats the session",
                says(*p, "/mode", "edits whole, build off, rounds 2"), shown(*p).dump());
@@ -1411,8 +1414,14 @@ int main() {
 
             until(*p, [](const tests::vt& v) { return v.shows("> more"); }, 5.0);
 
-            ok("sending a prompt goes to the end", shown(*p).find("> more") > FIRST_ROW &&
-               !shown(*p).shows(MORE), shown(*p).dump());
+            // On the top line too, so by the row the transcript has it on.
+            const tests::vt sent = shown(*p);
+
+            bool there = false;
+
+            for(int r = FIRST_ROW; r <= LAST_ROW; r++) if(sent.row(r) == "> more") there = true;
+
+            ok("sending a prompt goes to the end", there && !sent.shows(MORE), sent.dump());
 
             const tests::vt before = press(*p, BACK);
 
@@ -1885,7 +1894,7 @@ int main() {
 
         // The top line is one line of it, and says that it is not all.
         ok("the top line has as much of it as fits",
-           done.row(0).find(" row1") == 0 && done.row(0).size() == std::size_t(COLS - 1) &&
+           done.row(0).find("> row1") == 0 && done.row(0).size() == std::size_t(COLS - 1) &&
                done.row(0).substr(done.row(0).size() - 3) == "...", done.row(0));
 
         const tests::vt again = after(UP);
@@ -1959,8 +1968,8 @@ int main() {
             const tests::vt v = shown(*p);
 
             ok("the top line is the prompt, in bright red and with no bar",
-               v.row(0) == " the first thing" && v.style("the first thing") == "bold 91",
-               v.row(0) + " " + v.style("the first thing"));
+               v.row(0) == "> the first thing" && v.style("> the first thing") == "bold 91",
+               v.row(0) + " " + v.style("> the first thing"));
 
             ok("notes are grey", v.style("-- asking http") == "38;5;245", v.style("-- asking http"));
 
@@ -1998,7 +2007,7 @@ int main() {
                 return sc.requests >= n && x.row(STATUS_ROW).find("idle") != std::string::npos;
             }, 20.0);
 
-            ok("the top line follows the prompt", shown(*p).row(0) == " a second", shown(*p).row(0));
+            ok("the top line follows the prompt", shown(*p).row(0) == "> a second", shown(*p).row(0));
 
             p->send("/quit\r");
 
@@ -2017,7 +2026,7 @@ int main() {
 
             const tests::vt v = narrow(*p, 72);
 
-            ok("--task stays on the top line", v.row(0) == " pinned", v.row(0));
+            ok("--task stays on the top line", v.row(0) == "pinned", v.row(0));
 
             // Counts first, then the state, then what with, then the bounds.
             ok("with no room for all of it, the bounds go before the model",
@@ -2175,6 +2184,364 @@ int main() {
         p.send(CLEAR + "\x04");
 
         ok("Ctrl-D with nothing typed still leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
+        // **A reply laid out, and the prompt it answers over it** (#527). What
+        // is a table and how it is drawn is app_markup_test's; this is that
+        // it is drawn to the screen's width, arrives, and is scrolled over.
+        std::cout << "\ntables, headings and the top line (#527):\n";
+
+        tests::tree tr;
+
+        const std::string BACK = "\x02", FORWARD = "\x06", END = "\x1bOF", UP = "\x1b[<64;5;5M";
+
+        const auto start = [&](const std::vector<std::string>& extra, const std::string& locale,
+                               const std::string& term = "xterm-256color") {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--yes",
+                                              "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            const char* const had = std::getenv("LC_ALL");
+            const std::string was = had ? had : "";
+
+            ::setenv("LC_ALL", locale.c_str(), 1);
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS, term));
+
+            if(had) ::setenv("LC_ALL", was.c_str(), 1);
+            else ::unsetenv("LC_ALL");
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto ask = [&](tests::pty& p, const std::string& prompt) {
+            const int n = sc.requests + 1;
+
+            p.send(prompt + "\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 30.0);
+        };
+
+        // A key, and the screen once it has changed, or a second later.
+        const auto press = [](tests::pty& p, const std::string& key) {
+            const std::string was = shown(p).dump();
+
+            p.send(key);
+
+            until(p, [&was](const tests::vt& v) { return v.dump() != was; }, 1.0);
+
+            p.settle(0.1);
+
+            return shown(p);
+        };
+
+        // The one it was asked for with, whose second column is wider than the
+        // screen: 26 and 13 for the others and 6 for the bars leave it 64.
+        const std::string files =
+            "Here:\n## Files\n\n| File | Contents | Needs curses? |\n|---|---|---|\n"
+            "| juanaco_config.hh/.cc    | setting, whole_number, apply, config_path, real_directory, "
+            "config, read_config | no |\n| juanaco_ui.hh/.cc  xxxxxxx | ui | `yes` |\n";
+
+        {
+            sc.content = files;
+
+            std::unique_ptr<tests::pty> p = start({}, "C");
+
+            ask(*p, "how would you split it?");
+
+            const tests::vt v = shown(*p);
+
+            const int at = v.find("File  ");
+
+            ok("a table is drawn to the screen's width, its long cell folded in its column",
+               at > 0 && v.row(at).find(" | Contents") != std::string::npos &&
+                   v.row(at + 1).find("---+---") != std::string::npos &&
+                   v.row(at + 2).find("juanaco_config.hh/.cc") == 0 &&
+                   v.row(at + 2).size() <= std::size_t(COLS - 1) &&
+                   v.row(at + 3).find("config, read_config") == v.row(at).find("Contents") &&
+                   v.row(at + 4) == v.row(at + 1) &&
+                   v.row(at + 5).find("| ui ") != std::string::npos, v.dump());
+
+            ok("  its header bold, its lines faint and its code a colour",
+               v.style("Contents") == "bold" && v.style("--+-") == "38;5;245" &&
+                   v.style("yes") == "96",
+               v.style("Contents") + ", " + v.style("--+-") + ", " + v.style("yes"));
+
+            const int h = v.find("Files");
+
+            ok("a heading has a colour, no hashes, and a line above it",
+               h > 0 && v.row(h) == "Files" && v.row(h - 1).empty() && v.style("Files") == "bold 38;5;208",
+               v.dump());
+
+            // The model is sent what it wrote.
+            sc.content = "Nothing.";
+
+            ask(*p, "and then?");
+
+            ok("only the drawing changed", sc.last_body.find("|---|---|---|") != std::string::npos &&
+               sc.last_body.find("## Files") != std::string::npos,
+               sc.last_body.substr(0, 300));
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            sc.content = files;
+
+            std::unique_ptr<tests::pty> p = start({}, "en_US.UTF-8");
+
+            // Not every machine has it, and a container has only this.
+            if(shown(*p).shows("juanaco") && std::setlocale(LC_CTYPE, "en_US.UTF-8") == 0) {
+                p->send("/quit\r");
+                p->wait_for_exit(10.0);
+
+                p = start({}, "C.UTF-8");
+            }
+
+            ask(*p, "again");
+
+            ok("in a UTF-8 locale its lines are drawn as lines",
+               p->seen().find("\xe2\x94\x82") != std::string::npos &&
+                   p->seen().find("\xe2\x94\x80\xe2\x94\xbc\xe2\x94\x80") != std::string::npos);
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({}, "C", "xterm");
+
+            sc.content = "## Two\n";
+
+            ask(*p, "x");
+
+            ok("where there is no orange, a heading is underlined",
+               shown(*p).style("Two") == "bold" && p->seen().find(";4mTwo") != std::string::npos,
+               [&p]() {
+                   std::string near;
+
+                   const std::size_t at = p->seen().rfind("Two");
+
+                   for(const char c : p->seen().substr(at > 40 ? at - 40 : 0, 50))
+                       near += c == '\x1b' ? '^' : c < ' ' ? '.' : c;
+
+                   return shown(*p).style("Two") + ", " + near;
+               }());
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        // Prompts whose replies are most of a screen, and say whose they are.
+        const auto answers = [&](tests::pty& p) {
+            for(const std::string& q : { "one", "two", "three" }) {
+                sc.content.clear();
+
+                for(int i = 1; i <= 30; i++) sc.content += q + " " + std::to_string(100 + i) + "\n";
+
+                ask(p, "asked " + q);
+            }
+        };
+
+        {
+            std::unique_ptr<tests::pty> p = start({}, "C");
+
+            ok("before anything is asked the top line is not a prompt",
+               shown(*p).row(0) == "(no task yet)", shown(*p).row(0));
+
+            answers(*p);
+
+            const tests::vt end = shown(*p);
+
+            ok("at the end the top line is the last prompt", end.row(0) == "> asked three", end.row(0));
+
+            // Up a row at a time, over all three: the prompt over the view is
+            // always the one its top row answers, or is. Waited for in short
+            // steps, there being a hundred rows, and until both are right,
+            // since a read can come between them.
+            bool good = true, one = false, two = false;
+
+            std::string wrong, now = "three";
+
+            for(int i = 0; good && i < 130 && !shown(*p).shows("juanaco.  /help"); i++) {
+                const std::string was = shown(*p).row(FIRST_ROW);
+
+                p->send(UP);
+
+                good = false;
+
+                for(int k = 0; k < 100 && !good; k++) {
+                    p->settle(0.02);
+
+                    const tests::vt v = shown(*p);
+
+                    const std::string top = v.row(FIRST_ROW);
+
+                    if(top == was) continue;
+
+                    std::string under = now;
+
+                    for(const std::string& q : { "one", "two", "three" })
+                        if(top.find(q + " 1") == 0 || top == "> asked " + q) under = q;
+
+                    // Which prompt a note is under is not known until a row
+                    // that says so is seen.
+                    good = top.find("-- ") == 0 || v.row(0) == "> asked " + under;
+
+                    if(good) now = under;
+                }
+
+                if(!good) wrong = shown(*p).dump();
+
+                one = one || now == "one";
+                two = two || now == "two";
+            }
+
+            ok("  and scrolled back, the one that what is at the top answers", good && one && two, wrong);
+
+            const tests::vt top = press(*p, BACK + BACK);
+
+            ok("  above the first of them, nothing",
+               top.row(0).empty() && top.row(FIRST_ROW).find("-- juanaco.") == 0 &&
+                   top.shows("> asked one"), top.dump());
+
+            ok("  as it is back at the end", press(*p, END).row(0) == "> asked three",
+               shown(*p).row(0));
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--resume" }, "C");
+
+            const tests::vt v = press(*p, BACK + BACK);
+
+            ok("in a resumed session too", v.row(0) == "> asked two" || v.row(0) == "> asked one", v.dump());
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--task", "a title" }, "C");
+
+            answers(*p);
+
+            // The top line is the title, so this is the one in the transcript.
+            ok("a prompt is the top line's red where it was asked too",
+               shown(*p).style("a title") == "bold 91" && press(*p, BACK).shows("> asked three") &&
+                   shown(*p).style("> asked three") == "bold 91",
+               shown(*p).style("a title") + ", " + shown(*p).style("> asked three"));
+
+            ok("but --task's is a title, and stays", press(*p, BACK + BACK).row(0) == "a title",
+               shown(*p).row(0));
+
+            const tests::vt top = press(*p, BACK + BACK + BACK);
+
+            ok("  above the first prompt as well",
+               top.row(0) == "a title" && top.row(FIRST_ROW).find("-- juanaco.") == 0, top.dump());
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            // **Reading below a table**, which another width makes shorter or
+            // longer, so that how far in the text as shown is moves and how
+            // far in the reply does not.
+            sc.content = "| a | b |\n|---|---|\n";
+
+            for(int i = 0; i < 6; i++) {
+                sc.content += "| x | ";
+
+                for(int k = 0; k < 40; k++) sc.content += "word ";
+
+                sc.content += "|\n";
+            }
+
+            for(int i = 1; i <= 60; i++) sc.content += "line " + std::to_string(100 + i) + "\n";
+
+            std::unique_ptr<tests::pty> p = start({}, "C");
+
+            ask(*p, "below");
+
+            const std::string top = press(*p, BACK).row(FIRST_ROW);
+
+            const int R2 = ROWS, C2 = COLS + 40;
+
+            p->resize(R2, C2);
+
+            const auto wider = [&]() { tests::vt w(R2, C2); w.feed(p->seen()); return w; };
+
+            // Drawn to the new width once the rule is as long as it.
+            for(int i = 0; i < 50 && wider().row(1).size() < std::size_t(C2 - 1); i++) p->settle(0.1);
+
+            p->settle(0.3);
+
+            ok("a resize leaves a reader below a table where they were",
+               top.find("line 1") == 0 && wider().row(1).size() >= std::size_t(C2 - 1) &&
+                   wider().row(FIRST_ROW) == top, top + " then\n" + wider().dump());
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            // **A row taller than a page**, which every row of the screen for a
+            // while comes from the same place in the reply.
+            std::string cell;
+
+            for(int i = 1; i <= 3000; i++) cell += "w" + std::to_string(1000 + i) + " ";
+
+            sc.content = "| a | b |\n|---|---|\n| 1 | " + cell + "|\n| 2 | end |\n";
+
+            std::unique_ptr<tests::pty> p = start({}, "C");
+
+            ask(*p, "tall");
+
+            const tests::vt end = shown(*p);
+            const tests::vt back = press(*p, BACK);
+            const tests::vt twice = press(*p, BACK);
+
+            ok("a table row taller than the screen is paged through",
+               back.row(LAST_ROW) == end.row(FIRST_ROW + 1) &&
+                   twice.row(LAST_ROW) == back.row(FIRST_ROW + 1) &&
+                   press(*p, FORWARD).dump() == back.dump(), end.dump() + back.dump() + twice.dump());
+
+            // Wider, it is laid out again, and what was at the top is the same
+            // row of the table and not somewhere else in the transcript.
+            const int R2 = ROWS + 6, C2 = COLS + 10;
+
+            p->resize(R2, C2);
+
+            const auto bigger = [&]() { tests::vt w(R2, C2); w.feed(p->seen()); return w; };
+
+            for(int i = 0; i < 50 && bigger().row(R2 - 1).find("idle") == std::string::npos; i++) p->settle(0.1);
+
+            p->settle(0.3);
+
+            ok("  and a resize stays in it", bigger().row(FIRST_ROW).find("  | w3") == 0,
+               bigger().dump());
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
     }
 
     {
