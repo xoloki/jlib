@@ -1,6 +1,6 @@
 # Util
 
-The layer between bytes and values. A socket hands you octets; something has to turn them into a date, a media type, a URL, a header set, a tree — and turn them back. That is all of this: 20,026 lines, second only to `jlib/net` among the library modules.
+The layer between bytes and values. A socket hands you octets; something has to turn them into a date, a media type, a URL, a header set, a tree — and turn them back. That is all of this: 23,305 lines, the most of any library module.
 
 A map. Every type named here is documented at its declaration, and where the two disagree the header is right.
 
@@ -9,6 +9,7 @@ A map. Every type named here is documented at its declaration, and where the two
 - `jlib/util/jinja.hh` — a Jinja2 subset, for chat templates
 - `jlib/util/xml.hh`, `json.hh`, `conf.hh` — tree formats
 - `jlib/util/html.hh` — HTML pages, and parts of them, as trees
+- `jlib/util/css.hh` — as much CSS as says which of a page is shown
 - `jlib/util/Headers.hh`, `encoded_word.hh`, `content_type.hh`, `MimeType.hh`
 - `jlib/util/Date.hh`, `URL.hh`, `utf8.hh`, `Regex.hh`
 - `jlib/util/util.hh` — string surgery, base64, and `util::file`
@@ -48,7 +49,7 @@ Counting references to `abnf` against `find`/`substr` in each implementation, th
 
 `Headers` is the one component that never made the move. It is also the best-tested thing here — five dedicated test files — which is the argument for leaving it alone and the reason to be suspicious of that argument.
 
-`html` is in neither column, because it is written out by hand and that is the right way to do it. [Its own section](#html-which-has-no-grammar-at-all) says why.
+`html` and `css` are in neither column, because they are written out by hand and that is the right way to do it. [Its own section](#html-which-has-no-grammar-at-all) says why.
 
 Three things parse nothing and belong to no column.
 
@@ -76,7 +77,17 @@ HTML is not defined by a grammar, or by an implementation either. The WHATWG's s
 
 **A page can be made to be expensive**, and the standard leaves what to do about it to whoever implements it. Elements nest 512 deep, as in Chrome. An unclosed `<b>` is opened again in every paragraph after it, which is what the standard says, until the copies come to many times the size of the page. A document keeps its nodes in one flat list, so a million nested elements are not a million nested destructors, and `node::after()` walks a tree without calling itself.
 
-What is not here is anything about how a page looks. No CSS, so nothing knows what is hidden, and nothing turns a tree into lines. Those are the next pieces of #398.
+Nothing turns a tree into lines yet. That is the next piece of #398.
+
+## css, three properties of it
+
+`css.hh` answers one question about a page: which of it is shown, and how it breaks into lines. That takes `display`, `visibility` and `white-space`, and every rule about anything else is read and thrown away. The list is short on purpose. With three properties the selectors, the cascade, `@media`, `@supports`, `@layer` and nesting can all be right, and none of them is a guess.
+
+**CSS does have a published grammar, and it is a grammar of tokens.** By the time it says anything, `\64 iv` is already the word `div`, so there is nothing for `abnf`, which reads characters. The tokenizer is CSS Syntax 3's, checked against css-parsing-tests, and the grammar of selectors is pasted above the code that reads it.
+
+**A browser is the suite for the rest.** Selectors and the cascade have no tests that run without one. So `tests/css-browser/generate.mjs` makes up pages and stylesheets, asks Chrome what each element comes to, and `util_css_test` has to agree: 677 selectors and 7,636 elements. The first line of `answers.json` says which Chrome.
+
+**What it cannot work out, it shows.** `var()`, `@container` and an element waiting to be defined by a script are each taken the way that leaves text on the page. So is a stylesheet written to take all day to match: there is a limit, and what is not matched within it does not hide anything. A browser's own stylesheet, which is the HTML standard's and is pasted in as CSS, is matched apart from that limit, so a script is never shown as text.
 
 ## conf, and writing the grammar before the feature
 

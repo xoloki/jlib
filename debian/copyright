@@ -11,6 +11,14 @@ Files: tests/html5lib/*
 Copyright: 2006-2013 James Graham, Geoffrey Sneddon, and other contributors
 License: Expat
 
+Files: tests/css-parsing-tests/*
+Copyright: 2013 Simon Sapin
+License: CC0-1.0
+ To the extent possible under law, the author has dedicated all copyright and
+ related and neighboring rights to this work to the public domain worldwide.
+ On Debian systems, the complete text of CC0 can be found in
+ "/usr/share/common-licenses/CC0-1.0".
+
 Files: tests/wpt/*
 Copyright: web-platform-tests contributors
 License: BSD-3-Clause
