@@ -1222,6 +1222,301 @@ int main() {
     }
 
     {
+        // **Reading back** (#512), in a reply several screens long whose
+        // lines are numbered, so that what is on a row says where it is.
+        std::cout << "\nscrolling back (#512):\n";
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "original\n");
+
+        // `width` characters each, or as short as they come.
+        const auto numbered = [](int lines, std::size_t width) {
+            std::string all;
+
+            for(int i = 1; i <= lines; i++) {
+                std::string one = "line " + std::to_string(1000 + i);
+
+                while(one.size() + 5 <= width) one += " word";
+
+                all += one + "\n";
+            }
+
+            return all;
+        };
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path,
+                                              "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto idle = [&](tests::pty& p, int n) {
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 30.0);
+        };
+
+        // A key, and the screen once it has changed, or a second later.
+        const auto press = [](tests::pty& p, const std::string& key) {
+            const std::string was = shown(p).dump();
+
+            p.send(key);
+
+            until(p, [&was](const tests::vt& v) { return v.dump() != was; }, 1.0);
+
+            p.settle(0.1);
+
+            return shown(p);
+        };
+
+        const std::string BACK = "\x02", FORWARD = "\x06", END = "\x1bOF";
+        const std::string MORE = "more below";
+
+        sc.content = numbered(100, 0);
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--yes" });
+
+            int n = sc.requests + 1;
+
+            p->send("go\r");
+            idle(*p, n);
+
+            const tests::vt end = shown(*p);
+
+            ok("it starts at the end, and says nothing of more",
+               end.shows("line 1100") && !end.shows(MORE), end.dump());
+
+            const tests::vt one = press(*p, BACK);
+
+            // Two rows of what was there, still there to go on from.
+            ok("Ctrl-B goes back a page, less two rows of overlap",
+               one.row(LAST_ROW - 1) == end.row(FIRST_ROW) &&
+                   one.row(LAST_ROW) == end.row(FIRST_ROW + 1) &&
+                   end.row(FIRST_ROW).find("line 10") == 0, one.dump());
+
+            ok("  and the rule says how much is below",
+               one.row(LAST_ROW + 1).find(" 23 " + MORE) != std::string::npos,
+               one.row(LAST_ROW + 1));
+
+            const tests::vt two = press(*p, "\x1b[5~");
+
+            ok("  as does Page Up", two.row(LAST_ROW) == one.row(FIRST_ROW + 1), two.dump());
+
+            const tests::vt three = press(*p, "\x1b[5;2~");
+
+            ok("  and the shifted one, which some terminals send instead",
+               three.row(LAST_ROW) == two.row(FIRST_ROW + 1), three.dump());
+
+            tests::vt top = press(*p, BACK);
+
+            for(int i = 0; i < 3; i++) top = press(*p, BACK);
+
+            ok("it stops at the beginning", top.row(FIRST_ROW) == "-- juanaco.  /help lists the commands.",
+               top.dump());
+
+            const tests::vt down = press(*p, FORWARD);
+
+            ok("Ctrl-F comes forward by as much",
+               down.row(FIRST_ROW) == top.row(LAST_ROW - 1), down.dump());
+
+            const tests::vt paged = press(*p, "\x1b[6~");
+
+            ok("  as does Page Down", paged.row(FIRST_ROW) == down.row(LAST_ROW - 1),
+               paged.dump());
+
+            tests::vt last = press(*p, "\x1b[6;2~");
+
+            ok("  and the shifted one", last.row(FIRST_ROW) == paged.row(LAST_ROW - 1),
+               last.dump());
+
+            for(int i = 0; i < 4; i++) last = press(*p, FORWARD);
+
+            ok("  and stops at the end, with nothing below", last.dump() == end.dump(),
+               last.dump());
+
+            press(*p, BACK);
+            press(*p, BACK);
+
+            ok("End goes there at once", press(*p, END).dump() == end.dump(),
+               shown(*p).dump());
+
+            press(*p, BACK);
+
+            ok("  shifted too", press(*p, "\x1b[1;2F").dump() == end.dump(),
+               shown(*p).dump());
+
+            // **A reply that arrives while somebody is reading.** Sent, which
+            // goes to the end, and scrolled back from before it has begun.
+            sc.first_delay = 1.5;
+            sc.content = numbered(30, 0) + "the end of it";
+            n = sc.requests + 1;
+
+            press(*p, BACK);
+
+            p->send("more\r");
+
+            until(*p, [](const tests::vt& v) { return v.shows("> more"); }, 5.0);
+
+            ok("sending a prompt goes to the end", shown(*p).find("> more") > FIRST_ROW &&
+               !shown(*p).shows(MORE), shown(*p).dump());
+
+            const tests::vt before = press(*p, BACK);
+
+            idle(*p, n);
+
+            const tests::vt after = shown(*p);
+
+            bool still = true;
+
+            for(int r = FIRST_ROW; r <= LAST_ROW; r++)
+                if(after.row(r) != before.row(r)) still = false;
+
+            ok("what arrives while scrolled back does not move the view",
+               still && !after.shows("the end of it"), before.dump() + after.dump());
+
+            ok("  and is counted below",
+               after.row(LAST_ROW + 1).find(MORE) != std::string::npos &&
+                   after.row(LAST_ROW + 1) != before.row(LAST_ROW + 1),
+               after.row(LAST_ROW + 1));
+
+            ok("  where End finds it", press(*p, END).shows("the end of it"),
+               shown(*p).dump());
+
+            // Paged down to rather than gone to, it is still the end, and what
+            // comes next is followed again.
+            n = sc.requests + 1;
+            sc.content = numbered(30, 0) + "the end of this one";
+
+            p->send("again\r");
+
+            until(*p, [](const tests::vt& v) { return v.shows("> again"); }, 5.0);
+
+            press(*p, BACK);
+            press(*p, FORWARD);
+
+            idle(*p, n);
+
+            ok("paging down to the end follows what arrives after",
+               shown(*p).shows("the end of this one"), shown(*p).dump());
+
+            sc.first_delay = 0;
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            // **A question asked while scrolled back** has to be seen, with
+            // what it is about, and can be read back from.
+            sc.content = numbered(60, 0) + tests::listing("hello.cc", "changed\n");
+            sc.first_delay = 1.5;
+
+            std::unique_ptr<tests::pty> p = start({ "hello.cc" });
+
+            p->send("change it\r");
+
+            until(*p, [](const tests::vt& v) { return v.shows("> change it"); }, 5.0);
+
+            p->send("/files\r/mode\r/stats\r/help\r");
+
+            until(*p, [](const tests::vt& v) { return v.shows("At a write question"); }, 5.0);
+
+            const bool away = press(*p, BACK).shows(MORE);
+
+            until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 20.0);
+
+            ok("a write question brings the view to the end",
+               away && !question_on(shown(*p)).empty() && !shown(*p).shows(MORE),
+               shown(*p).dump());
+
+            const tests::vt v = press(*p, BACK);
+
+            ok("  and the pages still turn while it waits",
+               v.shows(MORE) && !question_on(v).empty(), v.dump());
+
+            p->send("y");
+
+            until(*p, [](const tests::vt& w) {
+                return w.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            ok("  without that being an answer to it", tr.get("hello.cc") == "changed\n",
+               tr.get("hello.cc"));
+
+            sc.first_delay = 0;
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            // Two rows each at this width and one at the next, so a place
+            // kept as a count of rows would be somewhere else.
+            sc.content = numbered(80, 116);
+
+            std::unique_ptr<tests::pty> p = start({ "--yes" });
+
+            const int n = sc.requests + 1;
+
+            p->send("go\r");
+            idle(*p, n);
+
+            const tests::vt end = shown(*p);
+            const tests::vt u = press(*p, BACK);
+            const tests::vt v = press(*p, BACK);
+
+            // A page is an odd number of rows, so one of these begins on the
+            // second row of a line and the other on a first.
+            ok("a page can begin part of the way through a line",
+               u.row(LAST_ROW) == end.row(FIRST_ROW + 1) &&
+                   v.row(LAST_ROW) == u.row(FIRST_ROW + 1) &&
+                   (u.row(FIRST_ROW).find("line") == 0) != (v.row(FIRST_ROW).find("line") == 0),
+               u.dump() + v.dump());
+
+            // The line at the top, or that the top row is the rest of.
+            std::string at = v.row(FIRST_ROW).substr(0, 9);
+
+            if(at.find("line ") != 0)
+                at = "line " + std::to_string(std::atoi(v.row(FIRST_ROW + 1).c_str() + 5) - 1);
+
+            const int R2 = ROWS + 6;
+            const int C2 = COLS + 10;
+
+            p->resize(R2, C2);
+
+            const auto bigger = [&]() {
+                tests::vt w(R2, C2);
+
+                w.feed(p->seen());
+
+                return w;
+            };
+
+            for(int i = 0; i < 50 && bigger().row(FIRST_ROW).find(at) != 0; i++) p->settle(0.1);
+
+            ok("a resize keeps the place by what is being read",
+               bigger().row(FIRST_ROW).find(at) == 0 && bigger().shows(MORE),
+               at + "\n" + bigger().dump());
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+    }
+
+    {
         std::cout << "\na reply from a scripted endpoint, end to end:\n";
 
         tests::tree tr;
