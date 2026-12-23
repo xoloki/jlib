@@ -149,6 +149,12 @@ struct options {
 content read(const html::document& page, const css::computed& styles,
              const options& o = options());
 
+/**
+ * Text that was not a page to begin with: a text file, or JSON. One block of
+ * code, in which nothing is anything but what it says.
+ */
+content plain(const std::string& text, const std::string& language = "");
+
 /** One line, no wider than was asked, unless it is of code. */
 struct line {
     pieces text;

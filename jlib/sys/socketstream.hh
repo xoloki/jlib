@@ -30,6 +30,7 @@
 #include <cstring>
 #include <cstdlib>
 
+#include <jlib/sys/address.hh>
 #include <jlib/sys/sys.hh>
 
 #include <netinet/in.h>
@@ -96,9 +97,13 @@ namespace jlib {
              *        port that does not speak TLS blocks in the handshake, and
              *        set_timeout() called after construction is already too
              *        late to matter.
+             * @param allow      asked about each address the name has, before
+             *        it is connected to.  One that is refused is as if the name
+             *        did not have it.
              */
             basic_socketbuf(const std::string& host, unsigned int port,
-                            double timeout = -1, double io_timeout = 0) {
+                            double timeout = -1, double io_timeout = 0,
+                            const address_check& allow = address_check()) {
                 init_buffers();
 
                 // Before open_socket, which calls configure, which applies it.
@@ -110,7 +115,7 @@ namespace jlib {
                 // server that is down, so it leaks once a minute rather than
                 // once ever.
                 try {
-                    open_socket(host, port, timeout);
+                    open_socket(host, port, timeout, allow);
                 }
                 catch(...) {
                     free_buffers();
@@ -433,7 +438,8 @@ namespace jlib {
                 return err;
             }
 
-            void open_socket(const std::string& host, unsigned int port, double timeout = -1) {
+            void open_socket(const std::string& host, unsigned int port, double timeout = -1,
+                             const address_check& check = address_check()) {
                 m_host = host;
                 m_port = port;
                 m_sock = -1;
@@ -473,7 +479,18 @@ namespace jlib {
                 // connection.
                 int last = 0;
 
+                // The first that was refused, if nothing else was even tried.
+                std::string refused;
+                bool tried = false;
+
                 for(struct addrinfo* ai = res; ai != 0 && m_sock == -1; ai = ai->ai_next) {
+                    if(check && !check(address(ai->ai_addr))) {
+                        if(refused.empty()) refused = address(ai->ai_addr).text();
+                        continue;
+                    }
+
+                    tried = true;
+
                     const int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
 
                     if(fd < 0) {
@@ -490,6 +507,9 @@ namespace jlib {
                 }
 
                 ::freeaddrinfo(res);
+
+                if(m_sock == -1 && !tried)
+                    throw exception("not allowed to connect to " + host + ", which is " + refused);
 
                 if(m_sock == -1) {
                     if(std::getenv("JLIB_SYS_SOCKET_DEBUG"))
@@ -525,12 +545,13 @@ namespace jlib {
             }
 
             basic_socketstream(const std::string& host, unsigned int port,
-                               double timeout = -1, double io_timeout = 0)
+                               double timeout = -1, double io_timeout = 0,
+                               const address_check& allow = address_check())
                 : std::basic_iostream<charT,traitT>(NULL)
             {
                 m_buf = 0;
                 //exceptions(std::ios_base::badbit);
-                m_buf=new basic_socketbuf<charT,traitT>(host,port,timeout,io_timeout);
+                m_buf=new basic_socketbuf<charT,traitT>(host,port,timeout,io_timeout,allow);
                 this->init(m_buf);
             }
 

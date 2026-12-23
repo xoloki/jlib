@@ -102,6 +102,8 @@ TESTS = \
 	net_imap_async_test \
 	net_imap_sasl_test \
 	net_http_test \
+	net_web_test \
+	sys_address_test \
 	net_websocket_test \
 	net_http_server_test \
 	net_http_async_server_test \
@@ -157,6 +159,7 @@ TESTS = \
 	util_html_tree_test \
 	util_css_test \
 	util_page_test \
+	util_encoding_test \
 	util_json_test \
 	util_http_test \
 	util_http_async_test \
@@ -168,6 +171,7 @@ TESTS = \
 	app_markup_test \
 	app_session_test \
 	app_jcode_run_test \
+	app_jynx_run_test \
 	app_jserve_test \
 	crypt_gpg_test \
  \
@@ -446,6 +450,18 @@ util_css_test_LDADD   = $(JUTIL_LA) $(JSYS_LA) $(JSONC_LIBS)
 
 util_page_test_SOURCES = util_page_test.cc
 util_page_test_LDADD   = $(JUTIL_LA)
+
+net_web_test_SOURCES = net_web_test.cc httpserver.hh
+net_web_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+sys_address_test_SOURCES = sys_address_test.cc
+sys_address_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)
+
+app_jynx_run_test_SOURCES = app_jynx_run_test.cc httpserver.hh pty.hh
+app_jynx_run_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+util_encoding_test_SOURCES = util_encoding_test.cc
+util_encoding_test_LDADD   = $(JUTIL_LA)
 
 x_window_test_SOURCES = x_window_test.cc
 x_window_test_LDADD   = $(JX_LA)

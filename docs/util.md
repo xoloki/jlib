@@ -102,6 +102,12 @@ HTML is not defined by a grammar, or by an implementation either. The WHATWG's s
 
 There is no suite for any of this, since there is no right answer. The test says what small pages come to, and for thousands of random ones that every word that went in comes out once and that no line is too wide. Whether a real page reads well is for somebody to look at.
 
+## encoding, for pages from before UTF-8 won
+
+Everything in this layer reads UTF-8 and says that converting to it is the caller's. `encoding.hh` is what a caller converts with. `of_page()` says what a page is in: by its byte order mark, by what it was sent as, by a `<meta>` in it, and if none of them says, UTF-8 if the bytes are that and Windows-1252 if not. `to_utf8()` converts, and never throws; a byte that means nothing comes out as U+FFFD.
+
+**The names mean what browsers mean by them**, which is not what they say. A page that claims to be ISO-8859-1 is read as Windows-1252, because it is. The 228 names are the Encoding Standard's, in a table made by `encoding_labels.py`, and finding the `<meta>` is held to html5lib-tests. The converting is the system's `iconv`.
+
 ## conf, and writing the grammar before the feature
 
 `conf` reads nginx-shaped configuration, and exists because jhttpd's flags ran out of room — `--vhost NAME:ROOT:CERT:KEY` packs four fields into colons, `--protect PREFIX:REALM:FILE` packs three, and the two split in opposite directions because a path may contain a colon and a DNS name may not.

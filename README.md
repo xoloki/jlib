@@ -19,7 +19,7 @@ Errors are thrown rather than returned, and each class nests its own exception t
 | module | what it is |
 | --- | --- |
 | **sys** | iostream wrappers over OS facilities — sockets, TLS, subprocesses, serial ports, a listener and a server, a job queue, a lock-free ring buffer. And an async half: an I/O reactor over kqueue, epoll or poll, C++20 coroutine tasks and awaitables on top of it, cancellation with deadlines, and a server whose connections are coroutines rather than threads |
-| **util** | an ABNF parser-combinator core with an RFC 5234 front end, and the RFC grammars read through it: 5322, 2045/2047, 3986, 9110/9112. Plus JSON, MIME headers, a Jinja2 subset, an XML parser, and a web page as something to read: HTML, as much CSS as says what is shown, and the text of it in lines or as Markdown |
+| **util** | an ABNF parser-combinator core with an RFC 5234 front end, and the RFC grammars read through it: 5322, 2045/2047, 3986, 9110/9112. Plus JSON, MIME headers, a Jinja2 subset, an XML parser, and a web page as something to read: HTML in any encoding, as much CSS as says what is shown, and the text of it in lines or as Markdown |
 | **crypt** | OpenPGP through GPGME, and ristretto255 curve/Schnorr/Groth proofs |
 | **net** | an email client stack — Email, MBox, POP3, IMAP4 — with OAuth2, and an HTTP client and server: the client deliberately narrow, the server less so than it was — keep-alive, chunked output, route patterns, HEAD, conditional requests, byte ranges and static files, in a blocking flavour and a suspending one that runs the same handlers |
 | **ai** | a quantized transformer that runs GGUF files: llama, qwen2 and gemma2, with Metal compute where there is one |
@@ -35,6 +35,7 @@ Some programs it builds:
 | `jchat` | talk to a GGUF model |
 | `jserve` | an OpenAI-compatible endpoint, which aider can drive |
 | `jhttpd` | a static web server with TLS and virtual hosts |
+| `jynx` | a page from the web, printed as text or Markdown |
 | `jhardhyper` | 4-D hypercubes and tori as solid 3-D geometry |
 | `jcrypt` | a GPGME encrypt/decrypt filter |
 
@@ -51,6 +52,7 @@ What a header cannot hold is the shape that spans several of them, and that is i
 | [net.md](docs/net.md) | mail and HTTP clients, OAuth2, and the three habits layered by age |
 | [async.md](docs/async.md) | the reactor, the coroutine layer, and the two ways `sys::server` serves a connection |
 | [jhttpd.md](docs/jhttpd.md) | the HTTP server, and the daemon built on it |
+| [jynx.md](docs/jynx.md) | a web page as text: what is fetched, what it says when a site refuses, and what a page may not make it do |
 | [ai.md](docs/ai.md) | the transformer, the backend, and the network that trains from scratch |
 | [jserve.md](docs/jserve.md) | an OpenAI-compatible endpoint over a local model |
 | [jchat.md](docs/jchat.md) | talking to one from a terminal |

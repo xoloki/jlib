@@ -238,6 +238,24 @@ dnl GLFW replaces GLUT as the portable windowing backend.
 PKG_CHECK_MODULES([GLFW], [glfw3 >= 3.3], [have_glfw=yes], [have_glfw=no])
 AM_CONDITIONAL([HAVE_GLFW], [test "x$have_glfw" = xyes])
 
+dnl iconv, for a page that is not in UTF-8.  In the C library on Linux and in
+dnl one of its own on macOS.  Tried with the header, because GNU's renames the
+dnl function and Apple's does not, and a name alone would find the wrong one.
+AC_MSG_CHECKING([for iconv])
+ICONV_LIBS=
+have_iconv=no
+jlib_save_LIBS=$LIBS
+for jlib_iconv in "" -liconv; do
+  LIBS="$jlib_iconv $jlib_save_LIBS"
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <iconv.h>]],
+                                  [[iconv_close(iconv_open("UTF-8", "CP1252"));]])],
+                 [have_iconv=yes; ICONV_LIBS=$jlib_iconv; break])
+done
+LIBS=$jlib_save_LIBS
+AC_MSG_RESULT([$have_iconv $ICONV_LIBS])
+AS_IF([test "x$have_iconv" = xno], [AC_MSG_ERROR([iconv was not found])])
+AC_SUBST([ICONV_LIBS])
+
 dnl ncurses, for the jtui front end.  Two names because Apple ships a .pc for
 dnl "ncurses" while several Linuxes only have "ncursesw", and a plain -lncurses
 dnl as a last resort for the ones with the library and no pkg-config file at

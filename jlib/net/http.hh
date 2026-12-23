@@ -22,6 +22,7 @@
 
 #include <jlib/sys/socketstream.hh>
 #include <jlib/util/URL.hh>
+#include <jlib/sys/address.hh>
 #include <jlib/util/http.hh>
 
 #include <map>
@@ -69,7 +70,12 @@ std::string default_user_agent();
 
 struct options {
     /**
-     * Seconds to allow the connect, and each read afterwards.  Zero waits.
+     * Seconds to allow the connect, to each address the name has, and each
+     * read afterwards.  Zero waits, but for the connect, which never has more
+     * than sys::get_default_connect_timeout().
+     *
+     * Not the looking up of the name, which is getaddrinfo's and cannot be
+     * hurried.
      *
      * A default rather than the library's, which is off: a mail client is
      * supposed to sit on a quiet IMAP connection and an HTTP client is not.
@@ -105,6 +111,27 @@ struct options {
      * every consumer's compile as well.  Defined in http.cc, where it can.
      */
     std::string user_agent = default_user_agent();
+
+    /**
+     * Which addresses may be connected to.  Any, if there is nothing here.
+     *
+     * Asked of what the name resolved to, on the way to connecting, and again
+     * for a redirect.  For a URL that came from somebody else, who can make a
+     * name of theirs resolve to an address of yours.
+     *
+     * Not through a proxy, which does the looking up: with both, nothing is
+     * connected and it is an error.
+     */
+    sys::address_check allow = sys::address_check();
+
+    /**
+     * Whether `?proxy=host:port` in a URL means what net::proxy_of() says.
+     *
+     * It does, in a URL out of somebody's configuration.  In one out of a page
+     * it would be the page choosing what this connects to, whatever `allow`
+     * thinks of it.
+     */
+    bool url_proxy = true;
 };
 
 /**

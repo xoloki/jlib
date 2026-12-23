@@ -587,14 +587,15 @@ namespace jlib {
              */
             basic_tlsstream(const std::string& host, unsigned int port,
                             bool delay = false, double timeout = -1,
-                            double io_timeout = 0)
+                            double io_timeout = 0,
+                            const address_check& allow = address_check())
                 : basic_socketstream<charT,traitT>()
             {
                 if(getenv("JLIB_SYS_SOCKET_DEBUG"))
                     std::cerr << "basic_tlsstream::basic_tlsstream(" << host << ", " << port << ", " << std::boolalpha << delay << ")"<<std::endl;
                 this->m_buf = new basic_sslbuf<charT,traitT>(host, delay, host,
                                                              port, timeout,
-                                                             io_timeout);
+                                                             io_timeout, allow);
                 this->init(this->m_buf);
             }
             

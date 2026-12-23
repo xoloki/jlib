@@ -58,14 +58,19 @@ public:
      * @param phost  the proxy
      * @param pport  the proxy's port
      * @param delay  connect without handshaking; see start()
+     * @param timeout    seconds to allow the connect, to the proxy
+     * @param io_timeout seconds a read or write may block, the proxy's answer
+     *                   and the handshake among them; 0 forever
      */
     basic_tlsproxystream(const std::string& host, unsigned int port,
                          const std::string& phost, u_int pport,
-                         bool delay = false)
+                         bool delay = false, double timeout = -1,
+                         double io_timeout = 0)
         : basic_proxystream<charT,traitT>()
     {
         this->m_buf = new basic_sslproxybuf<charT,traitT>(host, delay,
-                                                          host, port, phost, pport);
+                                                          host, port, phost, pport,
+                                                          timeout, io_timeout);
         this->init(this->m_buf);
     }
 

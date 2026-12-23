@@ -28,6 +28,7 @@
 #include <jlib/util/abnf.hh>
 #include <jlib/util/util.hh>
 
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
 #include <sstream>
@@ -49,6 +50,15 @@ std::string default_user_agent() { return "jlib/" JLIB_RELEASE_STRING; }
 namespace {
 
     const char* const HEX = "0123456789ABCDEF";
+
+    /**
+     * The most of a response's head to read.
+     *
+     * More than a server reads of a request's, which is the default and is
+     * 8192: Wikipedia sends more than that, nearly all of it in one field
+     * about what the page may load.
+     */
+    const std::size_t HEAD_CAP = 65536;
 
     bool debug() { return std::getenv("JLIB_NET_HTTP_DEBUG") != 0; }
 
@@ -157,24 +167,38 @@ namespace {
         std::string phost;
         unsigned int pport = 0;
 
-        const bool proxied = proxy_of(url, phost, pport);
+        const bool proxied = o.url_proxy && proxy_of(url, phost, pport);
+
+        if(proxied && o.allow)
+            throw error("a proxy looks up names for itself, so which address " +
+                        url.get_host() + " is cannot be checked");
 
         std::unique_ptr<sys::socketstream> sock;
-
-        if(proxied) {
-            if(tls) sock.reset(new sys::tlsproxystream(url.get_host(), port, phost, pport));
-            else    sock.reset(new sys::proxystream(url.get_host(), port, phost, pport));
-        }
-        else {
-            if(tls) sock.reset(new sys::tlsstream(url.get_host(), port));
-            else    sock.reset(new sys::socketstream(url.get_host(), port));
-        }
 
         // The library default is no read timeout, for the reason written down
         // in sys.hh: Imap4::idle() is supposed to sit on a quiet socket for
         // half an hour.  An HTTP client is not, and this is the caller that
         // knows its own timing.
-        if(o.timeout > 0) sock->set_timeout(o.timeout);
+        //
+        // **In the constructor, which is where it connects** and handshakes.
+        // set_timeout() afterwards is too late for either, which is how a dead
+        // host came to cost thirty seconds whatever was asked for (#498).
+        //
+        // The connect gets no more than sys allows one by default, though. A
+        // caller who waits ten minutes for a model to answer has not asked to
+        // wait ten minutes to find out there is nothing there.
+        const double t = std::max(0.0, o.timeout);
+        const double most = sys::get_default_connect_timeout();
+        const double c = t > 0 && (most <= 0 || t < most) ? t : -1;
+
+        if(proxied) {
+            if(tls) sock.reset(new sys::tlsproxystream(url.get_host(), port, phost, pport, false, c, t));
+            else    sock.reset(new sys::proxystream(url.get_host(), port, phost, pport, c, t));
+        }
+        else {
+            if(tls) sock.reset(new sys::tlsstream(url.get_host(), port, false, c, t, o.allow));
+            else    sock.reset(new sys::socketstream(url.get_host(), port, c, t, o.allow));
+        }
 
         return sock;
     }
@@ -252,7 +276,7 @@ namespace {
 
         // HEAD has no body however the fields are written (RFC 9112 6.3), and
         // this is the only place that knows which method was sent.
-        Response r = util::http::read_response_head(*sock, method == "HEAD");
+        Response r = util::http::read_response_head(*sock, method == "HEAD", HEAD_CAP);
 
         r.set_body(util::http::read_body(*sock, r, o.max_body));
 
@@ -425,7 +449,7 @@ Response connection::send(const std::string& method, const util::URL& target,
     bool cut = false;
 
     try {
-        r = util::http::read_response_head(*m_sock, method == "HEAD");
+        r = util::http::read_response_head(*m_sock, method == "HEAD", HEAD_CAP);
 
         if(sink) {
             util::http::read_body(*m_sock, r.body_framing(), r.content_length(),
