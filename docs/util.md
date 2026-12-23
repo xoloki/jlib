@@ -1,6 +1,6 @@
 # Util
 
-The layer between bytes and values. A socket hands you octets; something has to turn them into a date, a media type, a URL, a header set, a tree — and turn them back. That is all of this: 17,677 lines, second only to `jlib/net` among the library modules.
+The layer between bytes and values. A socket hands you octets; something has to turn them into a date, a media type, a URL, a header set, a tree — and turn them back. That is all of this: 20,026 lines, second only to `jlib/net` among the library modules.
 
 A map. Every type named here is documented at its declaration, and where the two disagree the header is right.
 
@@ -8,7 +8,7 @@ A map. Every type named here is documented at its declaration, and where the two
 - `jlib/util/http.hh` — `Request`, `Response`, `fields`, chunked bodies
 - `jlib/util/jinja.hh` — a Jinja2 subset, for chat templates
 - `jlib/util/xml.hh`, `json.hh`, `conf.hh` — tree formats
-- `jlib/util/html.hh` — the HTML tokenizer, and no tree yet
+- `jlib/util/html.hh` — HTML pages, and parts of them, as trees
 - `jlib/util/Headers.hh`, `encoded_word.hh`, `content_type.hh`, `MimeType.hh`
 - `jlib/util/Date.hh`, `URL.hh`, `utf8.hh`, `Regex.hh`
 - `jlib/util/util.hh` — string surgery, base64, and `util::file`
@@ -68,13 +68,15 @@ The header says so, in those terms, which is the honest version of a dependency 
 
 ## html, which has no grammar at all
 
-HTML is not defined by a grammar, or by an implementation either. The WHATWG's standard gives a state machine, 84 states with an instruction for every character in each, so `html.cc` is that machine, with the standard's names in the standard's order. What carries over from the pasted grammars is the habit: a reader can hold the two side by side, and a departure is marked `; jlib:` where it is made.
+HTML is not defined by a grammar, or by an implementation either. The WHATWG's standard gives a state machine, 84 states with an instruction for every character in each, and then a second one that takes the tokens and says where in the tree each goes. `html.cc` and `html_tree.cc` are those machines, with the standard's names in the standard's order. What carries over from the pasted grammars is the habit: a reader can hold the two side by side, and a departure is marked `jlib:` where it is made.
 
 **It cannot fail.** Every string is a document, and what the standard calls a parse error comes with the one permitted way to carry on. So there is no exception to catch, and the errors go to a callback if anybody asks. `xml` is the opposite on purpose: XML requires a bad document to be refused.
 
-**It is checked against the suite the other parsers use.** `util_html_test` runs html5lib-tests, vendored unmodified in `tests/html5lib`: 7,042 cases, comparing tokens, errors and the position of each error. Four more are left out because they contain half a surrogate pair, which UTF-8 cannot write. Sixteen have a position in them that is wrong, and the test corrects those and counts them.
+**It is checked against the suites the browsers use**, vendored unmodified. `util_html_tree_test` runs the tree construction tests of web-platform-tests, 1,963 pages chosen for being wrong in ways that matter, nearly all of them with scripting and without. `util_html_test` runs the tokenizer's from html5lib-tests: 7,042 cases, comparing tokens, errors and the position of each error. Four more are left out because they contain half a surrogate pair, which UTF-8 cannot write. Sixteen have a position in them that is wrong, and the test corrects those and counts them.
 
-This is the tokenizer only. Building the tree is the standard's next section and the next piece of #398. Until then a caller has to tell the tokenizer when it is inside a `<script>` or a `<title>`, because nothing else knows.
+**A page can be made to be expensive**, and the standard leaves what to do about it to whoever implements it. Elements nest 512 deep, as in Chrome. An unclosed `<b>` is opened again in every paragraph after it, which is what the standard says, until the copies come to many times the size of the page. A document keeps its nodes in one flat list, so a million nested elements are not a million nested destructors, and `node::after()` walks a tree without calling itself.
+
+What is not here is anything about how a page looks. No CSS, so nothing knows what is hidden, and nothing turns a tree into lines. Those are the next pieces of #398.
 
 ## conf, and writing the grammar before the feature
 

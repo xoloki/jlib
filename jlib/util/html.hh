@@ -21,6 +21,7 @@
 #define JLIB_UTIL_HTML_HH
 
 #include <cstddef>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <set>
@@ -34,8 +35,9 @@ namespace util {
 /**
  * HTML, as the WHATWG's standard reads it (#398).
  *
- * This is the first half of it, 13.2.5: characters in, tokens out. Tree
- * construction, 13.2.6, is the other half and is not here yet.
+ * parse() takes a page and gives its tree. Underneath are the standard's two
+ * stages: the tokenizer, 13.2.5, which can be used by itself, and tree
+ * construction, 13.2.6, which cannot.
  *
  * ## Not a grammar, and not abnf
  *
@@ -43,8 +45,8 @@ namespace util {
  * pasted into a header. HTML has none. The standard gives a state machine
  * instead, and says what to do with every character in every state, so this
  * follows it the only way there is to: the states have the standard's names,
- * in its order, and html.cc can be read beside it. A departure is marked
- * "; jlib:" where it is made, as the rfc*.hh headers do.
+ * in its order, and html.cc and html_tree.cc can be read beside it. A
+ * departure is marked "jlib:" where it is made, as the rfc*.hh headers do.
  *
  * ## It does not fail
  *
@@ -66,6 +68,14 @@ namespace html {
 struct attribute {
     std::string name;
     std::string value;
+
+    /**
+     * "xlink", "xml" or "xmlns" for the few that svg and math put in a
+     * namespace, and empty for all the rest. `xlink:href` on an `<a>` in svg
+     * is `href` in the xlink namespace; on an `<a>` in html it is an attribute
+     * whose name happens to have a colon in it.
+     */
+    std::string space = std::string();
 };
 
 /** What the standard calls a parse error. */
@@ -131,7 +141,7 @@ struct token {
  * the token after it.
  *
  * On its own it does not know that `<script>` is special, and reads a script
- * as markup. Whoever drives it says so with switch_to().
+ * as markup. Whoever drives it says so with switch_to(), as parse() does.
  */
 class tokenizer {
 public:
@@ -336,6 +346,154 @@ private:
     std::vector<token> m_ready;     ///< at most two: a run, and what ended it
     std::size_t m_given = 0;
 };
+
+enum class space { html, svg, math };
+
+/**
+ * One node of a page.
+ *
+ * Plain, and joined up by plain pointers: a document owns all of its nodes and
+ * they last exactly as long as it does.
+ */
+struct node {
+    enum class kind {
+        document,
+        doctype,
+        element,
+        text,
+        comment,
+        processing_instruction,
+        contents            ///< what is inside a `<template>`: see node::content
+    };
+
+    kind type = kind::element;
+
+    space in = space::html;     ///< an element's namespace
+
+    /** An element's name, a doctype's, or a processing instruction's target. */
+    std::string name;
+
+    /** Text, or what a comment or a processing instruction says. */
+    std::string data;
+
+    std::vector<attribute> attributes;
+
+    std::string public_id;      ///< a doctype's
+    std::string system_id;
+
+    node* parent = nullptr;
+    node* first = nullptr;      ///< child
+    node* last = nullptr;       ///< child
+    node* previous = nullptr;   ///< sibling
+    node* next = nullptr;       ///< sibling
+
+    /**
+     * What is inside a `<template>`, which is not its children: a page does
+     * not show it, and walking a tree does not come across it.
+     */
+    node* content = nullptr;
+
+    /** Whether this is the html element `n`. */
+    bool is(std::string_view n) const {
+        return type == kind::element && in == space::html && name == n;
+    }
+
+    /** An attribute's value, or null. Not one in a namespace. */
+    const std::string* get(std::string_view n) const;
+
+    /**
+     * The next node in the order of the page, within `top`, or null.
+     *
+     *     for(const node* n = top; n; n = n->after(top))
+     *
+     * The way to walk a tree, rather than a function that calls itself: how
+     * deep a page goes is up to whoever wrote it.
+     */
+    const node* after(const node* top) const;
+
+    /** As after(), but not into this node. */
+    const node* past(const node* top) const;
+};
+
+/** A page, or part of one. It owns its nodes, so it moves and does not copy. */
+class document {
+public:
+    /**
+     * How far a browser should imitate the browsers of the nineties. Only the
+     * doctype decides, and one thing here depends on it: whether a `<table>`
+     * ends the paragraph it is in.
+     */
+    enum class quirks { none, limited, full };
+
+    document();
+
+    document(document&&) = default;
+    document& operator=(document&&) = default;
+
+    /** The document node: what is at the top of the page is its children. */
+    node& root() { return m_nodes.front(); }
+    const node& root() const { return m_nodes.front(); }
+
+    quirks mode() const { return m_mode; }
+    void mode(quirks q) { m_mode = q; }
+
+    /** A new node, joined to nothing. */
+    node& create(node::kind k);
+
+    /** How many there have been, those no longer in the tree among them. */
+    std::size_t size() const { return m_nodes.size(); }
+
+private:
+    // A deque, so that a node stays where it is; and flat, so that taking it
+    // down does not follow the tree. A million nested elements would otherwise
+    // be a million nested destructors.
+    std::deque<node> m_nodes;
+    quirks m_mode = quirks::none;
+};
+
+struct options {
+    /**
+     * Whether whoever wants the tree runs scripts. If not, `<noscript>` is
+     * read as markup, which is what it is there for.
+     */
+    bool scripting = false;
+
+    /**
+     * The tokenizer's parse errors.
+     *
+     * jlib: tree construction has some too and does not report them. The
+     * standard gives nearly all of them no name.
+     */
+    tokenizer::error_handler on_error = tokenizer::error_handler();
+};
+
+/**
+ * A page's tree, 13.2.
+ *
+ * Always one html element with a head and a body in it, whatever was given.
+ * The empty string has them too.
+ *
+ * jlib: two limits the standard leaves to whoever implements it. Elements nest
+ * 512 deep, as in Chrome, and what is deeper goes in beside its parent instead
+ * of inside. And the formatting that is opened again in every paragraph after
+ * an unclosed `<b>` stops being opened again once it amounts to many times the
+ * page. Text is never lost to either.
+ *
+ * jlib: a `<template>` is a template and nothing more. A shadow root declared
+ * in one is left inside it, and a `for` attribute patches nothing.
+ */
+document parse(std::string input, const options& o = options());
+
+/**
+ * Part of a page, 13.4, as if it were found inside `context`: a `<td>` is a
+ * cell in a row and nothing in a paragraph.
+ *
+ * What was found is the children of root(). Only the name, namespace and
+ * attributes of `context` matter, and whether it is in a form.
+ */
+document parse_fragment(std::string input, const node& context,
+                        const options& o = options(),
+                        document::quirks q = document::quirks::none);
 
 }
 }
