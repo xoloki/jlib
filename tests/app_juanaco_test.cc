@@ -55,6 +55,7 @@
 #include <jlib/sys/server.hh>
 #include <jlib/sys/sys.hh>
 
+#include <algorithm>
 #include <chrono>
 #include <cctype>
 #include <cstdio>
@@ -2046,6 +2047,134 @@ int main() {
 
             ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
         }
+    }
+
+    {
+        // **The keys that go by more than a character** (#525). Each case is
+        // what is typed and then `|` where the caret must be, which is typed
+        // too, so that the caret is read where it counts.
+        std::cout << "\nword keys in the prompt (#525):\n";
+
+        tests::tree tr;
+
+        sc.content = "Nothing to change.";
+
+        tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes", "--instructions", "" },
+                     ROWS, COLS);
+
+        until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+        const std::string LEFT = "\x1bOD", UP = "\x1bOA", W_LEFT = "\x1b" "b", W_RIGHT = "\x1b" "f",
+                          CLEAR = "\x15", RUBOUT = "\x17", KILL = "\x0b", YANK = "\x19",
+                          HOME = "\x01", END = "\x05", DEL = "\x1b[3~";
+
+        // The prompt's rows, joined by `/`, once they read `want`.
+        const auto prompt = [&p](std::size_t rows) {
+            const tests::vt v = shown(p);
+
+            std::string out;
+
+            for(std::size_t i = 0; i < rows; i++) {
+                const std::string r = v.row(PROMPT_ROW - int(rows) + 1 + int(i));
+
+                out += (i ? "/" : "") + (r.size() > 2 ? r.substr(2) : "");
+            }
+
+            return out;
+        };
+
+        const auto reads = [&](const std::string& what, const std::string& keys,
+                               const std::string& want) {
+            const std::size_t rows = std::size_t(std::count(want.begin(), want.end(), '/')) + 1;
+
+            // Seen to be empty first, or a case that wants what the last one
+            // did would pass on what the last one left.
+            p.send(CLEAR);
+
+            for(int i = 0; i < 30 && shown(p).row(PROMPT_ROW) != ">"; i++) p.settle(0.05);
+
+            p.send(keys + "|");
+
+            for(int i = 0; i < 30 && prompt(rows) != want; i++) p.settle(0.1);
+
+            ok(what, prompt(rows) == want, "[" + prompt(rows) + "] not [" + want + "]");
+        };
+
+        reads("Option-Left goes back a word", "one two_2, three" + W_LEFT + W_LEFT, "one |two_2, three");
+        reads("  and stops at the start", "one" + W_LEFT + W_LEFT, "|one");
+        reads("Option-Right goes on to the end of one", "one two_2, three" + HOME + W_RIGHT + W_RIGHT,
+              "one two_2|, three");
+        reads("  and stops at the end", "one" + W_RIGHT, "one|");
+        reads("  as Alt does, as xterm sends it",
+              "one two three" "\x1b[1;3D" "\x1b[1;3D" "\x1b[1;3C", "one two| three");
+        reads("  and Control, which is the usual one on Linux",
+              "one two three" "\x1b[1;5D" "\x1b[1;5D" "\x1b[1;5C", "one two| three");
+
+        reads("Ctrl-A and Ctrl-E go to the ends of the line", "one two" + HOME + "<" + END + ">",
+              "<one two>|");
+        reads("  as Home does, to the start", "one two" "\x1bOH", "|one two");
+        reads("  of the line it is on", "one\ntwo\nsix" + UP + HOME + "<" + END + ">", "one/<two>|/six");
+
+        reads("Ctrl-W deletes the word before", "one src/two.cc  " + RUBOUT, "one |");
+        reads("  and only what is before", "one two" + LEFT + RUBOUT, "one |o");
+        reads("  and nothing at the start", "one" + HOME + RUBOUT, "|one");
+        reads("Ctrl-K deletes to the end of the line", "one two\nsix" + HOME + UP + "\x1bOC" + KILL, "o|/six");
+        reads("  and at the end of it, the end", "one\nsix" + UP + KILL, "one|six");
+        reads("  and nothing at the end of all of it", "one" + KILL, "one|");
+        reads("Delete takes the character at the caret", "abc" + HOME + DEL, "|bc");
+        reads("  as Ctrl-D does with something typed", "abc" + HOME + "\x04", "|bc");
+        reads("  and nothing at the end", "abc" + DEL + "\x04", "abc|");
+
+        reads("Ctrl-Y puts back what was deleted", "one two" + RUBOUT + YANK + YANK, "one twotwo|");
+        reads("  several in a row as one, in the order they were", "a b c" + RUBOUT + RUBOUT + ">" + YANK,
+              "a >b c|");
+        reads("  taken from either side", "a b c" + W_LEFT + RUBOUT + KILL + ">" + YANK, "a >b c|");
+        reads("  but not across another key", "a b c" + RUBOUT + LEFT + RUBOUT + YANK, "a b|");
+        reads("  and Ctrl-U's too", "a mistake" + CLEAR + YANK, "a mistake|");
+
+        // **Escape, and then a letter that would make it Option-Left.** Not
+        // waited for, it is an Escape, which does nothing here, and a b.
+        p.send(CLEAR + "one two\x1b");
+        p.settle(0.4);
+        p.send("b|");
+
+        for(int i = 0; i < 20 && prompt(1) != "one twob|"; i++) p.settle(0.1);
+
+        ok("Escape is not held back to see what follows it", prompt(1) == "one twob|",
+           "[" + prompt(1) + "]");
+
+        // Sent as it reads.
+        const int n = sc.requests + 1;
+
+        p.send(CLEAR + "fix this bug please" + W_LEFT + RUBOUT + "test " + END + "\r");
+
+        until(p, [&sc, n](const tests::vt& v) {
+            return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos;
+        }, 20.0);
+
+        ok("and what is sent is what it says",
+           sc.last_body.find("fix this test please") != std::string::npos,
+           sc.last_body.substr(sc.last_body.size() > 300 ? sc.last_body.size() - 300 : 0));
+
+        // Characters of two bytes, read from what is sent and not off the
+        // screen, whose model counts a byte as a column. Back over a word
+        // that has one in it and ends in one, and one deleted by itself.
+        const int m = sc.requests + 1;
+
+        p.send(CLEAR + "say caf\xc3\xa9 \xc3\xa9t\xc3\xa9 now" + W_LEFT + W_LEFT + "[" + DEL + W_LEFT +
+               "(" + W_RIGHT + ")\r");
+
+        until(p, [&sc, m](const tests::vt& v) {
+            return sc.requests >= m && v.row(STATUS_ROW).find("idle") != std::string::npos;
+        }, 20.0);
+
+        ok("a word of any letters is one, and Delete takes a character whole",
+           sc.last_body.find("say (caf\xc3\xa9) [t\xc3\xa9 now") != std::string::npos,
+           sc.last_body.substr(sc.last_body.size() > 300 ? sc.last_body.size() - 300 : 0));
+
+        p.send(CLEAR + "\x04");
+
+        ok("Ctrl-D with nothing typed still leaves", p.wait_for_exit(10.0) == 0);
     }
 
     {

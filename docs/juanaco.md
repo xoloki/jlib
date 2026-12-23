@@ -142,6 +142,12 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 | Enter | sends — or, while a request is in flight, is refused and the line kept |
 | Ctrl-J | a newline in the prompt rather than a send |
 | Ctrl-U | clears the prompt |
+| Ctrl-W | deletes the word before the caret, back to a space |
+| Ctrl-K | deletes to the end of the line, and at the end of one, joins the next to it |
+| Ctrl-Y | puts back what Ctrl-U, Ctrl-W or Ctrl-K took |
+| Ctrl-Left and Ctrl-Right, or with Option (Alt) | move by a word |
+| Ctrl-A or Home, Ctrl-E | the start and the end of the line |
+| Delete, or Ctrl-D with something typed | deletes the character at the caret |
 | Up, Down | bring back what was sent before, and come forward again |
 | the wheel, or a trackpad | scrolls the transcript |
 | Ctrl-B, Page Up | reads back a page |
@@ -152,6 +158,12 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 | Ctrl-C, Ctrl-D on an empty prompt, `/quit` | leaves |
 
 **Ctrl-U is load-bearing, not a convenience.** A line refused because a request is in flight stays in the prompt, which is the kind thing to do with a paragraph — and without a way to clear it, `/quit` typed next became `and so is this/quit`, which is not a command, so it was refused in turn and Ctrl-C was the only way out.
+
+**The editing keys are a shell's** (#525). A line is what was typed as one, up to a Ctrl-J, and not a row it was wrapped into. Deleting several times running is one deletion to Ctrl-Y, in the order it was in. End is not the end of the line, because it returns to the end of the transcript; Ctrl-E is.
+
+What Apple's Terminal sends was recorded for this. Option with an arrow arrives as Escape and a letter. Option with Backspace arrives as a plain Backspace, so it deletes a character; where a terminal does say so, it deletes a word. Control with an arrow does not arrive there, macOS having taken it, and is the usual one on Linux; both are taken everywhere.
+
+**Escape acts at once.** curses waits to see whether one is the start of another key, a whole second unless told, and that is how long stopping a reply took: 1005ms, and 65 now. A key that starts with an Escape comes in one piece, so 50ms is long enough to tell. `ESCDELAY` in the environment is left as it is, for a connection slow enough to need it.
 
 **Up brings back the prompt sent before**, and again the one before that (#514), to send again or change first. Down comes forward, and past the newest is whatever was being typed, as it was left. Commands are there too, and the same line twice running is there once. In a prompt of several rows, whether typed as lines or wrapped, Up and Down move a row at a time first, and only from the first or the last go to what was sent. Changing a line brought back does not change what was sent: the change lasts until something is. Clearing one with Ctrl-U keeps the place, as a shell does. A resumed session starts with its own prompts, though not its commands, which it does not keep.
 
