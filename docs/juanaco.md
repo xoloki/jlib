@@ -148,7 +148,8 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | `/model` | what the server lists, each with its context, the one in use marked; `/model NAME` chooses, and a name the server does not list is refused on the spot |
 | `/stats` | tokens in and out across the session, **context used against the model's ceiling**, the layout budget, and the last request's rounds, attempts and seconds |
 | `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget — and how many earlier prompts went with it |
-| `/new` | a fresh conversation: earlier prompts are no longer sent |
+| `/new` | a fresh conversation: earlier prompts are no longer sent, and what follows is saved as a session of its own |
+| `/sessions` | this project's saved sessions, newest first |
 | `/add NAME...` | offers these files too, from the next request, each with about what it costs |
 | `/drop NAME...` | stops offering these |
 | `/mode` | edit format (`whole` or `hunks`), build on or off, rounds, attempts |
@@ -208,7 +209,7 @@ loop = on
 
 **A section is a project directory**, `[~/src/jlib]`, and applies when `--root` is that directory or under it. Several can apply, and they are applied from the least specific to the most, so the most specific wins whatever order the file has them in. They exist because the setting most worth not typing, the build command, means nothing outside its project. Both sides are compared as the filesystem names them, after `realpath`, so a symlink in either path does not change the answer, and `/a/bc` is not under `/a/b`. A section for a directory that does not exist matches nothing: a project that moved should not stop juanaco starting anywhere else.
 
-**What is not a setting:** `--root`, because it picks the sections, and `--task` and the file names, because they are what this one session is about.
+**What is not a setting:** `--root`, because it picks the sections, `--resume` and `--sessions`, and `--task` and the file names, because they are what this one session is about.
 
 **Wrong is said before curses starts**, for the reason a usage error is: once curses has the screen, a message is painted over and lost when it gives the screen back. A name that is not a setting, a value that does not parse, a section that does not close, and a line that is not `name = value` are each refused with the file and line, and juanaco exits 1. A misspelt setting silently ignored is the usual way a config file fails, and here it cannot. A missing file is not an error, because most people never write one; a file that is there and cannot be read is.
 
@@ -220,6 +221,34 @@ loop = on
 -- settings from /Users/you/.config/juanaco/config
 -- for this project: [~/src], then [~/src/jlib]
 ```
+
+## Sessions
+
+**A session is saved after every prompt, and `--resume` goes on with it** (#503). Starting fresh is still what `juanaco` alone does. `--resume` opens the session of this project that was saved last, `--resume ID` a particular one, and `--sessions` lists them and leaves:
+
+```
+20261223-141502  saved 2026-12-23 14:40, 3 prompt(s): describe the current repository
+20261222-091733  saved 2026-12-22 11:05, 12 prompt(s): why does the reactor spin when...
+```
+
+Saving after each prompt means a crash or a closed terminal loses the one in flight and no more. It is saved again on the way out if an `/add` or a `/mode` has changed something since, and then juanaco says how to come back to it. A session with no finished prompt is not written, so opening juanaco and leaving it leaves nothing behind, and resuming one only to read it does not make it the last one.
+
+**What comes back** is the conversation, in the transcript and in the next request, with the files offered, the model and `/mode`'s settings. **The command line beats the session, and the session beats the config file**: what you ask for now, then what you chose last time, then what you usually want. Files named with `--resume` are offered as well as the session's. The model is restored only for the same URL, since its name means nothing to another server.
+
+**What does not come back is `--yes`.** Resuming must not quietly bring back writing without asking.
+
+**What is in the file** is the conversation as `jcode::remember()` leaves it: what was asked, what the model said, and which tools it called, without the files, the edits or the tool results, which would be stale. The model's prose is kept as it was, so anything it quoted is there. There is no key in it, and no field to put one in, and a password in the URL is taken out first.
+
+**Where:** `$XDG_DATA_HOME/juanaco/`, or `~/.local/share/juanaco/`, in a directory for each project named after the root with a hash of its whole path, because two projects can share a name. The path is resolved, so a symlink to a project finds the same sessions. Directories are 0700 and files 0600. Each is one JSON file, and deleting one is `rm`.
+
+**The store is `apps/session.hh`**, and it is careful in four ways:
+
+- **A write is whole or not at all**: a temporary file, synced, then renamed over the old one.
+- **Two juanacos on one session do not overwrite each other.** Before writing, the file's time is compared with the one last read or written, under a lock. If somebody else has saved since, this one goes on under a new id and says so.
+- **A file it cannot trust is refused by name**: damaged, for another root, or of a `version` it does not know. A list marks it and carries on, and nothing writes over it.
+- **A turn is stored as `ai::openai::request` writes it**, tool calls and their ids included, so there is one serialiser for a turn rather than two to keep in step.
+
+If saving fails, that is said once and juanaco carries on without it.
 
 ## A key, for an endpoint that wants one
 
@@ -321,7 +350,7 @@ There is still no estimate, deliberately: prefill is superlinear and machine-dep
 
 **That any endpoint but jserve works.** juanaco can send a key since #497, which is what Anthropic's compatibility layer needs, and that layer documents streaming, `stream_options` and tools as supported. No test here can establish that it answers: `make check` has no key and no network. Rate limits, `context_length` and the usage chunk's shape remain jserve's to promise and another server's to differ on.
 
-**That a session survives the process.** There is no persistence yet: settings are read from a file (#489), and a session is never written to one. That is #484's phase 6.
+**That a session means the same to another model.** It is restored with the model it had, and nothing stops `--model` choosing a different one, which is then handed a conversation it did not have. That has not been tried live.
 
 **That two models can be resident at once.** jserve lists every model it was given, and #278's admission half is unbuilt, so choosing a second one is answered by whatever a failed allocation looks like — on this machine, a load that succeeds and pages. juanaco's part is to say so rather than appear to hang: a refused request is a transcript line with the server's reason, and a slow one is a clock that keeps counting.
 

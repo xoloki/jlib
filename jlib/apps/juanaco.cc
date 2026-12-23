@@ -68,6 +68,7 @@
 
 #include <jlib/apps/jcode.hh>
 #include <jlib/apps/markup.hh>
+#include <jlib/apps/session.hh>
 
 #include <jlib/ai/openai.hh>
 #include <jlib/net/http.hh>
@@ -106,6 +107,7 @@ namespace oa = jlib::ai::openai;
 namespace http = jlib::net::http;
 namespace jcode = jlib::apps::jcode;
 namespace markup = jlib::apps::markup;
+namespace session = jlib::apps::session;
 namespace sys = jlib::sys;
 namespace util = jlib::util;
 
@@ -336,6 +338,17 @@ struct state {
      */
     std::vector<std::vector<ai::message> > conversation;
 
+    /**
+     * This session as it was last saved or loaded (#503), and with no id
+     * until it has been. `/new` empties it, so that what comes next is saved
+     * as a session of its own and this one stays as it was.
+     */
+    session::saved session;
+
+    /** Whether the last save failed, so that it is said once and not after
+     *  every prompt. */
+    bool unsaved = false;
+
     // What the last request carried of it, for /files.
     std::size_t carried = 0;
     std::size_t forgotten = 0;
@@ -481,6 +494,11 @@ struct options {
      */
     std::string key_command;
     std::string key;
+
+    /** `--resume` (#503), and the id after it if there was one; without, it
+     *  is the session saved last. */
+    bool resume = false;
+    std::string resume_id;
 };
 
 /**
@@ -2140,6 +2158,132 @@ bool same_file(const std::string& root, const std::string& offered,
     return !a.empty() && a == offerable(root, typed, why);
 }
 
+/** When, to the minute, as the clock on this machine has it. */
+std::string clock_of(std::int64_t microseconds) {
+    const std::time_t at = std::time_t(microseconds / 1000000);
+
+    struct tm when;
+
+    ::localtime_r(&at, &when);
+
+    char text[32];
+
+    std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M", &when);
+
+    return text;
+}
+
+/**
+ * A session as a line of a list (#503).
+ *
+ * The first prompt is somebody's text and `--sessions` writes it straight to
+ * a terminal, so control characters are taken out rather than obeyed.
+ */
+std::string describe(const session::listed& l) {
+    if(!l.error.empty()) return l.id + "  cannot be read: " + l.error;
+
+    std::string first;
+
+    for(const char c : l.first) first += (unsigned char)c < ' ' || c == 0x7f ? ' ' : c;
+
+    const std::string cut = head(first, 60);
+
+    return l.id + "  saved " + clock_of(l.at) + ", " + std::to_string(l.prompts) +
+           " prompt(s): " + cut + (cut == first ? "" : "...");
+}
+
+/** A URL to keep in a file, which is one with no password in it. */
+std::string without_userinfo(const std::string& url) {
+    const std::size_t from = url.find("://");
+
+    if(from == std::string::npos) return url;
+
+    const std::size_t host = from + 3;
+    const std::size_t at = url.substr(0, url.find_first_of("/?#", host)).rfind('@');
+
+    return at == std::string::npos || at < host
+               ? url : url.substr(0, host) + url.substr(at + 1);
+}
+
+/**
+ * Save the session, if there is something to save that has not been (#503).
+ *
+ * After every prompt, so that a crash or a closed terminal loses the one in
+ * flight and no more, and on the way out for an `/add` or a `/mode` since. A
+ * session with no finished prompt is not one yet, so starting juanaco and
+ * leaving it leaves nothing behind.
+ */
+void keep(const session::store* store, const options& o, state& s, transcript& t) {
+    if(!store || s.conversation.empty()) return;
+
+    session::saved now;
+
+    now.id = s.session.id;
+    now.at = s.session.at;
+    now.url = without_userinfo(o.url);
+    now.model = s.model;
+    now.format = s.mode_name();
+    now.loop = s.build;
+    now.rounds = s.rounds;
+    now.attempts = s.attempts;
+    now.names = s.names;
+    now.conversation = s.conversation;
+
+    // The conversation only grows until /new, which starts another session,
+    // so its length is whether it has changed.
+    const session::saved& was = s.session;
+
+    if(!was.id.empty() && now.conversation.size() == was.conversation.size() &&
+       now.url == was.url && now.model == was.model && now.format == was.format &&
+       now.loop == was.loop && now.rounds == was.rounds &&
+       now.attempts == was.attempts && now.names == was.names)
+        return;
+
+    try {
+        const std::string left = store->save(now);
+
+        if(!left.empty())
+            t.add(kind::note, "session " + left + " has been saved by another "
+                              "juanaco since, or damaged; this one goes on as " +
+                              now.id);
+
+        s.session = now;
+        s.unsaved = false;
+    }
+    catch(std::exception& e) {
+        if(!s.unsaved)
+            t.add(kind::note, std::string("this session is not being saved: ") + e.what());
+
+        s.unsaved = true;
+    }
+}
+
+/**
+ * What a resumed conversation said, back in the transcript (#503), as the
+ * next request will carry it: the edits and the results were not kept, and
+ * each says so where it was.
+ */
+void replay(const std::vector<std::vector<ai::message> >& conversation, transcript& t) {
+    for(const std::vector<ai::message>& prompt : conversation) {
+        bool first = true;
+
+        for(const ai::message& m : prompt) {
+            // After the first, a user's turn is a failed build, sent back.
+            if(m.role == "user" && first) t.add(kind::you, m.content);
+            else if(m.role == "user")
+                for(const std::string& l : first_lines(m.content, 12))
+                    t.add(kind::build, l);
+            else if(m.role == "assistant" && !m.content.empty())
+                t.add(kind::model, m.content);
+
+            if(m.role == "user") first = false;
+
+            for(const ai::tool_call& c : m.tool_calls)
+                t.add(kind::tool, c.name + " " + c.arguments);
+        }
+    }
+}
+
 const char* HELP[] = {
     "/help            this",
     "/quit            leave",
@@ -2153,6 +2297,7 @@ const char* HELP[] = {
     "/add NAME...     offer these files too, from the next request",
     "/drop NAME...    stop offering these",
     "/new             start a fresh conversation: earlier prompts are not sent",
+    "/sessions        this project's saved sessions, for --resume ID",
     "",
     "A prompt that starts with a slash is written //like-this.",
     "Enter sends; Ctrl-J adds a line without sending; Ctrl-U clears it.",
@@ -2170,7 +2315,7 @@ const char* HELP[] = {
  * told at the moment they type it, not one request later when nothing ran.
  */
 bool command(const std::string& line, state& s, transcript& t,
-             const options& o)
+             const options& o, const session::store* store)
 {
     const std::vector<std::string> w = words(line.substr(1));
 
@@ -2477,6 +2622,30 @@ bool command(const std::string& line, state& s, transcript& t,
                           " earlier prompt(s) will not be sent; the files are "
                           "read afresh either way");
 
+        if(!s.session.id.empty())
+            t.add(kind::note, "the one before is saved as " + s.session.id);
+
+        s.session = session::saved();
+
+        return true;
+    }
+
+    if(c == "sessions") {
+        if(!store) {
+            t.add(kind::note, "sessions are not being saved");
+
+            return true;
+        }
+
+        const std::vector<session::listed> all = store->list();
+
+        if(all.empty())
+            t.add(kind::note, "no sessions saved for this project yet");
+
+        for(const session::listed& l : all)
+            t.add(kind::note, describe(l) +
+                              (l.id == s.session.id ? "  (this one)" : ""));
+
         return true;
     }
 
@@ -2781,11 +2950,15 @@ void usage(std::ostream& o, const char* me) {
       << "                  empty for none\n"
       << "  --no-color      no colour, as with NO_COLOR set; --color uses it\n"
       << "                  even so\n"
+      << "  --resume [ID]   go on with a saved session of this project: the\n"
+      << "                  one saved last, or the one with that id\n"
+      << "  --sessions      list them and leave\n"
       << "  --task TEXT     what the top line says\n"
       << "  --help\n"
       << "\n"
-      << "  Every option but --root, --task and --help can be set in\n"
-      << "  $XDG_CONFIG_HOME/juanaco/config (~/.config/juanaco/config) as\n"
+      << "  Every option but --root, --resume, --sessions, --task and\n"
+      << "  --help can be set in $XDG_CONFIG_HOME/juanaco/config\n"
+      << "  (~/.config/juanaco/config) as\n"
       << "  `name = value`, without the dashes: `yes = on`, `format = whole`.\n"
       << "  Lines under `[DIR]` apply when --root is in DIR, the most\n"
       << "  specific last. Options on the command line win.\n"
@@ -2802,6 +2975,8 @@ int main(int argc, char** argv) {
 
     // The flags, as settings, applied after the file so that they win.
     std::vector<setting> flags;
+
+    bool list_sessions = false;
 
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
@@ -2845,6 +3020,16 @@ int main(int argc, char** argv) {
         else if(a == "--task" && has_next)    s.task = argv[++i];
         else if(a == "--root" && has_next)    o.root = argv[++i];
 
+        // The next argument is its id only if it looks like one, so that a
+        // file after --resume is still a file (#503).
+        else if(a == "--resume") {
+            o.resume = true;
+
+            if(has_next && session::is_id(argv[i + 1])) o.resume_id = argv[++i];
+        }
+
+        else if(a == "--sessions") list_sessions = true;
+
         else if(!a.empty() && a[0] == '-') {
             // **Before initscr, and that is the point.** A usage error from
             // inside curses would be painted over the screen it just set up
@@ -2857,6 +3042,32 @@ int main(int argc, char** argv) {
         }
 
         else o.names.push_back(a);
+    }
+
+    // Where this project's sessions are (#503). Without one juanaco still
+    // works, so that is an error only to somebody who asked for a session.
+    std::unique_ptr<session::store> store;
+    std::string no_store;
+
+    try { store.reset(new session::store(session::data_home(), o.root)); }
+    catch(std::exception& e) {
+        no_store = e.what();
+
+        if(o.resume || list_sessions) {
+            std::cerr << argv[0] << ": " << no_store << "\n";
+
+            return 1;
+        }
+    }
+
+    if(list_sessions) {
+        const std::vector<session::listed> all = store->list();
+
+        if(all.empty()) std::cout << "no sessions saved for this project yet\n";
+
+        for(const session::listed& l : all) std::cout << describe(l) << "\n";
+
+        return 0;
     }
 
     // **The file, then the flags, and every complaint before initscr** for
@@ -2872,6 +3083,48 @@ int main(int argc, char** argv) {
     }
 
     std::vector<setting> all = cf.settings;
+
+    // **A resumed session between the two** (#503): it is what was chosen
+    // the last time, so it beats the file, and the command line is what is
+    // wanted this time, so that beats it. Before the key below, so that a
+    // wrong id does not cost somebody a Keychain prompt.
+    if(o.resume) {
+        try {
+            if(o.resume_id.empty()) {
+                const std::vector<session::listed> l = store->list();
+
+                if(l.empty()) throw session::exception("none saved for this project yet");
+
+                o.resume_id = l[0].id;
+            }
+
+            s.session = store->load(o.resume_id);
+        }
+        catch(std::exception& e) {
+            std::cerr << argv[0] << ": --resume: " << e.what() << "\n";
+
+            return 1;
+        }
+
+        const session::saved& was = s.session;
+        const std::string where = "session " + was.id;
+
+        s.conversation = was.conversation;
+
+        all.push_back({ "format", was.format, where });
+        all.push_back({ "loop", was.loop ? "on" : "off", where });
+        all.push_back({ "rounds", std::to_string(was.rounds), where });
+        all.push_back({ "attempts", std::to_string(was.attempts), where });
+
+        // Only for the endpoint it was chosen from: a model's name means
+        // nothing to another server, or something else.
+        std::string url = o.url;
+
+        for(const setting& v : cf.settings) if(v.name == "url") url = v.value;
+        for(const setting& v : flags) if(v.name == "url") url = v.value;
+
+        if(without_userinfo(url) == was.url) all.push_back({ "model", was.model, where });
+    }
 
     all.insert(all.end(), flags.begin(), flags.end());
 
@@ -2900,7 +3153,18 @@ int main(int argc, char** argv) {
 
     // Where the choice starts; `/model` moves it, and compose() reads it.
     s.model = o.model;
-    s.names = o.names;
+    s.names = s.session.names;
+
+    // As well as the session's, and once each.
+    for(const std::string& n : o.names) {
+        bool there = false;
+
+        for(const std::string& had : s.names)
+            if(same_file(o.root, had, n)) there = true;
+
+        if(!there) s.names.push_back(n);
+    }
+
     s.budget = unsigned(o.context);
 
     // SIGINT only sets a flag: endwin() has to run from the normal path or
@@ -2917,9 +3181,9 @@ int main(int argc, char** argv) {
 
     t.add(kind::note, "juanaco.  /help lists the commands.");
     t.add(kind::note, "asking " + o.url +
-                      (o.names.empty()
+                      (s.names.empty()
                            ? std::string(", with no files offered")
-                           : ", with " + std::to_string(o.names.size()) +
+                           : ", with " + std::to_string(s.names.size()) +
                              " file(s) under " + o.root));
 
     // Which file and which sections, so that a setting that came from
@@ -2962,6 +3226,28 @@ int main(int argc, char** argv) {
     if(!o.yes)
         t.add(kind::note, "every write is asked about first; --yes skips the "
                           "asking");
+
+    if(!store) t.add(kind::note, "this session will not be saved: " + no_store);
+
+    // Last of the notes, so that the conversation follows it.
+    if(o.resume) {
+        t.add(kind::note, "resuming session " + s.session.id + ", saved " +
+                          clock_of(s.session.at));
+
+        if(!s.conversation.empty() && s.task == "(no task yet)" &&
+           !s.conversation[0].empty())
+            s.task = s.conversation[0][0].content;
+
+        replay(s.conversation, t);
+    }
+
+    // Said when the terminal has been given back, which is when `sc` below
+    // goes, so this has to be made first.
+    struct parting {
+        std::string text;
+
+        ~parting() { if(!text.empty()) std::cout << text << std::flush; }
+    } bye;
 
     ui sc(o.color);
 
@@ -3091,6 +3377,8 @@ int main(int argc, char** argv) {
 
                 confirm.reset();
 
+                keep(store.get(), o, s, t);
+
                 moved = true;
             }
 
@@ -3177,7 +3465,7 @@ int main(int argc, char** argv) {
             caret = 0;
 
             if(is_command(line)) {
-                if(!command(line, s, t, o)) break;
+                if(!command(line, s, t, o, store.get())) break;
             }
             else {
                 // `//x` was a prompt whose first character is a slash.
@@ -3332,6 +3620,13 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Before anything below can decide not to wait: the prompt in flight is
+    // lost, and what was chosen since the last one is not.
+    keep(store.get(), o, s, t);
+
+    if(!s.session.id.empty() && !s.unsaved)
+        bye.text = "juanaco: --resume " + s.session.id + " goes on from here\n";
+
     // **Leaving with a request still in flight.**
     //
     // relay's destructor joins, and a worker inside a ten-minute HTTP read
@@ -3376,6 +3671,8 @@ int main(int argc, char** argv) {
 
             std::cerr << "juanaco: left with a request still in flight; "
                       << "not waiting for it\n";
+
+            std::cout << bye.text << std::flush;
 
             std::_Exit(0);
         }

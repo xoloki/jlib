@@ -69,7 +69,8 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
                     ksp-axes-ps3.map ksp-buttons-ps3.map \
                     tor-axes-ps3.map tor-buttons-ps3.map
 
-EXTRA_DIST = Hyper.hh color.hh magick.hh jserve.hh jcode.hh markup.hh jhttpd.hh \
+EXTRA_DIST = Hyper.hh color.hh magick.hh jserve.hh jcode.hh markup.hh session.hh \
+             jhttpd.hh \
              jhttpd.conf.example jhttpd.service.example \
              jhttpd.logrotate.example
 
@@ -93,7 +94,7 @@ jcrypt_LDADD   = $(JCRYPT_LA) $(JSYS_LA)
 jm3u_SOURCES = jm3u.cc
 jm3u_LDADD   = $(JSYS_LA) $(JUTIL_LA)
 
-juanaco_SOURCES  = juanaco.cc jcode.cc markup.cc
+juanaco_SOURCES  = juanaco.cc jcode.cc markup.cc session.cc
 juanaco_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
 juanaco_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
                    $(CURSES_LIBS)
