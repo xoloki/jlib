@@ -24,7 +24,7 @@
  * what it should be. What juanaco does with it is app_juanaco_test's.
  */
 
-#include <jlib/apps/session.hh>
+#include <jlib/apps/harness/session.hh>
 
 #include <cstdlib>
 #include <fstream>

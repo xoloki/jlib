@@ -17,6 +17,8 @@ either models an STL container/iterator concept or plugs into `std::streambuf` /
 
 Each subdirectory of `jlib/` is one automake-built libtool library named
 `libj<module>.la`. `jlib/apps/` holds the executables, `tests/` the test programs.
+An app is one file there; `jlib/apps/harness/` is what `jcode` and `juanaco` share
+and are made of, built by the same `Makefile.am`.
 
 | Dir | Library | What it is |
 | --- | --- | --- |

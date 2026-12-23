@@ -4,8 +4,9 @@ jcode with a transcript that stays put: a single pane, the task summarised at th
 
 It was built in six phases under #444 (#445–#450). This document was written first, as the design the arc was filed from, and revised once the program existed; the places where the two disagreed are recorded below rather than smoothed over, because they are the useful part. Every type named here is documented at its declaration, and where this and a header disagree, the header is right.
 
-- `jlib/apps/juanaco.cc` — the program
-- `jlib/apps/jcode.hh` — the library underneath, and the write policy both front ends share
+- `jlib/apps/juanaco.cc` — the program: its arguments and its loop
+- `jlib/apps/harness/` — what it is made of (#513), listed at the top of that file. `screen.cc` is the only one that includes curses
+- `jlib/apps/harness/jcode.hh` — the library underneath, and the write policy both front ends share
 - `docs/jcode.md` — the same loop, written to a stream
 - `docs/jalpaca.md` — the same relationship, one layer down
 - `docs/jserve.md` — what it talks to
@@ -60,7 +61,7 @@ The colours are the bright half of the terminal's own palette where it has sixte
 
 **A prompt wider than the screen wraps** (#516), between words where it can, to as many as five rows, with the caret's always in view. Until then it was cut at the edge and typed blind. Nothing is dropped at a break, as it is in the transcript, because the caret has to have somewhere to be.
 
-**A reply's Markdown is drawn, as far as bold, inline code, headings and fenced blocks** (#507). `apps/markup.hh` reads it, and its rule is that code is not Markdown: replies are full of C++, not all of it marked as code, and `char **argv` without its stars is wrong code that looks right. So anything in doubt is left as written. Nothing in a fence, a code span or a search/replace block is read, `**` counts only as a pair on one line held against what it encloses, single stars and underscores never count, and a heading keeps its `#`. What a reply has not finished saying is drawn as it stands: half of a `**bold**` is two stars until the rest arrives.
+**A reply's Markdown is drawn, as far as bold, inline code, headings and fenced blocks** (#507). `harness/markup.hh` reads it, and its rule is that code is not Markdown: replies are full of C++, not all of it marked as code, and `char **argv` without its stars is wrong code that looks right. So anything in doubt is left as written. Nothing in a fence, a code span or a search/replace block is read, `**` counts only as a pair on one line held against what it encloses, single stars and underscores never count, and a heading keeps its `#`. What a reply has not finished saying is drawn as it stands: half of a `**bold**` is two stars until the rest arrives.
 
 Only the drawing changes. The entry keeps the reply as it came, which is what the model is sent back and what the edits are parsed from. Nothing but a reply is read this way, so a prompt with stars in it shows them.
 
@@ -274,7 +275,7 @@ Saving after each prompt means a crash or a closed terminal loses the one in fli
 
 **Where:** `$XDG_DATA_HOME/juanaco/`, or `~/.local/share/juanaco/`, in a directory for each project named after the root with a hash of its whole path, because two projects can share a name. The path is resolved, so a symlink to a project finds the same sessions. Directories are 0700 and files 0600. Each is one JSON file, and deleting one is `rm`.
 
-**The store is `apps/session.hh`**, and it is careful in four ways:
+**The store is `harness/session.hh`**, and it is careful in four ways:
 
 - **A write is whole or not at all**: a temporary file, synced, then renamed over the old one.
 - **Two juanacos on one session do not overwrite each other.** Before writing, the file's time is compared with the one last read or written, under a lock. If somebody else has saved since, this one goes on under a new id and says so.

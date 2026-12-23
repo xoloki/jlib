@@ -18,8 +18,8 @@
  *
  */
 
-#ifndef JLIB_APPS_MARKUP_HH
-#define JLIB_APPS_MARKUP_HH
+#ifndef JLIB_APPS_HARNESS_MARKUP_HH
+#define JLIB_APPS_HARNESS_MARKUP_HH
 
 /**
  * As much Markdown as a model's reply uses and a terminal can show (#507):
@@ -83,4 +83,4 @@ styled read(const std::string& reply, bool ticks);
 }
 }
 
-#endif // JLIB_APPS_MARKUP_HH
+#endif // JLIB_APPS_HARNESS_MARKUP_HH

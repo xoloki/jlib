@@ -95,7 +95,7 @@ What it says: **hunks are the safer format and the cheaper one, and they are unu
 | the six correct ones | correct in their code, every empty line gone | **correct**, each exactly the file the model sent |
 | `ringbuffer-noexcept` | wrote nothing | wrote nothing |
 
-The conclusion above changes in one half: whole format destroyed no file here, and what it costs instead is a refusal or, in one documented shape, a line kept that should have gone (see `place()` in `jlib/apps/jcode.cc`). Hunks are still the cheaper format by ten times in tokens, and still unusable until #465.
+The conclusion above changes in one half: whole format destroyed no file here, and what it costs instead is a refusal or, in one documented shape, a line kept that should have gone (see `place()` in `jlib/apps/harness/jcode.cc`). Hunks are still the cheaper format by ten times in tokens, and still unusable until #465.
 
 ## Rerun after #465
 

@@ -23,7 +23,7 @@
  * not. How it looks on a screen is app_juanaco_test's.
  */
 
-#include <jlib/apps/markup.hh>
+#include <jlib/apps/harness/markup.hh>
 
 #include <iostream>
 #include <string>

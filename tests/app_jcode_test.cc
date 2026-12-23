@@ -28,7 +28,7 @@
 // The assertion worth more than the rest: a reply that stops inside a fence
 // writes nothing at all.
 
-#include <jlib/apps/jcode.hh>
+#include <jlib/apps/harness/jcode.hh>
 
 #include <algorithm>
 #include <cstdio>

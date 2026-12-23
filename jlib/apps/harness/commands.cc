@@ -1,0 +1,572 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ */
+
+#include <jlib/apps/harness/commands.hh>
+
+#include <jlib/apps/harness/input.hh>
+#include <jlib/apps/harness/settings.hh>
+#include <jlib/apps/harness/worker.hh>
+
+#include <cstdlib>
+#include <ctime>
+
+#include <sys/stat.h>
+
+namespace jlib {
+namespace apps {
+namespace juanaco {
+
+namespace {
+
+/**
+ * A name as its path under the root, so that `./a.cc` and `a.cc` are one
+ * file (#494) -- or empty, with `why` said, when it is not a file under it.
+ *
+ * **jcode's own rule, not a second one.** `under()` is what the read tool
+ * asks, and the rule apply() enforces for a write -- there with the parent
+ * resolved, because a file being written need not exist yet -- so a file
+ * `/add` takes is one an edit can land in, and `..`, an absolute path and a
+ * symlink pointing out are all refused by the same resolution.
+ */
+std::string offerable(const std::string& root, const std::string& name,
+                      std::string& why)
+{
+    const std::string at = jcode::under(root, name);
+
+    struct stat st;
+
+    if(at.empty()) {
+        const std::string full = !name.empty() && name[0] == '/'
+                                     ? name : root + "/" + name;
+
+        why = ::stat(full.c_str(), &st) != 0 ? "there is no such file"
+                                             : "it is not under " + root;
+
+        return "";
+    }
+
+    if(::stat(at.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+        why = "it is not a file";
+
+        return "";
+    }
+
+    return at.substr(jcode::under(root, ".").size() + 1);
+}
+
+const char* HELP[] = {
+    "/help            this",
+    "/quit            leave",
+    "/mode            edit format, build, rounds, attempts",
+    "/mode whole      send whole files",
+    "/mode hunks      send search/replace hunks",
+    "/mode build on   run the build between attempts",
+    "/model           what the server offers, or /model NAME to choose",
+    "/stats           tokens, context against the model's ceiling, rounds, attempts",
+    "/files           what the last request put in front of the model, and why",
+    "/add NAME...     offer these files too, from the next request",
+    "/drop NAME...    stop offering these",
+    "/new             start a fresh conversation: earlier prompts are not sent",
+    "/sessions        this project's saved sessions, for --resume ID",
+    "",
+    "A prompt that starts with a slash is written //like-this.",
+    "Enter sends; Ctrl-J adds a line without sending; Ctrl-U clears it.",
+    "Ctrl-W deletes a word, Ctrl-K to the end of the line, and Ctrl-Y puts it back.",
+    "Ctrl-A and Ctrl-E go to the ends of the line, Ctrl or Option (Alt) and an arrow by a word.",
+    "Up and Down bring back what was sent, to send again or change first.",
+    "Ctrl-B and Ctrl-F, Page Up and Page Down, or the wheel read back; End returns.",
+    "To select text, hold fn while dragging (or Shift, or Option: it is the terminal's).",
+    "Each prompt carries the ones before it; Escape stops a reply and keeps them.",
+    "Anything else is sent to the model.",
+    "At a write question: y writes it, n leaves it, Escape leaves it and the rest.",
+    0
+};
+
+}
+
+bool is_command(const std::string& line) {
+    // `//` is how a prompt says its first character is a slash. Borrowed from
+    // IRC because it is the convention people already know, and a coding
+    // harness will meet a leading slash the first time someone pastes an
+    // absolute path.
+    return line.size() > 0 && line[0] == '/' &&
+           !(line.size() > 1 && line[1] == '/');
+}
+
+bool same_file(const std::string& root, const std::string& offered,
+               const std::string& typed)
+{
+    if(offered == typed) return true;
+
+    std::string why;
+
+    const std::string a = offerable(root, offered, why);
+
+    return !a.empty() && a == offerable(root, typed, why);
+}
+
+std::string clock_of(std::int64_t microseconds) {
+    const std::time_t at = std::time_t(microseconds / 1000000);
+
+    struct tm when;
+
+    ::localtime_r(&at, &when);
+
+    char text[32];
+
+    std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M", &when);
+
+    return text;
+}
+
+std::string describe(const session::listed& l) {
+    if(!l.error.empty()) return l.id + "  cannot be read: " + l.error;
+
+    std::string first;
+
+    for(const char c : l.first) first += (unsigned char)c < ' ' || c == 0x7f ? ' ' : c;
+
+    const std::string cut = head(first, 60);
+
+    return l.id + "  saved " + clock_of(l.at) + ", " + std::to_string(l.prompts) +
+           " prompt(s): " + cut + (cut == first ? "" : "...");
+}
+
+std::string without_userinfo(const std::string& url) {
+    const std::size_t from = url.find("://");
+
+    if(from == std::string::npos) return url;
+
+    const std::size_t host = from + 3;
+    const std::size_t at = url.substr(0, url.find_first_of("/?#", host)).rfind('@');
+
+    return at == std::string::npos || at < host
+               ? url : url.substr(0, host) + url.substr(at + 1);
+}
+
+void keep(const session::store* store, const options& o, state& s, transcript& t) {
+    if(!store || s.conversation.empty()) return;
+
+    session::saved now;
+
+    now.id = s.session.id;
+    now.at = s.session.at;
+    now.url = without_userinfo(o.url);
+    now.model = s.model;
+    now.format = s.mode_name();
+    now.loop = s.build;
+    now.rounds = s.rounds;
+    now.attempts = s.attempts;
+    now.names = s.names;
+    now.conversation = s.conversation;
+
+    // The conversation only grows until /new, which starts another session,
+    // so its length is whether it has changed.
+    const session::saved& was = s.session;
+
+    if(!was.id.empty() && now.conversation.size() == was.conversation.size() &&
+       now.url == was.url && now.model == was.model && now.format == was.format &&
+       now.loop == was.loop && now.rounds == was.rounds &&
+       now.attempts == was.attempts && now.names == was.names)
+        return;
+
+    try {
+        const std::string left = store->save(now);
+
+        if(!left.empty())
+            t.add(kind::note, "session " + left + " has been saved by another "
+                              "juanaco since, or damaged; this one goes on as " +
+                              now.id);
+
+        s.session = now;
+        s.unsaved = false;
+    }
+    catch(std::exception& e) {
+        if(!s.unsaved)
+            t.add(kind::note, std::string("this session is not being saved: ") + e.what());
+
+        s.unsaved = true;
+    }
+}
+
+void replay(const std::vector<std::vector<ai::message> >& conversation, transcript& t) {
+    for(const std::vector<ai::message>& prompt : conversation) {
+        bool first = true;
+
+        for(const ai::message& m : prompt) {
+            // After the first, a user's turn is a failed build, sent back.
+            if(m.role == "user" && first) t.add(kind::you, m.content);
+            else if(m.role == "user")
+                for(const std::string& l : first_lines(m.content, 12))
+                    t.add(kind::build, l);
+            else if(m.role == "assistant" && !m.content.empty())
+                t.add(kind::model, m.content);
+
+            if(m.role == "user") first = false;
+
+            for(const ai::tool_call& c : m.tool_calls)
+                t.add(kind::tool, c.name + " " + c.arguments);
+        }
+    }
+}
+
+bool command(const std::string& line, state& s, transcript& t,
+             const options& o, const session::store* store)
+{
+    const std::vector<std::string> w = words(line.substr(1));
+
+    if(w.empty()) { t.add(kind::note, "a slash on its own does nothing"); return true; }
+
+    const std::string& c = w[0];
+
+    if(c == "quit" || c == "q") return false;
+
+    if(c == "help" || c == "h") {
+        for(const char** p = HELP; *p; p++) t.add(kind::note, *p);
+
+        return true;
+    }
+
+    if(c == "mode") {
+        if(w.size() == 1) {
+            t.add(kind::note, "edits " + s.mode_name() +
+                              ", build " + (s.build ? "on" : "off") +
+                              ", rounds " + std::to_string(s.rounds) +
+                              ", attempts " + std::to_string(s.attempts) +
+                              (o.stream ? ", streaming" : ", whole replies"));
+
+            return true;
+        }
+
+        if(w[1] == "whole") { s.edits = jcode::format::whole; t.add(kind::note, "edits whole"); return true; }
+        if(w[1] == "hunks") { s.edits = jcode::format::hunks; t.add(kind::note, "edits hunks"); return true; }
+
+        if(w[1] == "build" && w.size() > 2) {
+            s.build = w[2] == "on";
+
+            t.add(kind::note, std::string("build ") + (s.build ? "on" : "off"));
+
+            // The build tool exists only when a command was named, so this
+            // switch has nothing to switch.  Said here rather than silently
+            // doing nothing a request later.
+            if(s.build && o.build.empty())
+                t.add(kind::note, "but no --build was given, so there is "
+                                  "nothing to run");
+
+            return true;
+        }
+
+        if(w[1] == "rounds" && w.size() > 2) {
+            s.rounds = unsigned(std::atoi(w[2].c_str()));
+            t.add(kind::note, "rounds " + std::to_string(s.rounds));
+            return true;
+        }
+
+        if(w[1] == "attempts" && w.size() > 2) {
+            s.attempts = unsigned(std::atoi(w[2].c_str()));
+            t.add(kind::note, "attempts " + std::to_string(s.attempts));
+            return true;
+        }
+
+        t.add(kind::note, "no such mode: " + w[1]);
+
+        return true;
+    }
+
+    if(c == "model") {
+        if(w.size() > 1) {
+            const std::string& want = w[1];
+
+            // **Checked against the list when there is one, and refused when
+            // it is not on it.** A request naming a model the server does not
+            // have is a refusal one prompt later -- or, while #278's
+            // admission half is unbuilt, a load that pages -- and the moment
+            // to say so is now, while the name is still on the screen.
+            if(s.listed) {
+                bool there = false;
+
+                for(const oa::listing& l : s.offered)
+                    if(l.id == want) there = true;
+
+                if(!there) {
+                    t.add(kind::note, "no model called " + want + " at " +
+                                      o.url + " -- /model lists them");
+
+                    return true;
+                }
+            }
+
+            s.model = want;
+
+            // What switching means, said once: the next request goes there,
+            // and nothing already in the transcript is reinterpreted -- there
+            // is no conversation carried between prompts to reinterpret
+            // (#461), and the transcript is a record, not a context.
+            t.add(kind::note, "the next request goes to " + want +
+                              (s.listed ? std::string()
+                                        : " -- not checked: the list did not "
+                                          "come back"));
+
+            return true;
+        }
+
+        // The list as last fetched, now, and a fresh one asked for -- so the
+        // answer is immediate and also not stale for long.
+        if(s.listed) {
+            if(s.offered.empty()) t.add(kind::note, "the server offers no models");
+
+            for(const oa::listing& l : s.offered)
+                t.add(kind::note, std::string(l.id == s.model ? "* " : "  ") +
+                                  l.id +
+                                  (l.context ? "   context " +
+                                                   std::to_string(l.context)
+                                             : std::string("   context ?")));
+
+            if(s.model.empty())
+                t.add(kind::note, "none chosen, so the server picks; "
+                                  "/model NAME to choose");
+        }
+        else if(!s.list_error.empty())
+            t.add(kind::note, "the last attempt to list them failed: " +
+                              s.list_error);
+        else
+            t.add(kind::note, "asking " + o.url + " what it offers");
+
+        s.want_list = true;
+
+        return true;
+    }
+
+    if(c == "stats") {
+        // **Three kinds of nought, and a user staring at one needs told
+        // which.** Nothing sent; sent, but nothing came back counted; or
+        // counted. An earlier version tested a field the counts event always
+        // set, so the second case said nothing and read as the third.
+        if(!s.requests && !s.working) {
+            t.add(kind::note, "nothing has been sent yet");
+
+            return true;
+        }
+
+        t.add(kind::note, std::to_string(s.tokens_in) + " tokens in, " +
+                          std::to_string(s.tokens_out) + " out, across " +
+                          std::to_string(s.requests) + " request(s) in " +
+                          std::to_string(s.total_elapsed) + "s");
+
+        if(!s.counted)
+            t.add(kind::note, "  no token count came back -- the server sent "
+                              "no usage, so these are not zero, only unknown");
+
+        // **The number #437 is about.** A KV cache grows with the
+        // conversation and a load that does not fit succeeds and pages, so
+        // "how full" is the early warning rather than decoration -- and it is
+        // read against the model's ceiling, not this program's budget.
+        const unsigned int top = s.ceiling();
+
+        t.add(kind::note, "  context " + std::to_string(s.context_used) +
+                          " of " + (top ? std::to_string(top)
+                                        : std::string("? -- the server did not "
+                                                      "say")) +
+                          (top && s.context_used
+                               ? " (" + std::to_string(
+                                     (100ull * s.context_used) / top) + "%)"
+                               : std::string()));
+
+        t.add(kind::note, "  files laid out against a budget of " +
+                          std::to_string(s.budget) + " -- see /files");
+
+        t.add(kind::note, "  last request: " +
+                          std::to_string(s.rounds_used) + " of " +
+                          std::to_string(s.rounds) + " rounds, " +
+                          std::to_string(s.attempts_used) + " of " +
+                          std::to_string(s.attempts) + " attempts, " +
+                          std::to_string(s.last_elapsed) + "s");
+
+        return true;
+    }
+
+    if(c == "add" || c == "drop") {
+        // **Between prompts, and said so during one** (#494): the request in
+        // flight was laid out when it was sent, from the list as it was then.
+        const std::string later = s.working ? "; from the next request" : "";
+
+        if(w.size() == 1) {
+            t.add(kind::note, c == "add"
+                                  ? "/add names the files to offer, under " + o.root
+                                  : "/drop names the files to stop offering; "
+                                    "/files lists them");
+
+            return true;
+        }
+
+        for(std::size_t i = 1; i < w.size(); i++) {
+            const std::string& typed = w[i];
+
+            std::vector<std::string>::iterator there = s.names.begin();
+
+            while(there != s.names.end() && !same_file(o.root, *there, typed))
+                ++there;
+
+            if(c == "drop") {
+                if(there == s.names.end())
+                    t.add(kind::note, "not offered: " + typed);
+                else {
+                    t.add(kind::note, "dropped " + *there + later);
+
+                    s.names.erase(there);
+                }
+
+                continue;
+            }
+
+            if(there != s.names.end()) {
+                t.add(kind::note, "already offered: " + *there);
+
+                continue;
+            }
+
+            std::string why;
+
+            const std::string name = offerable(o.root, typed, why);
+
+            if(name.empty()) {
+                t.add(kind::note, "cannot add " + typed + ": " + why);
+
+                continue;
+            }
+
+            jcode::source src;
+
+            read_file(o.root, name, src);
+
+            s.names.push_back(name);
+
+            t.add(kind::note, "added " + name + ", about " +
+                              std::to_string(jcode::estimate_tokens(src.content)) +
+                              " tokens" + later);
+        }
+
+        return true;
+    }
+
+    if(c == "files") {
+        // **What the model actually saw**, which is the question you most
+        // want answered when it edits the wrong thing -- and which lay_out()
+        // always decided and nothing showed after its one line scrolled away.
+        if(!s.laid_out) {
+            if(s.names.empty())
+                t.add(kind::note, "no files are offered; /add offers one");
+            else {
+                t.add(kind::note, std::to_string(s.names.size()) +
+                                  " file(s) offered under " + o.root +
+                                  "; nothing laid out until a request goes out:");
+
+                for(const std::string& n : s.names) t.add(kind::note, "  " + n);
+            }
+
+            return true;
+        }
+
+        t.add(kind::note, "the last request put " +
+                          std::to_string(s.sent.size()) + " file(s) in front "
+                          "of the model, about " + std::to_string(s.estimate) +
+                          " tokens against a budget of " +
+                          std::to_string(s.budget) + ":");
+
+        for(const std::string& n : s.sent) t.add(kind::note, "  sent  " + n);
+
+        if(!s.instructed.empty())
+            t.add(kind::note, "  and the project's instructions, from " +
+                              s.instructed);
+
+        // Each with its reason, which lay_out() records for exactly this --
+        // "the same policy as every other guess".
+        for(const std::string& d : s.dropped)
+            t.add(kind::note, "  left out  " + d);
+
+        if(s.dropped.empty())
+            t.add(kind::note, "  nothing was left out");
+
+        // And the conversation, which competes with the files for the same
+        // budget and loses to them by design (#461).
+        if(s.carried || s.forgotten)
+            t.add(kind::note, "  carried " + std::to_string(s.carried) +
+                              " earlier prompt(s), about " +
+                              std::to_string(s.carried_cost) + " tokens" +
+                              (s.forgotten ? "; the " + std::to_string(s.forgotten) +
+                                                 " oldest did not fit"
+                                           : std::string()));
+
+        return true;
+    }
+
+    if(c == "new") {
+        // Not while a reply is coming: its turns would arrive after the
+        // conversation was emptied and start the new one off.
+        if(s.working) {
+            t.add(kind::note, "a reply is still coming -- wait for it, or "
+                              "Escape it, and then /new");
+
+            return true;
+        }
+
+        const std::size_t had = s.conversation.size();
+
+        s.conversation.clear();
+
+        t.add(kind::note, "a fresh conversation: the " + std::to_string(had) +
+                          " earlier prompt(s) will not be sent; the files are "
+                          "read afresh either way");
+
+        if(!s.session.id.empty())
+            t.add(kind::note, "the one before is saved as " + s.session.id);
+
+        s.session = session::saved();
+
+        return true;
+    }
+
+    if(c == "sessions") {
+        if(!store) {
+            t.add(kind::note, "sessions are not being saved");
+
+            return true;
+        }
+
+        const std::vector<session::listed> all = store->list();
+
+        if(all.empty())
+            t.add(kind::note, "no sessions saved for this project yet");
+
+        for(const session::listed& l : all)
+            t.add(kind::note, describe(l) +
+                              (l.id == s.session.id ? "  (this one)" : ""));
+
+        return true;
+    }
+
+    t.add(kind::note, "no such command: /" + c + " -- try /help");
+
+    return true;
+}
+
+}
+}
+}

@@ -1,0 +1,604 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ */
+
+#include <jlib/apps/harness/worker.hh>
+
+#include <jlib/net/http.hh>
+#include <jlib/util/URL.hh>
+
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+
+namespace jlib {
+namespace apps {
+namespace juanaco {
+
+namespace http = net::http;
+
+job compose(const options& o, const state& s, const std::string& request) {
+    job j;
+
+    j.url = o.url;
+    // The model chosen *now*, which `/model` changes -- not `o.model`, which
+    // is only where the choice starts. Reading `o` here is how `/model NAME`
+    // was cosmetic from phase 2 until #450.
+    j.model = s.model;
+    j.root = o.root;
+
+    j.instructions = o.instructions;
+    j.instructions_named = o.instructions_named;
+    j.key = o.key;
+
+    // **`/mode build on` with no --build has nothing to turn on.** The build
+    // tool is registered only when a command was named (see jcode::toolbox),
+    // so the two have to agree here rather than in the builder.
+    j.build = s.build ? o.build : std::string();
+
+    j.context = o.context;
+    j.tokens = o.tokens;
+    j.timeout = o.timeout;
+
+    j.rounds = s.rounds;
+    j.attempts = s.attempts;
+
+    j.yes = o.yes;
+    j.stream = o.stream;
+    j.shape = s.edits;
+
+    j.request = request;
+    j.names = s.names;
+    j.earlier = s.conversation;
+
+    return j;
+}
+
+bool read_file(const std::string& root, const std::string& name,
+               jcode::source& into)
+{
+    std::ifstream in(root + "/" + name, std::ios::binary);
+
+    if(!in) return false;
+
+    std::ostringstream all;
+
+    all << in.rdbuf();
+
+    into.name = name;
+    into.content = all.str();
+
+    return true;
+}
+
+bool find_instructions(const std::string& root, bool named,
+                       const std::string& name, jcode::source& into)
+{
+    if(named) return name.empty() || read_file(root, name, into);
+
+    for(const char* n : { "AGENTS.md", "CLAUDE.md" })
+        if(read_file(root, n, into)) return true;
+
+    return true;
+}
+
+std::vector<std::string> first_lines(const std::string& text, std::size_t most) {
+    std::vector<std::string> out;
+
+    std::istringstream in(text);
+    std::string line;
+
+    while(out.size() < most && std::getline(in, line)) out.push_back(line);
+
+    return out;
+}
+
+void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
+    const auto say = [&r](kind k, const std::string& text) {
+        event e;
+
+        e.k = k;
+        e.text = text;
+
+        r.emit(e);
+    };
+
+    std::vector<jcode::source> files;
+
+    for(const std::string& n : j.names) {
+        jcode::source src;
+
+        if(read_file(j.root, n, src)) files.push_back(src);
+        else say(kind::note, "cannot read " + j.root + "/" + n);
+    }
+
+    const std::vector<jcode::tool> tools = jcode::toolbox(j.root, j.build);
+
+    // Read again for every request, as the files are, so an edit to them
+    // applies to the next prompt (#492).
+    jcode::source rules;
+
+    if(!find_instructions(j.root, j.instructions_named, j.instructions, rules))
+        say(kind::note, "cannot read the instructions " + j.root + "/" +
+                        j.instructions);
+
+    const jcode::plan plan =
+        jcode::lay_out(j.request, files, j.context, tools, j.shape, rules);
+
+    for(const std::string& d : plan.dropped) say(kind::note, "left out " + d);
+
+    // **The conversation so far, in what the files left of the budget**
+    // (#461). Files first: a model answering from a stale memory of a file
+    // is worse than one that has forgotten what it was told before. See
+    // jcode::fit() for why a prompt goes whole or not at all.
+    std::size_t forgotten = 0, carried_cost = 0;
+
+    const std::vector<ai::message> earlier =
+        jcode::fit(j.earlier,
+                   j.context > plan.estimate ? j.context - plan.estimate : 0,
+                   forgotten, carried_cost);
+
+    if(forgotten)
+        say(kind::note, "left out the " + std::to_string(forgotten) +
+                        " oldest earlier prompt(s): no room for them after "
+                        "the files");
+
+    // **What the model will actually see, for /files.** lay_out() decides it
+    // and records why, and none of that was visible after the one line
+    // above scrolled away -- which is the question you most want answered
+    // when a model edits the wrong thing.
+    {
+        event e;
+
+        e.n = news::layout;
+        e.sent = plan.sent;
+        e.dropped = plan.dropped;
+        e.instructed = plan.instructed;
+        e.estimate = plan.estimate;
+        e.carried = j.earlier.size() - forgotten;
+        e.forgotten = forgotten;
+        e.carried_cost = carried_cost;
+
+        r.emit(e);
+    }
+
+    unsigned int rounds = 0;
+
+    say(kind::note, std::to_string(plan.sent.size()) + " of " +
+                    std::to_string(files.size()) + " file(s), about " +
+                    std::to_string(plan.estimate) + " tokens of " +
+                    std::to_string(j.context) +
+                    (j.earlier.size() > forgotten
+                         ? ", and " + std::to_string(j.earlier.size() - forgotten) +
+                               " earlier prompt(s), about " +
+                               std::to_string(carried_cost) + " more"
+                         : std::string()));
+
+    const util::URL base(j.url);
+    const util::URL target(j.url + "/chat/completions");
+
+    http::options net;
+
+    net.timeout = j.timeout;
+
+    // A whole file of source, and the protocol's envelope round it.  The
+    // 1 MiB default is sized for a token endpoint's reply.
+    net.max_body = 32 << 20;
+
+    // **Made once, outside the lambda.** A harness that opens a connection
+    // per call is #221, and this one would do it once a round.
+    std::unique_ptr<http::connection> conn;
+
+    std::size_t prompt_tokens = 0;
+    bool first = true;
+
+    const jcode::exchange once =
+        [&](const std::vector<ai::message>& turns,
+            const std::string& declared) -> oa::answer
+    {
+        // The one place cancellation can land, which is between rounds and
+        // not inside one; see worker.hh.
+        if(!r.wanted()) throw std::runtime_error("nobody is listening");
+
+        oa::request req;
+
+        req.model = j.model;
+        req.stream = j.stream;
+
+        // The protocol's own answer to a stream having no usage block (#450),
+        // and the only way the context number below is ever non-zero on the
+        // default path. jserve sends it only because this asks.
+        req.include_usage = j.stream;
+
+        rounds++;
+        req.max_tokens = j.tokens;
+        req.tools = declared;
+        req.messages = turns;
+
+        if(!conn) conn.reset(new http::connection(base, net));
+
+        util::http::fields send;
+
+        send.add("Content-Type", "application/json");
+
+        if(!j.key.empty()) send.add("Authorization", "Bearer " + j.key);
+
+        oa::answer a;
+
+        if(j.stream) {
+            // **The signature never changes, and that is the point.**
+            // `jcode::exchange` returns a complete `answer`, which reads like
+            // a prohibition on token-by-token rendering and is not one: the
+            // chunks are pushed to the UI as a side effect on the way past
+            // and the assembled answer is still what comes back. So
+            // `converse` and every test of it are untouched.
+            oa::event_reader events;
+
+            std::string got;
+
+            // The last progress passed on, so only a change is.
+            std::size_t said_done = 0, said_total = 0;
+
+            // Kept for the failure path only. With a sink the Response comes
+            // back with **no body in it** -- deliberately, says net::http, a
+            // caller that said it would not hold the whole thing -- so a
+            // refusal's `error.message` would otherwise be lost and the user
+            // would get a bare status line. Bounded, because it exists to be
+            // read by a person.
+            std::string raw;
+
+            bool gave_up = false;
+
+            const util::http::Response res = conn->request(
+                "POST", target, send, req.str(),
+                [&](std::string_view piece) {
+                    if(raw.size() < 8192) raw.append(piece);
+
+                    // **Where Escape lands.** Returning false abandons the
+                    // body, which closes the socket -- and a closed socket is
+                    // what jserve notices, in `peer_gone()` between tokens
+                    // and since #402 during prefill as well. So this frees
+                    // the server's model rather than merely stopping the
+                    // listening.
+                    if(!r.wanted()) { gave_up = true; return false; }
+
+                    for(const std::string& one : events.feed(std::string(piece)))
+                    {
+                        try {
+                            const oa::delta d = oa::delta::parse(one);
+
+                            got += d.content;
+
+                            // The usage chunk, which carries nothing else.
+                            if(d.has_usage) {
+                                a.prompt_tokens = d.prompt_tokens;
+                                a.completion_tokens = d.completion_tokens;
+                            }
+
+                            if(!d.content.empty()) {
+                                event e;
+
+                                e.n = news::token;
+                                e.k = kind::model;
+                                e.text = d.content;
+
+                                r.emit(e);
+                            }
+
+                            // Pieces, put back together by index: whole
+                            // from jserve, in fragments from a server that
+                            // streams as OpenAI does (#499).
+                            oa::gather(a.calls, d.calls);
+                        }
+                        catch(std::exception& e) {
+                            say(kind::note, std::string("a chunk that did not "
+                                                        "parse: ") + e.what());
+                        }
+                    }
+
+                    // **And how far prefill has got, when the server says**
+                    // (#451) -- only when it moved, so a stream of tokens is
+                    // not also a stream of identical progress events.
+                    std::size_t done = 0, total = 0;
+
+                    if(events.prefill(done, total) &&
+                       (done != said_done || total != said_total)) {
+                        said_done = done;
+                        said_total = total;
+
+                        event e;
+
+                        e.n = news::reading;
+                        e.done = done;
+                        e.total = total;
+
+                        r.emit(e);
+                    }
+
+                    return true;
+                });
+
+            {
+                event e;
+
+                e.n = news::sealed;
+
+                r.emit(e);
+            }
+
+            if(gave_up) throw std::runtime_error("cancelled");
+
+            if(!res.ok()) {
+                oa::failure f;
+
+                throw std::runtime_error(
+                    "the server refused: " +
+                    (oa::failure::parse(raw, f) ? f.message : res.reason()));
+            }
+
+            // **A stream that ended without [DONE] may be short**, which is
+            // #256's hazard arriving from the other side: a whole-file reply
+            // cut off mid-fence is a corrupted file, and parse() refuses an
+            // unclosed block for exactly that reason. Said rather than
+            // guessed at.
+            if(!events.done())
+                say(kind::note, "the stream ended without [DONE], so the "
+                                "reply may be short");
+
+            a.content = got;
+        }
+        else {
+            const util::http::Response res =
+                conn->request("POST", target, send, req.str());
+
+            if(!res.ok()) {
+                oa::failure f;
+
+                // Thrown rather than returned: converse turns it into an
+                // ending that says the far end refused, which is a different
+                // outcome from the model having had nothing to say.
+                throw std::runtime_error(
+                    "the server refused: " +
+                    (oa::failure::parse(res.body(), f) ? f.message
+                                                       : res.reason()));
+            }
+
+            a = oa::answer::parse(res.body());
+
+            if(!a.content.empty()) say(kind::model, a.content);
+        }
+
+        // The first reply is the one the estimate was made against.
+        if(first) { prompt_tokens = a.prompt_tokens; first = false; }
+
+        // **This exchange's numbers, which absorb() adds**, rather than a
+        // running total it would overwrite. The running total was what this
+        // sent until #450, and absorb() assigned it -- so a session's tokens
+        // went back to this request's at every new prompt.
+        event e;
+
+        e.n = news::counts;
+        e.tokens_in = a.prompt_tokens;
+        e.tokens_out = a.completion_tokens;
+        e.has_usage = a.prompt_tokens || a.completion_tokens;
+
+        // What this exchange occupied, not the session's total: the context
+        // is a window the next request has to fit in, and a running sum of
+        // every turn ever sent is not a thing that can overflow it.
+        e.context_used = a.prompt_tokens + a.completion_tokens;
+
+        r.emit(e);
+
+        return a;
+    };
+
+    // **The policy is jcode::deliver's, and only the voice is here** -- the
+    // same function jcode calls, so the two cannot disagree about which edits
+    // are asked about, in what order, or what reaches the disk. #449 asked
+    // for jcode_main's flow to be copied exactly; the copy this file took in
+    // #447 had already drifted from it, which is the argument for sharing
+    // rather than copying.
+    const jcode::teller tell = [&](const std::string& line) {
+        say(kind::edit, line);
+    };
+
+    jcode::asker ask;
+
+    if(!j.yes)
+        ask = [&](const jcode::result& d) {
+            event e;
+
+            e.n = news::ask;
+            // With what it touches (#464): `write openai.cc? lines 964-989
+            // of 1074` says which part of the file is about to change, where
+            // `write openai.cc?` alone was answered yes in front of a reply
+            // about to turn 1074 lines into 22.
+            e.text = std::string(d.what == jcode::outcome::created ? "create"
+                                                                   : "write") +
+                     " " + d.name + "? " + jcode::extent(d) +
+                     // And which reply it came from, when not the last (#469).
+                     (jcode::origin(d).empty() ? std::string()
+                                               : ", " + jcode::origin(d));
+
+            r.emit(e);
+
+            return confirm.wait();
+        };
+
+    // What reached the disk, across every attempt: remember() says which of
+    // the edits in this prompt's replies were written.
+    std::vector<std::string> written;
+
+    const jcode::writer put = [&](const jcode::reply& parsed) -> bool {
+        return jcode::deliver(parsed, j.root, tell, ask, false, &written);
+    };
+
+    // **Without a build command there is nothing to iterate against**, so one
+    // attempt is the whole of it: the builder reports success and the loop
+    // stops having written once.
+    const jcode::builder check = [&]() -> jcode::built {
+        jcode::built b;
+
+        if(j.build.empty()) { b.passed = true; return b; }
+
+        for(const jcode::tool& t : tools) {
+            if(t.name != "build") continue;
+
+            b.output = t.run("{}");
+            b.passed = b.output.compare(0, 7, "exit 0\n") == 0;
+
+            for(const std::string& l : first_lines(b.output, 12))
+                say(kind::build, l);
+        }
+
+        return b;
+    };
+
+    // System, then the conversation so far, then this prompt's files and
+    // request -- so the files as they are now sit next to the question about
+    // them, and the turns alternate the way every chat template expects.
+    std::vector<ai::message> opening;
+
+    opening.push_back({ plan.turns.front().first, plan.turns.front().second });
+
+    opening.insert(opening.end(), earlier.begin(), earlier.end());
+
+    for(std::size_t k = 1; k < plan.turns.size(); k++)
+        opening.push_back({ plan.turns[k].first, plan.turns[k].second });
+
+    const jcode::attempts done =
+        jcode::until_built(opening, tools, once, put, check, plan.sent,
+                           j.attempts, j.rounds);
+
+    // **This prompt, for the next one** (#461): from its own user turn on,
+    // the earlier ones being already kept. Only when the model answered at
+    // least once -- a question with no reply would sit in front of the next
+    // one as a second question, and the transcript already shows it.
+    if(done.turns.size() >= opening.size()) {
+        const std::vector<ai::message> mine(
+            done.turns.begin() + std::ptrdiff_t(opening.size() - 1),
+            done.turns.end());
+
+        bool answered = false;
+
+        for(const ai::message& m : mine)
+            if(m.role == "assistant") answered = true;
+
+        if(answered) {
+            event e;
+
+            e.n = news::remember;
+            e.turns = jcode::remember(mine, j.request, written, plan.sent);
+
+            r.emit(e);
+        }
+    }
+
+    {
+        event e;
+
+        e.n = news::tally;
+        e.rounds = rounds;
+        e.attempts = done.made;
+
+        r.emit(e);
+    }
+
+    for(const jcode::ran& c : done.calls)
+        say(kind::tool, c.name +
+                        (c.arguments.empty() ? std::string()
+                                             : " " + c.arguments) +
+                        (c.known ? (c.failed.empty() ? "" : " -- failed: ")
+                                 : " -- no such tool") +
+                        c.failed);
+
+    // What the guess was worth, said out loud -- from the first exchange,
+    // which is the one the estimate was made against.
+    const std::string drift =
+        jcode::estimate_drift(plan.estimate, prompt_tokens);
+
+    if(!drift.empty()) say(kind::note, drift);
+
+    // **A cancel the user asked for is not a failure, and must not be
+    // spelled like one.** `converse` turns the sink's refusal into
+    // `ending::failed` and `until_built` wraps that again, so the honest
+    // machinery produces "the conversation failed -- failed: cancelled" --
+    // which says the harness broke when in fact it did as it was told, and
+    // says "failed" twice while doing it.
+    if(confirm.abandoned()) {
+        say(kind::note, "stopped at the confirm -- every edit not yet agreed "
+                        "to was left alone");
+    }
+    else if(!r.wanted()) {
+        // **What is kept, exactly** (#461): the transcript keeps everything
+        // that arrived; the conversation keeps every round the model
+        // finished, and not the one cut off.
+        say(kind::note, "cancelled -- the reply so far is kept here, and the "
+                        "next prompt carries every round that finished");
+    }
+    else if(done.why == jcode::settled::built) {
+        if(!j.build.empty()) say(kind::note, "and `" + j.build + "` passes");
+    }
+    else {
+        say(kind::note, std::string(jcode::spell(done.why)) +
+                        (done.detail.empty() ? std::string()
+                                             : " -- " + done.detail));
+
+        // The build's last word, which is why the attempts stopped and what
+        // a person needs in order to decide what to do next.
+        if(!done.last.empty() && done.why != jcode::settled::nothing)
+            for(const std::string& l : first_lines(done.last, 12))
+                say(kind::build, l);
+    }
+}
+
+void list_models(sys::relay<event>& r, const std::string& url,
+                 const std::string& key, double timeout)
+{
+    event e;
+
+    e.n = news::models;
+
+    try {
+        http::options net;
+
+        net.timeout = timeout;
+
+        util::http::fields send;
+
+        if(!key.empty()) send.add("Authorization", "Bearer " + key);
+
+        const util::http::Response res =
+            http::get(util::URL(url + "/models"), send, net);
+
+        if(!res.ok())
+            e.text = "the server answered " + std::to_string(res.status()) +
+                     " " + res.reason();
+        else
+            e.offered = oa::listing::parse(res.body());
+    }
+    catch(std::exception& x) { e.text = x.what(); }
+
+    r.emit(e);
+}
+
+}
+}
+}

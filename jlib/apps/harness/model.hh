@@ -1,0 +1,468 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ */
+
+#ifndef JLIB_APPS_HARNESS_MODEL_HH
+#define JLIB_APPS_HARNESS_MODEL_HH
+
+/**
+ * What juanaco is made of, apart from what it does: the transcript, the state
+ * of the session, what it was started with, and what the worker has to say.
+ */
+
+#include <jlib/apps/harness/jcode.hh>
+#include <jlib/apps/harness/session.hh>
+
+#include <jlib/ai/openai.hh>
+
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace jlib {
+namespace apps {
+namespace juanaco {
+
+namespace oa = ai::openai;
+
+/** What a transcript entry is, which decides how it is drawn. */
+enum class kind {
+    you,        ///< what was typed
+    model,      ///< what came back
+    tool,       ///< a tool call the model asked for
+    build,      ///< output from the build
+    edit,       ///< an edit applied, refused or left alone
+    note        ///< juanaco talking about itself
+};
+
+struct entry {
+    kind k = kind::note;
+    std::string text;
+};
+
+/**
+ * The conversation, as text rather than as pixels.
+ *
+ * Rendering happens in `screen`, from this. Keeping both would be two places
+ * to be wrong about what was said.
+ */
+class transcript {
+public:
+    /** A finished line.  Closes whatever extend() had open. */
+    void add(kind k, const std::string& text) {
+        entry e;
+
+        e.k = k;
+        e.text = text;
+
+        m_entries.push_back(e);
+
+        m_open = false;
+    }
+
+    /**
+     * Append to the entry being streamed, starting one if there is none.
+     *
+     * **Why a reply is one entry and not one per token.** The transcript is
+     * re-wrapped from text on every draw, so a reply arriving in fragments
+     * has to accumulate into a single string or the wrapping is wrong --
+     * sixty entries of four characters each wrap to sixty rows. Appending
+     * also means a resize mid-reply re-flows what has arrived so far, which
+     * is the whole reason the transcript is text (#446).
+     */
+    void extend(kind k, const std::string& text) {
+        if(m_open && !m_entries.empty() && m_entries.back().k == k) {
+            m_entries.back().text += text;
+
+            return;
+        }
+
+        add(k, text);
+
+        m_open = true;
+    }
+
+    /**
+     * Nothing more will be appended to the last entry.
+     *
+     * Needed because two replies in a row -- two rounds of a tool loop --
+     * would otherwise run together into one entry, there being no other
+     * event between them.
+     */
+    void seal() { m_open = false; }
+
+    const std::vector<entry>& entries() const { return m_entries; }
+
+private:
+    std::vector<entry> m_entries;
+
+    /** Whether the last entry is still being written to. */
+    bool m_open = false;
+};
+
+/** What the top line says, and what `/mode` changes. */
+struct state {
+    /**
+     * What the top line says: the prompt being worked on, or the last one
+     * that was. `--task` puts something else there and it stays (`titled`).
+     */
+    std::string task = "(no task yet)";
+    bool titled = false;
+
+    /**
+     * The model chosen, or empty for whatever the server picks.
+     *
+     * **This is what the next request asks for**, which it was not until
+     * #450: `/model NAME` set a field the header drew from, and every
+     * request was built from the command line's `--model` -- so choosing a
+     * model changed the top line and nothing else, since phase 2. compose()
+     * reads this now.
+     */
+    std::string model;
+
+    /** What the server lists, and the most context each takes (#450). */
+    std::vector<oa::listing> offered;
+
+    /** Whether `offered` came back from the server at all. */
+    bool listed = false;
+
+    /** Why it did not, when it did not. */
+    std::string list_error;
+
+    /** Set by `/model` to ask main() for a fresh list; see list_models(). */
+    bool want_list = false;
+
+    std::string model_name() const {
+        return model.empty() ? std::string("(server's default)") : model;
+    }
+
+    /**
+     * The most context the model in use takes; 0 when that is not known.
+     *
+     * **Not guessed for the server's default when several are offered.**
+     * jserve uses the first it was given, but nothing in the protocol says
+     * so, and a ceiling taken from the wrong model is worse than "?" -- it is
+     * the number #437's warning would be read against.
+     */
+    unsigned int ceiling() const {
+        if(model.empty())
+            return offered.size() == 1 ? offered[0].context : 0;
+
+        for(const oa::listing& l : offered)
+            if(l.id == model) return l.context;
+
+        return 0;
+    }
+
+    /**
+     * Which shape to ask the model to answer in.
+     *
+     * **`hunks`, measured** (#480), and back to where it started. With the
+     * build loop on, tools/edit-formats found hunks 9 of 10 correct in under
+     * two minutes a case and whole files six to ten minutes a case, which
+     * `/mode build on` multiplies by its retries. It matches jcode's default,
+     * which changed in the same branch. `/mode whole` is a command away.
+     *
+     * **In between it was `whole`, as a workaround.** #447 pointed juanaco at
+     * a real jserve, and the `hunks` default failed on the first trivial
+     * edit: Qwen2.5-Coder-7B answered with `path/to/hello.cc` -- the prompt's
+     * own example prefix pasted back -- and the edit was refused, because
+     * `hunks_in` took the line before the marker raw and cleaned nothing.
+     * #457 ran those names through `clean()`, and #465 made the prompt show
+     * the real file, which left the choice to be measured rather than made
+     * on the way past; #348 is why both formats exist.
+     */
+    jcode::format edits = jcode::format::hunks;
+
+    bool build = false;
+    unsigned int rounds = 8;
+    unsigned int attempts = 3;
+
+    // Counters for /stats and the status line, totalled across every
+    // exchange of the session. Zero until something has been sent, which is
+    // a different fact from zero because nothing was counted -- see /stats,
+    // which says which it is.
+    unsigned long long tokens_in = 0;
+    unsigned long long tokens_out = 0;
+
+    /** What the last exchange occupied: its prompt and its reply. */
+    unsigned int context_used = 0;
+
+    /** Whether any exchange has reported its usage. */
+    bool counted = false;
+
+    /** The budget lay_out() fits files into; `--context`, not the ceiling. */
+    unsigned int budget = 8192;
+
+    /**
+     * The files offered now: the command line's, then whatever `/add` and
+     * `/drop` made of them (#494). A request is laid out from this as it was
+     * when the request was sent.
+     */
+    std::vector<std::string> names;
+
+    // The last request's layout, for /files: what went in, what was left out
+    // and why, and what the estimator made of it.
+    std::vector<std::string> sent;
+    std::vector<std::string> dropped;
+    std::string instructed;   ///< the instructions' name, if they went (#492)
+    std::size_t estimate = 0;
+    bool laid_out = false;
+
+    /**
+     * Every earlier prompt of this conversation, oldest first, each as
+     * jcode::remember() left it (#461). Owned by the UI thread, like the rest
+     * of `state`; a job takes a copy, and the turns it adds come back as
+     * news::remember. `/new` empties it.
+     */
+    std::vector<std::vector<ai::message> > conversation;
+
+    /**
+     * This session as it was last saved or loaded (#503), and with no id
+     * until it has been. `/new` empties it, so that what comes next is saved
+     * as a session of its own and this one stays as it was.
+     */
+    session::saved session;
+
+    /** Whether the last save failed, so that it is said once and not after
+     *  every prompt. */
+    bool unsaved = false;
+
+    // What the last request carried of it, for /files.
+    std::size_t carried = 0;
+    std::size_t forgotten = 0;
+    std::size_t carried_cost = 0;
+
+    // The last request's consumption, for /stats, against `rounds` and
+    // `attempts` above, which are the bounds.
+    unsigned int rounds_used = 0;
+    unsigned int attempts_used = 0;
+
+    // Seconds, for /stats: the last request, and every request together.
+    long last_elapsed = 0;
+    long total_elapsed = 0;
+    unsigned int requests = 0;
+
+    /** Whether a request is in flight.  Owned by the UI thread. */
+    bool working = false;
+
+    /**
+     * Whether anything has come back yet for the request in flight.
+     *
+     * **Not "whether the server is prefilling", which this side cannot
+     * guess.** #451 measured 30.13 seconds between a 4096-token request and
+     * its first token, about 93% of the whole wait, and from here that is
+     * indistinguishable from a server that has died. So the status line says
+     * `waiting` unless the server says how far it has got -- jserve does,
+     * since #451, and then it is `reading N of M`; see prefill_done. Never a
+     * guess dressed as a fact.
+     */
+    bool streaming = false;
+
+    /**
+     * How far the server says prefill has got (#451), when it says: jserve
+     * sends `: prefill DONE TOTAL` between chunks, and that turns `waiting`
+     * into something true -- `reading 2048 of 4096`. Zero `total` when
+     * nothing has been said, which is every server but jserve and every
+     * prompt too short to be chunked.
+     */
+    std::size_t prefill_done = 0;
+    std::size_t prefill_total = 0;
+
+    /** Seconds the request in flight has taken, for the status line. */
+    long elapsed = 0;
+
+    /** Set when Escape has been pressed and the worker has not stopped yet. */
+    bool cancelling = false;
+
+    /**
+     * The write question on screen, or empty when there is none.
+     *
+     * **Held here, in what draw() draws from, and that is the resize
+     * guarantee.** A dialog painted once and then left to the terminal would
+     * be erased by the first KEY_RESIZE, which repaints from state; the
+     * worker would still be blocked waiting for an answer to a question
+     * nobody can see any more. Kept in state, it is redrawn with everything
+     * else.
+     */
+    std::string question;
+
+    std::string mode_name() const {
+        return edits == jcode::format::whole ? "whole" : "hunks";
+    }
+};
+
+/**
+ * What the program was started with, as opposed to what was typed into it.
+ *
+ * The split from `state` is the split between a flag and a command: a URL is
+ * decided once, and the edit format is something `/mode` changes between one
+ * request and the next.
+ */
+struct options {
+    std::string url = "http://127.0.0.1:8080/v1";
+    std::string model;
+    std::string root = ".";
+
+    /**
+     * The context to lay out against, in tokens.
+     *
+     * **Told, not asked**, for the reason jcode's own options record: nothing
+     * in the OpenAI protocol says how big a model's context is, and
+     * `/v1/models` answers names.
+     */
+    std::size_t context = 8192;
+
+    unsigned int tokens = 0;        ///< max_tokens; 0 leaves it to the server
+
+    /**
+     * Seconds to wait for a reply.  Ten minutes, not thirty seconds.
+     *
+     * jcode measured this: the first request against a freshly loaded 7B
+     * model failed at 30.050 seconds -- `net::http`'s default, to the
+     * millisecond -- because a cold model compiles its kernels before it
+     * answers. **An inference server is quiet precisely while it is
+     * working**, so the usual HTTP reasoning is inverted here.
+     *
+     * It is also why the worker exists at all. A UI that blocked for this
+     * long would be indistinguishable from one that had crashed.
+     */
+    double timeout = 600;
+
+    /** The build command, split on whitespace.  Empty means none at all. */
+    std::string build;
+
+    /**
+     * Whether to ask for the reply as it is written.
+     *
+     * On, because the whole of phase 4 is that a coding reply is long enough
+     * that watching it arrive is the difference between a harness and a
+     * wait. `--no-stream` keeps the other path reachable, which matters
+     * because it is the only one the protocol gives a usage block to -- see
+     * the drift line, which is blank without it.
+     */
+    bool stream = true;
+
+    bool yes = false;
+
+    /**
+     * Whether to use colour, where the terminal has it (#507). `NO_COLOR` is
+     * the default's to obey and a setting's to overrule, which is how
+     * no-color.org asks for it.
+     */
+    bool color = !std::getenv("NO_COLOR") || !*std::getenv("NO_COLOR");
+
+    /** Whether the wheel scrolls the transcript; see ui::key() for what that
+     *  costs. */
+    bool mouse = true;
+
+    /** The files put in front of the model, named on the command line. */
+    std::vector<std::string> names;
+
+    /**
+     * The project's instructions (#492): with none named, `AGENTS.md` and
+     * then `CLAUDE.md` under the root; named, exactly that file, and named
+     * empty, none at all. See find_instructions().
+     */
+    std::string instructions;
+    bool instructions_named = false;
+
+    /**
+     * The program that prints the key (#497), split on whitespace and run
+     * with no shell, once, before curses -- and the key it printed, which is
+     * held here and nowhere else. See read_key() for why a command and not a
+     * variable.
+     */
+    std::string key_command;
+    std::string key;
+
+    /** `--resume` (#503), and the id after it if there was one; without, it
+     *  is the session saved last. */
+    bool resume = false;
+    std::string resume_id;
+};
+
+/**
+ * One thing the worker has to say.
+ *
+ * ## One stream rather than a channel per sort of news
+ *
+ * The order *is* the information: the reply, then what it cost, then what was
+ * written, is a different story from any other arrangement of those three
+ * facts. Two relays would have no order between them and reconstructing one
+ * at the far end means timestamps nobody wants.
+ *
+ * So `news` discriminates a payload rather than selecting a pipe. `say` is
+ * prose and `k` decides which row it becomes; `counts` is the one event that
+ * is not a line of text.
+ */
+enum class news {
+    say,       ///< a finished line, tagged by `k`
+    token,     ///< a fragment, appended to the entry being streamed
+    sealed,    ///< nothing more belongs to that entry
+    counts,    ///< the numbers, for the status line and /stats
+    ask,       ///< a write question; the worker is now blocked on the answer
+    layout,    ///< what lay_out() decided, for /files
+    tally,     ///< rounds and attempts consumed, at the end of a request
+    models,    ///< what the server lists, or why it would not
+    remember,  ///< this prompt's turns, for the next one (#461)
+    reading    ///< how far the server says prefill has got (#451)
+};
+
+struct event {
+    news n = news::say;
+
+    kind k = kind::note;
+    std::string text;
+
+    // news::counts
+    unsigned long long tokens_in = 0;
+    unsigned long long tokens_out = 0;
+    unsigned int context_used = 0;
+    bool has_usage = false;
+
+    // news::layout
+    std::vector<std::string> sent;
+    std::vector<std::string> dropped;
+    std::string instructed;
+    std::size_t estimate = 0;
+    std::size_t carried = 0;
+    std::size_t forgotten = 0;
+    std::size_t carried_cost = 0;
+
+    // news::remember
+    std::vector<ai::message> turns;
+
+    // news::reading
+    std::size_t done = 0;
+    std::size_t total = 0;
+
+    // news::tally
+    unsigned int rounds = 0;
+    unsigned int attempts = 0;
+
+    // news::models -- `text` carries the error when there is one
+    std::vector<oa::listing> offered;
+};
+
+}
+}
+}
+
+#endif // JLIB_APPS_HARNESS_MODEL_HH

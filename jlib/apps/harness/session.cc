@@ -18,7 +18,7 @@
  *
  */
 
-#include <jlib/apps/session.hh>
+#include <jlib/apps/harness/session.hh>
 
 #include <jlib/ai/openai.hh>
 #include <jlib/util/json.hh>
