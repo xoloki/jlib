@@ -228,7 +228,12 @@ private:
 
 /** What the top line says, and what `/mode` changes. */
 struct state {
+    /**
+     * What the top line says: the prompt being worked on, or the last one
+     * that was. `--task` puts something else there and it stays (`titled`).
+     */
     std::string task = "(no task yet)";
+    bool titled = false;
 
     /**
      * The model chosen, or empty for whatever the server picks.
@@ -1601,7 +1606,8 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
  */
 class ui {
 public:
-    enum tone { plain = 0, you_tone, note_tone, tool_tone, build_tone, code_tone, head_tone };
+    enum tone { plain = 0, you_tone, note_tone, tool_tone, build_tone, code_tone, head_tone,
+                ask_tone };
 
     /**
      * What key() gives for the wheel, up and down: past anything curses
@@ -1664,12 +1670,24 @@ public:
 
             // -1 is the terminal's own colour, so the transcript reads as
             // whatever the user chose rather than as this program's opinion.
-            init_pair(you_tone, COLOR_CYAN, -1);
-            init_pair(note_tone, COLOR_YELLOW, -1);
-            init_pair(tool_tone, COLOR_MAGENTA, -1);
-            init_pair(build_tone, COLOR_GREEN, -1);
-            init_pair(code_tone, COLOR_CYAN, -1);
-            init_pair(head_tone, COLOR_BLACK, COLOR_WHITE);
+            // The bright half of the terminal's own palette where there is one
+            // (#517): the dim half is where yellow is brown. A theme still
+            // decides what each looks like. A terminal of eight has only the
+            // dim, and asking it for bold instead would be the bold that is
+            // Markdown's.
+            const int bright = COLORS >= 16 ? 8 : 0;
+
+            init_pair(you_tone, short(COLOR_CYAN + bright), -1);
+            init_pair(tool_tone, short(COLOR_MAGENTA + bright), -1);
+            init_pair(build_tone, short(COLOR_GREEN + bright), -1);
+            init_pair(code_tone, short(COLOR_CYAN + bright), -1);
+            init_pair(head_tone, short(COLOR_RED + bright), -1);
+            init_pair(ask_tone, short(COLOR_YELLOW + bright), -1);
+
+            // Notes are most of the screen and say the least, so grey: one
+            // that reads on black and on white, or the palette's own, or
+            // yellow where there is no grey at all.
+            init_pair(note_tone, COLORS >= 256 ? 245 : bright ? 8 : COLOR_YELLOW, -1);
 
             m_colour = true;
         }
@@ -1782,6 +1800,35 @@ public:
         else m_back = false;
     }
 
+    /**
+     * Move `caret` up a row of the prompt, or down one, to the same column or
+     * the end of a shorter row. False when there is no row that way.
+     *
+     * Rows as they are on the screen, not lines as they were typed, or a
+     * paragraph would be one key from top to bottom.
+     */
+    bool move_row(const std::string& prompt, std::size_t& caret, bool up) const {
+        const std::vector<prompt_row> rows = rows_of(prompt);
+
+        const std::size_t r = row_at(rows, caret);
+
+        if(up ? r == 0 : r + 1 == rows.size()) return false;
+
+        const prompt_row& to = rows[up ? r - 1 : r + 1];
+
+        const std::string text = prompt.substr(to.from, to.to - to.from);
+        const std::string kept = head(text, column_at(prompt, rows[r], caret));
+
+        caret = to.from + kept.size();
+
+        // The end of a row broken for width is the start of the next, so the
+        // last place on it is before the space it was broken at.
+        if(row_at(rows, caret) != (up ? r - 1 : r + 1))
+            caret = to.from + head(text, chars_in(text, text.size()) - 1).size();
+
+        return true;
+    }
+
     /** Back to the end, and to following what arrives. */
     void follow() { m_back = false; }
 
@@ -1806,8 +1853,7 @@ public:
     void draw(const transcript& t, const state& s, const std::string& prompt,
               std::size_t caret)
     {
-        const int prompt_lines = lines_in(prompt);
-        const int prompt_rows = prompt_lines > 5 ? 5 : prompt_lines;
+        const int prompt_rows = int(std::min(rows_of(prompt).size(), std::size_t(5)));
 
         // header, rule, [transcript], rule, prompt, status
         int view = m_rows - 4 - prompt_rows;
@@ -1875,8 +1921,7 @@ public:
             caret_x = show_question(s.question, prow, prompt_rows);
         }
         else {
-            caret_y = show_prompt(prompt, caret, prow, prompt_rows);
-            caret_x = int(caret_col(prompt, caret)) + 2;
+            show_prompt(prompt, caret, prow, prompt_rows, caret_y, caret_x);
         }
 
         status(s);
@@ -1892,33 +1937,20 @@ public:
     }
 
 private:
-    static int lines_in(const std::string& s) {
-        int n = 1;
-
-        for(char c : s) if(c == '\n') n++;
-
-        return n;
-    }
-
     void header(const state& s) {
-        if(m_colour) attron(COLOR_PAIR(head_tone));
+        const std::size_t room = std::size_t(m_cols > 2 ? m_cols - 2 : 1);
 
-        // The whole width, so the bar reads as a bar rather than as text that
-        // happens to be inverted.
-        std::string bar = " " + s.task;
+        // One line of it, whatever it was typed as.
+        std::string task;
 
-        const std::string right = s.model_name() + "  " + s.mode_name() +
-            (s.build ? "  build" : "") + " ";
+        for(const char c : s.task) task += (unsigned char)c < ' ' ? ' ' : c;
 
-        while(int(bar.size()) + int(right.size()) < m_cols) bar += " ";
+        if(chars_in(task, task.size()) > room)
+            task = head(task, room > 3 ? room - 3 : room) + (room > 3 ? "..." : "");
 
-        bar += right;
-
-        if(int(bar.size()) > m_cols) bar = bar.substr(0, std::size_t(m_cols));
-
-        mvaddstr(0, 0, bar.c_str());
-
-        if(m_colour) attroff(COLOR_PAIR(head_tone));
+        attrset(A_BOLD | (m_colour ? COLOR_PAIR(head_tone) : 0));
+        mvaddstr(0, 1, task.c_str());
+        attrset(A_NORMAL);
     }
 
     /**
@@ -2118,24 +2150,72 @@ private:
         return out;
     }
 
-    /** Which line of the prompt the caret is on, counted from its start. */
-    static int caret_line(const std::string& prompt, std::size_t caret) {
-        int cl = 0;
+    /** A row of the prompt, as where it starts and ends in it. */
+    struct prompt_row {
+        std::size_t from;
+        std::size_t to;
+    };
 
-        for(std::size_t i = 0; i < caret && i < prompt.size(); i++)
-            if(prompt[i] == '\n') cl++;
+    /** How many characters of the prompt a row holds: less the `> `, and a
+     *  column for the caret to be past the last of them in. */
+    std::size_t prompt_width() const { return std::size_t(m_cols > 3 ? m_cols - 3 : 1); }
 
-        return cl;
+    /**
+     * The prompt as rows (#516), broken between words where it can be.
+     *
+     * Nothing is dropped at a break, as it is in the transcript, because this
+     * is being typed and the caret has to have somewhere to be. The spaces
+     * stay at the end of the row they follow, past its edge if need be.
+     */
+    std::vector<prompt_row> rows_of(const std::string& prompt) const {
+        const std::size_t width = prompt_width();
+
+        std::vector<prompt_row> out;
+
+        for(std::size_t from = 0;;) {
+            const std::size_t nl = prompt.find('\n', from);
+            const std::size_t end = nl == std::string::npos ? prompt.size() : nl;
+
+            for(;;) {
+                const std::string rest = prompt.substr(from, end - from);
+                const std::size_t fits = head(rest, width).size();
+
+                // What is left fits, or is only spaces past the edge.
+                if(rest.find_first_not_of(' ', fits) == std::string::npos) break;
+
+                const std::size_t space = rest.rfind(' ', fits);
+                const std::size_t first = rest.find_first_not_of(' ');
+
+                const std::size_t take = space != std::string::npos && first < space
+                                             ? rest.find_first_not_of(' ', space) : fits;
+
+                out.push_back({ from, from + take });
+
+                from += take;
+            }
+
+            out.push_back({ from, end });
+
+            if(nl == std::string::npos) return out;
+
+            from = nl + 1;
+        }
     }
 
-    /** The caret's column, in characters rather than bytes. */
-    static std::size_t caret_col(const std::string& prompt, std::size_t caret) {
-        std::size_t line_start = 0;
+    /** Which of them the caret is on: at a break it is on the later. */
+    static std::size_t row_at(const std::vector<prompt_row>& rows, std::size_t caret) {
+        std::size_t r = 0;
 
-        for(std::size_t i = 0; i < caret && i < prompt.size(); i++)
-            if(prompt[i] == '\n') line_start = i + 1;
+        while(r + 1 < rows.size() && rows[r + 1].from <= caret) r++;
 
-        return chars_in(prompt.substr(line_start), caret - line_start);
+        return r;
+    }
+
+    /** The caret's column in its row, in characters rather than bytes. */
+    std::size_t column_at(const std::string& prompt, const prompt_row& row,
+                          std::size_t caret) const
+    {
+        return std::min(chars_in(prompt.substr(row.from), caret - row.from), prompt_width());
     }
 
     /**
@@ -2154,11 +2234,12 @@ private:
         const std::string keys = "   [y] yes   [n] no   [Esc] stop asking";
         const std::string line = "? " + q;
 
-        if(m_colour) attron(COLOR_PAIR(head_tone));
+        // The one line that waits for somebody.
+        attrset(A_BOLD | (m_colour ? COLOR_PAIR(ask_tone) : 0));
 
         mvaddstr(row, 0, head(line, std::size_t(m_cols > 1 ? m_cols - 1 : 1)).c_str());
 
-        if(m_colour) attroff(COLOR_PAIR(head_tone));
+        attrset(A_NORMAL);
 
         const int at = int(chars_in(line, line.size()));
 
@@ -2167,39 +2248,30 @@ private:
         return at < m_cols ? at : m_cols - 1;
     }
 
-    /** Draws the prompt and returns the screen row the caret belongs on. */
-    int show_prompt(const std::string& prompt, std::size_t caret,
-                    int row, int rows)
+    /**
+     * Draws the prompt, and puts the row and column the caret belongs at in
+     * `y` and `x`.
+     */
+    void show_prompt(const std::string& prompt, std::size_t caret,
+                     int row, int height, int& y, int& x)
     {
-        const int cl = caret_line(prompt, caret);
+        const std::vector<prompt_row> rows = rows_of(prompt);
 
-        std::vector<std::string> ls;
+        const int at = int(row_at(rows, caret));
+        const int first = at >= height ? at - height + 1 : 0;
 
-        std::size_t from = 0;
-
-        for(;;) {
-            const std::size_t nl = prompt.find('\n', from);
-
-            ls.push_back(prompt.substr(from, nl == std::string::npos
-                                             ? std::string::npos : nl - from));
-
-            if(nl == std::string::npos) break;
-
-            from = nl + 1;
-        }
-
-        const int first = cl >= rows ? cl - rows + 1 : 0;
-
-        for(int i = 0; i < rows; i++) {
-            const std::size_t at = std::size_t(first + i);
-
-            const std::string text = at < ls.size() ? ls[at] : "";
+        for(int i = 0; i < height; i++) {
+            const std::size_t r = std::size_t(first + i);
 
             mvaddstr(row + i, 0, (i == 0 ? "> " : "  "));
-            addstr(head(text, std::size_t(m_cols - 3)).c_str());
+
+            if(r < rows.size())
+                addstr(head(prompt.substr(rows[r].from, rows[r].to - rows[r].from),
+                            prompt_width()).c_str());
         }
 
-        return row + (cl - first);
+        y = row + (at - first);
+        x = int(column_at(prompt, rows[std::size_t(at)], caret)) + 2;
     }
 
     void status(const state& s) {
@@ -2211,13 +2283,16 @@ private:
         // ceiling nobody reported is "?", not a number from somewhere else.
         const unsigned int top = s.ceiling();
 
-        std::snprintf(buf, sizeof(buf),
-                      " %llu in / %llu out   ctx %u/%s   rounds %u   attempts %u",
+        std::snprintf(buf, sizeof(buf), " %llu in / %llu out   ctx %u/%s",
                       s.tokens_in, s.tokens_out, s.context_used,
-                      top ? std::to_string(top).c_str() : "?",
-                      s.rounds, s.attempts);
+                      top ? std::to_string(top).c_str() : "?");
 
-        std::string line = buf;
+        const std::string counts = buf;
+
+        const std::string bounds = "   rounds " + std::to_string(s.rounds) +
+                                   "   attempts " + std::to_string(s.attempts);
+
+        std::string line;
 
         // **Whether a request is in flight belongs on screen, and so does
         // how long it has been.** A harness that looks identical while
@@ -2250,7 +2325,35 @@ private:
             line += std::to_string(s.elapsed) + "s";
         }
 
-        if(int(line.size()) > m_cols) line = line.substr(0, std::size_t(m_cols));
+        // **What it is being asked with, on the right** (#517), where there
+        // was nothing, so that the top line is the prompt's. When both do not
+        // fit, the bounds go first, being what `/mode` says, then how, and
+        // then with what.
+        const std::string how = "  " + s.mode_name() + (s.build ? "  build" : "");
+
+        const std::string choices[][2] = {
+            { counts + bounds + line, s.model_name() + how },
+            { counts + line, s.model_name() + how },
+            { counts + line, s.model_name() },
+            { counts + line, "" }
+        };
+
+        const std::size_t width = std::size_t(m_cols > 1 ? m_cols - 1 : 1);
+
+        for(const std::string (&c)[2] : choices) {
+            const std::size_t left = chars_in(c[0], c[0].size());
+            const std::size_t right = chars_in(c[1], c[1].size());
+
+            line = c[0];
+
+            if(left + 3 + right > width) continue;
+
+            line += std::string(width - left - right, ' ') + c[1];
+
+            break;
+        }
+
+        line = head(line, width);
 
         if(m_colour) attron(COLOR_PAIR(note_tone));
 
@@ -2403,41 +2506,6 @@ private:
     std::vector<std::string> m_lines = std::vector<std::string>(1);
     std::size_t m_at = 0;
 };
-
-/**
- * Move `caret` up a line of the prompt, or down one, to the same column or
- * the end of a shorter line. False when there is no line that way.
- */
-bool move_line(const std::string& prompt, std::size_t& caret, bool up) {
-    const std::size_t npos = std::string::npos;
-
-    // Where the caret's line starts, and the one it is going to.
-    const std::size_t nl = caret ? prompt.rfind('\n', caret - 1) : npos;
-    const std::size_t here = nl == npos ? 0 : nl + 1;
-
-    std::size_t there;
-
-    if(up) {
-        if(!here) return false;
-
-        const std::size_t before = here > 1 ? prompt.rfind('\n', here - 2) : npos;
-
-        there = before == npos ? 0 : before + 1;
-    }
-    else {
-        const std::size_t after = prompt.find('\n', caret);
-
-        if(after == npos) return false;
-
-        there = after + 1;
-    }
-
-    const std::string line = prompt.substr(there, prompt.find('\n', there) - there);
-
-    caret = there + head(line, chars_in(prompt.substr(here), caret - here)).size();
-
-    return true;
-}
 
 /** When, to the minute, as the clock on this machine has it. */
 std::string clock_of(std::int64_t microseconds) {
@@ -3307,7 +3375,7 @@ int main(int argc, char** argv) {
 
         // Not settings: the root is what picks the config's sections, and
         // the task and the files are what this one session is about.
-        else if(a == "--task" && has_next)    s.task = argv[++i];
+        else if(a == "--task" && has_next)  { s.task = argv[++i]; s.titled = true; }
         else if(a == "--root" && has_next)    o.root = argv[++i];
 
         // The next argument is its id only if it looks like one, so that a
@@ -3524,9 +3592,8 @@ int main(int argc, char** argv) {
         t.add(kind::note, "resuming session " + s.session.id + ", saved " +
                           clock_of(s.session.at));
 
-        if(!s.conversation.empty() && s.task == "(no task yet)" &&
-           !s.conversation[0].empty())
-            s.task = s.conversation[0][0].content;
+        if(!s.conversation.empty() && !s.titled && !s.conversation.back().empty())
+            s.task = s.conversation.back()[0].content;
 
         replay(s.conversation, t);
     }
@@ -3804,7 +3871,7 @@ int main(int argc, char** argv) {
 
                 t.add(kind::you, text);
 
-                if(s.task == "(no task yet)") s.task = text;
+                if(!s.titled) s.task = text;
 
                 worker.reset(new sys::relay<event>());
 
@@ -3883,13 +3950,13 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        // **Up and Down move within a prompt of several lines first** (#514),
-        // and go to what was sent before only from its first line or past its
+        // **Up and Down move within a prompt of several rows first** (#514),
+        // and go to what was sent before only from its first row or past its
         // last, or a paragraph could not be edited without losing the place.
         if(c == KEY_UP || c == KEY_DOWN) {
             const bool up = c == KEY_UP;
 
-            if(!move_line(prompt, caret, up) &&
+            if(!sc.move_row(prompt, caret, up) &&
                (up ? history.back(prompt) : history.forward(prompt)))
                 caret = prompt.size();
 

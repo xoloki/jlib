@@ -258,7 +258,8 @@ int main() {
 
         v.feed(ESC + "[3;1H" + ESC + "[38;5;1mred" + ESC + "[m");
 
-        ok("  and a 256-colour number is not taken for bold", v.style("red") == "plain");
+        ok("  and a 256-colour number is a colour, and not taken for bold",
+           v.style("red") == "38;5;1", v.style("red"));
     }
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures

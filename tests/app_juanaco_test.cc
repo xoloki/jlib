@@ -314,8 +314,8 @@ int main() {
 
         // `hunks` by default since #480 measured why; see state::edits.
         ok("  and the mode, hunks by default",
-           shown(p).row(0).find("hunks") != std::string::npos,
-           shown(p).row(0));
+           shown(p).row(STATUS_ROW).find("hunks") != std::string::npos,
+           shown(p).row(STATUS_ROW));
 
         // Ctrl-J adds a line rather than submitting. On a screen this is
         // simply two rows: the entry's first line carries "> " and its
@@ -371,8 +371,8 @@ int main() {
 
             ok("  /mode hunks is acknowledged", v.shows("edits hunks"));
 
-            ok("  and the header follows it",
-               v.row(0).find("hunks") != std::string::npos, v.row(0));
+            ok("  and the status line follows it",
+               v.row(STATUS_ROW).find("hunks") != std::string::npos, v.row(STATUS_ROW));
         }
 
         p.send("/mode build on\r");
@@ -382,8 +382,8 @@ int main() {
         {
             const tests::vt v = shown(p);
 
-            ok("  build can be turned on, and the header says so",
-               v.row(0).find("build") != std::string::npos, v.row(0));
+            ok("  build can be turned on, and the status line says so",
+               v.row(STATUS_ROW).find("build") != std::string::npos, v.row(STATUS_ROW));
 
             // A switch with nothing behind it has to say so at the moment it
             // is thrown, not one request later when nothing ran.
@@ -1042,7 +1042,7 @@ int main() {
                v.shows("-- resuming session " + id) && v.shows("> the first question") &&
                    v.shows("The first answer."), v.dump());
 
-            ok("  under the task it began with", v.find("the first question") == 0);
+            ok("  under the last thing asked", v.find("the first question") == 0);
 
             ok("  and does not bring back --yes", v.shows("every write is asked about first"),
                v.dump());
@@ -1082,6 +1082,9 @@ int main() {
             std::unique_ptr<tests::pty> p =
                 start({ "--url", url, "--resume", id, "--rounds", "2", "--model", "flagged",
                         "./hello.cc", "third.cc" });
+
+            ok("a session of several prompts comes back under the last",
+               shown(*p).row(0) == " the second question", shown(*p).row(0));
 
             ok("a flag beats the session",
                says(*p, "/mode", "edits whole, build off, rounds 2"), shown(*p).dump());
@@ -1733,6 +1736,316 @@ int main() {
         }
 
         ::setenv("XDG_DATA_HOME", (home.path + "/data").c_str(), 1);
+    }
+
+    {
+        // **A prompt wider than the screen** (#516), typed and read back off
+        // the rows it is drawn on, with the caret where the text is.
+        std::cout << "\na prompt wider than the screen (#516):\n";
+
+        tests::tree tr;
+
+        const std::string UP = "\x1bOA", DOWN = "\x1bOB", LEFT = "\x1bOD";
+
+        // What a row holds, less its "> " and the column for the caret.
+        const std::size_t width = std::size_t(COLS - 3);
+
+        const auto run = [](char c, std::size_t n) { return std::string(n, c); };
+
+        sc.content = "Nothing to change.";
+
+        tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes", "--instructions", "" },
+                     ROWS, COLS);
+
+        until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+        // Keys, and the screen when it has stopped changing.
+        const auto after = [&p](const std::string& keys) {
+            p.send(keys);
+
+            std::string was;
+
+            for(int i = 0; i < 30; i++) {
+                p.settle(0.1);
+
+                const std::string now = shown(p).dump();
+
+                if(now == was && i > 1) break;
+
+                was = now;
+            }
+
+            return shown(p);
+        };
+
+        const auto caret = [](const tests::vt& v, int row, std::size_t col) {
+            return v.cursor_row() == row && v.cursor_col() == int(col);
+        };
+
+        const auto where = [](const tests::vt& v) {
+            return std::to_string(v.cursor_row()) + "," + std::to_string(v.cursor_col()) +
+                   "\n" + v.dump();
+        };
+
+        const tests::vt full = after(run('a', width - 5) + " bbbb");
+
+        ok("a line that just fits is one row, with the caret past its end",
+           full.row(PROMPT_ROW) == "> " + run('a', width - 5) + " bbbb" &&
+               caret(full, PROMPT_ROW, width + 2), where(full));
+
+        const tests::vt two = after("b");
+
+        ok("  one more and the word goes down whole, and the caret with it",
+           two.row(PROMPT_ROW - 1) == "> " + run('a', width - 5) &&
+               two.row(PROMPT_ROW) == "  bbbbb" && caret(two, PROMPT_ROW, 7), where(two));
+
+        // Before the first b, which is after the break as well as before it.
+        const tests::vt broken = after(LEFT + LEFT + LEFT + LEFT + LEFT);
+
+        ok("  and at the break it is on the row below", caret(broken, PROMPT_ROW, 2),
+           where(broken));
+
+        // From past the end of the row above, which is shorter: to its last
+        // place, before the space, the one after being this row again.
+        const tests::vt above = after("\x15" + run('a', width - 5) + " " + run('b', width) + UP);
+
+        ok("Up from beyond the end of a wrapped row goes to its end",
+           caret(above, PROMPT_ROW - 1, width - 5 + 2), where(above));
+
+        const tests::vt spaces = after(DOWN + "\x15" + run('a', width) + "   ");
+
+        ok("  spaces past the edge wait there for a word",
+           spaces.row(PROMPT_ROW) == "> " + run('a', width) &&
+               caret(spaces, PROMPT_ROW, width + 2), where(spaces));
+
+        const tests::vt word = after("w");
+
+        ok("  which starts the next row",
+           word.row(PROMPT_ROW) == "  w" && caret(word, PROMPT_ROW, 3), where(word));
+
+        const tests::vt solid = after("\x15" + run('z', width + 10));
+
+        ok("a word no row can hold is cut where it falls",
+           solid.row(PROMPT_ROW - 1) == "> " + run('z', width) &&
+               solid.row(PROMPT_ROW) == "  " + run('z', 10) && caret(solid, PROMPT_ROW, 12),
+           where(solid));
+
+        // Eight rows' worth of words that say which row they are on.
+        std::string all;
+
+        for(int i = 1; i <= 8; i++)
+            all += "row" + std::to_string(i) + run('.', width - 5) + (i < 8 ? " " : "");
+
+        const tests::vt eight = after("\x15" + all);
+
+        ok("past five rows, it keeps the caret's in view",
+           eight.row(PROMPT_ROW).find("  row8") == 0 && eight.row(PROMPT_ROW - 4).find("> row4") == 0 &&
+               eight.row(PROMPT_ROW - 5).find("qqq") == 0 && eight.cursor_row() == PROMPT_ROW,
+           where(eight));
+
+        // From the end of the eighth: up two, which is a row at a time.
+        const tests::vt up = after(LEFT + LEFT + LEFT + UP + UP + "X");
+
+        const std::string sixth = "row6" + run('.', width - 8) + "X...";
+
+        ok("Up goes up a row in the same column, not to the start or what was sent before",
+           up.row(PROMPT_ROW) == "  " + sixth, where(up));
+
+        const tests::vt top = after(UP + UP + UP + UP + UP + "Y");
+
+        const std::string first = "row1" + run('.', width - 7) + "Y..";
+
+        ok("  as far as the first, which it brings into view",
+           top.row(PROMPT_ROW - 4) == "> " + first && top.cursor_row() == PROMPT_ROW - 4,
+           where(top));
+
+        // Sent whole, however it was drawn, and to one row again.
+        const int n = sc.requests + 1;
+
+        p.send("\r");
+
+        until(p, [&sc, n](const tests::vt& v) {
+            return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos;
+        }, 20.0);
+
+        std::string sent = first;
+
+        for(int i = 2; i <= 8; i++)
+            sent += " " + (i == 6 ? sixth : "row" + std::to_string(i) + run('.', width - 5));
+
+        ok("it is sent whole, with nothing added at the breaks",
+           sc.last_body.find(sent) != std::string::npos,
+           sc.last_body.substr(sc.last_body.size() > 1200 ? sc.last_body.size() - 1200 : 0));
+
+        const tests::vt done = shown(p);
+
+        ok("  and the prompt is one row again",
+           done.row(PROMPT_ROW) == ">" && done.row(PROMPT_ROW - 1).find("qqq") == 0, done.dump());
+
+        // The top line is one line of it, and says that it is not all.
+        ok("the top line has as much of it as fits",
+           done.row(0).find(" row1") == 0 && done.row(0).size() == std::size_t(COLS - 1) &&
+               done.row(0).substr(done.row(0).size() - 3) == "...", done.row(0));
+
+        const tests::vt again = after(UP);
+
+        ok("Up brings all of it back, at its end",
+           again.row(PROMPT_ROW).find("  row8") == 0 && again.cursor_row() == PROMPT_ROW,
+           where(again));
+
+        // Wider, it is broken afresh.
+        const int R2 = ROWS + 6, C2 = COLS + 10;
+
+        p.resize(R2, C2);
+
+        const auto bigger = [&]() { tests::vt v(R2, C2); v.feed(p.seen()); return v; };
+
+        for(int i = 0; i < 50 && bigger().row(R2 - 2).find("row8") == std::string::npos; i++)
+            p.settle(0.1);
+
+        const tests::vt wide = bigger();
+
+        ok("a resize wraps it afresh, with the caret at its end",
+           wide.row(R2 - 2).find("row8") == 2 && wide.cursor_row() == R2 - 2 &&
+               wide.cursor_col() == int(wide.row(R2 - 2).size()), where(wide));
+
+        p.send("\x15/quit\r");
+
+        ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
+        // **Colours, where there are more than eight** (#517), and what is
+        // where: the top line is the prompt's and the bottom right what it is
+        // asked with.
+        std::cout << "\nbright colours, and what is on which line (#517):\n";
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "int main() { return 1; }\n");
+
+        const auto start = [&](const std::vector<std::string>& extra, int cols,
+                               const std::string& term) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path,
+                                              "--instructions", "", "hello.cc" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, (unsigned short)cols, term));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto narrow = [](tests::pty& p, int cols) {
+            tests::vt v(ROWS, cols);
+
+            v.feed(p.seen());
+
+            return v;
+        };
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--model", "coder" }, COLS, "xterm-256color");
+
+            sc.content = "Some `snippet`.\n\n" + tests::listing("hello.cc", "int main() { return 0; }\n");
+
+            p->send("the first thing\r");
+
+            until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 20.0);
+
+            const tests::vt v = shown(*p);
+
+            ok("the top line is the prompt, in bright red and with no bar",
+               v.row(0) == " the first thing" && v.style("the first thing") == "bold 91",
+               v.row(0) + " " + v.style("the first thing"));
+
+            ok("notes are grey", v.style("-- asking http") == "38;5;245", v.style("-- asking http"));
+
+            ok("  and the rest the bright ones",
+               v.style("snippet") == "96", v.style("snippet"));
+
+            ok("a write question stands out", v.row(PROMPT_ROW).find("? ") == 0 &&
+               v.style("? ") == "bold 93", v.row(PROMPT_ROW) + " " + v.style("? "));
+
+            p->send("y");
+
+            until(*p, [](const tests::vt& w) {
+                return w.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            const tests::vt w = shown(*p);
+
+            ok("  an edit is bold in bright green", w.style("** written hello.cc") == "bold 92",
+               w.style("** written hello.cc"));
+
+            const std::string bottom = w.row(STATUS_ROW);
+
+            ok("the bottom line has what it is asked with, at its right",
+               bottom.find("rounds 8   attempts 3   idle") != std::string::npos &&
+                   bottom.rfind("coder  hunks") == bottom.size() - 12 &&
+                   bottom.size() == std::size_t(COLS - 1), bottom);
+
+            sc.content = "Nothing.";
+
+            const int n = sc.requests + 1;
+
+            p->send("a second\r");
+
+            until(*p, [&sc, n](const tests::vt& x) {
+                return sc.requests >= n && x.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            ok("the top line follows the prompt", shown(*p).row(0) == " a second", shown(*p).row(0));
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--task", "pinned", "--model", "coder" }, 72, "xterm");
+
+            const int n = sc.requests + 1;
+
+            p->send("anything\r");
+
+            for(int i = 0; i < 100 && (sc.requests < n ||
+                narrow(*p, 72).row(STATUS_ROW).find("idle") == std::string::npos); i++) p->settle(0.1);
+
+            const tests::vt v = narrow(*p, 72);
+
+            ok("--task stays on the top line", v.row(0) == " pinned", v.row(0));
+
+            // Counts first, then the state, then what with, then the bounds.
+            ok("with no room for all of it, the bounds go before the model",
+               v.row(STATUS_ROW).find("rounds") == std::string::npos &&
+                   v.row(STATUS_ROW).find("idle") != std::string::npos &&
+                   v.row(STATUS_ROW).rfind("coder  hunks") == v.row(STATUS_ROW).size() - 12,
+               v.row(STATUS_ROW));
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p =
+                start({ "--model", "a-model-with-a-name-too-long-to-fit" }, 60, "xterm");
+
+            for(int i = 0; i < 20 && narrow(*p, 60).row(STATUS_ROW).empty(); i++) p->settle(0.1);
+
+            const std::string bottom = narrow(*p, 60).row(STATUS_ROW);
+
+            ok("  and the model before the state",
+               bottom.find("a-model") == std::string::npos &&
+                   bottom.find("idle") != std::string::npos, bottom);
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
     }
 
     {
@@ -3544,8 +3857,8 @@ int main() {
            shown(p).shows("no model called nosuch"), shown(p).dump());
 
         ok("  and changes nothing",
-           shown(p).row(0).find("(server's default)") != std::string::npos,
-           shown(p).row(0));
+           shown(p).row(STATUS_ROW).find("(server's default)") != std::string::npos,
+           shown(p).row(STATUS_ROW));
 
         p.send("/model other\r");
 
@@ -3559,8 +3872,8 @@ int main() {
             ok("  choosing one says what that means",
                v.shows("the next request goes to other"), v.dump());
 
-            ok("  the top line names it", v.row(0).find("other") != std::string::npos,
-               v.row(0));
+            ok("  the status line names it",
+               v.row(STATUS_ROW).find("other") != std::string::npos, v.row(STATUS_ROW));
 
             ok("  and the ceiling is that model's",
                v.row(STATUS_ROW).find("/2048") != std::string::npos,
