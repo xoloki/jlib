@@ -34,12 +34,17 @@
 #include <jlib/net/http.hh>
 #include <jlib/net/net.hh>
 
+#include <jlib/sys/listener.hh>
+#include <jlib/sys/sys.hh>
 #include <jlib/util/URL.hh>
 
+#include <chrono>
 #include <cstdio>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace http = jlib::net::http;
 
@@ -602,6 +607,110 @@ static void the_proxy_parameter_is_read_one_way() {
     }
 }
 
+/** How long a request that cannot work took to say so; -1 if it worked. */
+static double gave_up_after(const std::string& url, double timeout) {
+    http::options o;
+    o.timeout = timeout;
+
+    const auto start = std::chrono::steady_clock::now();
+
+    try { http::get(URL(url), http::fields(), o); }
+    catch(std::exception&) {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    }
+
+    return -1;
+}
+
+static void the_timeout_is_for_the_connect_as_well() {
+    std::cout << "\nthe timeout is for the connect as well:\n";
+
+    // Five seconds where one was asked for. A slow machine does not make five
+    // of one, and nothing else ends it sooner: it was thirty before (#498), and
+    // macOS gives up on a full listener by itself after eight.
+    const auto soon = [](double took) { return took >= 0 && took < 5; };
+
+    // Nobody accepts here. The kernel does the handshake for the first few,
+    // so these get as far as waiting for an answer.
+    jlib::sys::listener quiet(0, "127.0.0.1", 64);
+
+    const std::string at = "127.0.0.1:" + std::to_string(quiet.port());
+
+    double took = gave_up_after("https://" + at + "/", 1);
+    ok("a TLS handshake nobody answers", soon(took), std::to_string(took));
+
+    took = gave_up_after("http://example.com/?proxy=" + at, 1);
+    ok("a proxy that says nothing", soon(took), std::to_string(took));
+
+    took = gave_up_after("https://example.com/?proxy=" + at, 1);
+    ok("the same, for https", soon(took), std::to_string(took));
+
+    // And here not even that: with its backlog full, a listener's connections
+    // are not answered at all, which is what a dead host looks like.
+    jlib::sys::listener full(0, "127.0.0.1", 1);
+
+    std::vector<std::unique_ptr<jlib::sys::socketstream> > waiting;
+    bool stuck = false;
+
+    while(!stuck && waiting.size() < 64) {
+        try { waiting.emplace_back(new jlib::sys::socketstream("127.0.0.1", full.port(), 0.5)); }
+        catch(std::exception&) { stuck = true; }
+    }
+
+    ok("a listener can be filled", stuck, std::to_string(waiting.size()) + " connections");
+
+    took = gave_up_after("http://127.0.0.1:" + std::to_string(full.port()) + "/", 1);
+    ok("a host that does not answer", soon(took), std::to_string(took));
+
+    // A long wait for an answer is not a long wait for a connection.
+    const double usual = jlib::sys::get_default_connect_timeout();
+    jlib::sys::set_default_connect_timeout(1);
+
+    took = gave_up_after("http://127.0.0.1:" + std::to_string(full.port()) + "/", 600);
+    ok("which ten minutes for a reply do not make ten minutes", soon(took), std::to_string(took));
+
+    jlib::sys::set_default_connect_timeout(usual);
+}
+
+static void a_url_from_somebody_else() {
+    std::cout << "\na URL from somebody else:\n";
+
+    httpserver::server s([](const httpserver::request&) { return httpserver::reply(200, "OK", "here"); });
+
+    http::options o;
+    o.url_proxy = false;
+
+    // Port 1, where there is no proxy.
+    std::string got;
+    try { got = http::get(URL(s.url("/?proxy=127.0.0.1:1")), http::fields(), o).body(); }
+    catch(std::exception& e) { got = e.what(); }
+
+    ok("does not choose a proxy, if it may not", got == "here", got);
+
+    o.allow = [](const jlib::sys::address& a) { return a.is_public(); };
+
+    const auto why = [&s](const std::string& path, const http::options& with) {
+        try { http::get(URL(s.url(path)), http::fields(), with); }
+        catch(std::exception& e) { return std::string(e.what()); }
+        return std::string();
+    };
+
+    ok("nor an address", why("/", o).find("not allowed") != std::string::npos, why("/", o));
+
+    std::string tls;
+    try { http::get(URL("https://127.0.0.1:" + std::to_string(s.port()) + "/"), http::fields(), o); }
+    catch(std::exception& e) { tls = e.what(); }
+
+    ok("over https either", tls.find("not allowed") != std::string::npos, tls);
+
+    o.url_proxy = true;
+
+    ok("and what a proxy looks up cannot be checked", why("/?proxy=127.0.0.1:1", o).find("proxy") != std::string::npos,
+       why("/?proxy=127.0.0.1:1", o));
+
+    ok("one request in all this", s.requests().size() == 1, std::to_string(s.requests().size()));
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -614,6 +723,8 @@ int main() {
     a_credential_does_not_cross_an_origin();
     over_tls();
     the_proxy_parameter_is_read_one_way();
+    the_timeout_is_for_the_connect_as_well();
+    a_url_from_somebody_else();
 
     // What a green run does not establish.
     //

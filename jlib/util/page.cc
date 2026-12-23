@@ -1968,6 +1968,31 @@ content read(const html::document& page, const css::computed& styles, const opti
     return reader(page, styles, o).all();
 }
 
+content plain(const std::string& text, const std::string& language) {
+    std::string out;
+
+    for(std::size_t at = 0; at < text.size(); ) {
+        const char32_t c = utf8_decode(text, at);
+
+        if(!unwanted(c)) utf8_append(out, c);
+    }
+
+    while(!out.empty() && out.back() == '\n') out.pop_back();
+
+    content all;
+
+    if(blank(out)) return all;
+
+    block b;
+
+    b.type = kind::code;
+    b.language = language;
+    b.text.push_back({ std::move(out), PLAIN, -1 });
+    all.blocks.push_back(std::move(b));
+
+    return all;
+}
+
 std::vector<line> lines(const content& c, std::size_t width) {
     std::vector<line> out;
 

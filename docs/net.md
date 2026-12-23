@@ -74,6 +74,16 @@ That list is in the header so it stays true. **The way a narrow thing becomes a 
 
 **Reading a response lives in `jlib::util::http`, not here**, and that split is structural rather than stylistic: `sys::basic_proxybuf` has to read the answer to a CONNECT, and `jlib::sys` may not include `jlib::net`. So the message layer sits below both.
 
+## A page, which is more than a response
+
+`web.hh` is what goes on top of that client to read a page: `web::read(url)` follows redirects, fetches the stylesheets, makes it UTF-8 and gives back what `util::page` makes of it. `jynx` is a front end to it, and a program that hands pages to a model would be another.
+
+**The address is somebody else's.** A URL somebody types is one thing, and the ones it leads to are the page's idea. So two rules live here and not in each caller. Once something has come from a public address, a redirect or a stylesheet may not lead to one on this network. And `?proxy=`, which in the rest of `jlib::net` chooses a proxy, means nothing in a URL that a page can write.
+
+**The check is on the address, at the moment of connecting.** `sys::address_check` is asked about each address a name resolves to, by the code about to connect to it. Looking the name up first and then connecting to the name would be two lookups, and whoever answers for the name may answer differently the second time. `web::options::allow` takes the same kind of check for callers with a rule of their own, and `sys::address::is_public()` is the one for a URL that came from a model.
+
+**A refusal is not a page.** Sites that want a browser send a page saying so, some of them with a 200. `page::refused` says that this happened and why, so that nobody reads a bot check as if it were the article. `page::scripts` says a page has next to nothing in it until its scripts run, which jlib does not do.
+
 ## OAuth2, because mail now requires it
 
 Gmail has wanted it since 2022 and Outlook.com has required it for personal accounts since September 2024. A client speaking only LOGIN and AUTH PLAIN cannot reach either.

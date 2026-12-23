@@ -52,7 +52,7 @@ if HAVE_GLFW
 glfw_programs = jglfwhyper jgltorus jhardhyper
 endif
 
-bin_PROGRAMS = jlib-mail jcrypt jm3u jchat jserve jcode jhttpd \
+bin_PROGRAMS = jlib-mail jcrypt jm3u jchat jserve jcode jhttpd jynx \
 	$(alpaca_programs) \
 	$(curve_programs) \
 	$(neural_programs) \
@@ -127,6 +127,9 @@ jhttpd_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
 jcode_SOURCES   = jcode_main.cc harness/jcode.cc
 jcode_CPPFLAGS  = $(AM_CPPFLAGS)
 jcode_LDADD     = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
+
+jynx_SOURCES = jynx.cc
+jynx_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 
 jserve_SOURCES  = jserve.cc
 jserve_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
