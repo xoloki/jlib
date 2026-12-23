@@ -151,6 +151,27 @@ int main() {
            v.cursor_row() == 0 && v.cursor_col() == 0);
     }
 
+    std::cout << "\nsaving the cursor and going back to it (#514):\n";
+
+    {
+        tests::vt v = five();
+
+        // As ncurses scrolls the rows from two to five, from the last of them.
+        v.feed(ESC + "[5;1H" + ESC + "7" + ESC + "[2;5r" + ESC + "8\r\n" + ESC + "[1;6r");
+
+        ok("round setting a region, so that a LF is on its last row and scrolls it",
+           rows(v) == "A C D E . .", rows(v));
+    }
+
+    {
+        tests::vt v(2, 20);
+
+        v.feed("ab" + ESC + "[1m" + ESC + "7" + ESC + "[m" + ESC + "[2;9Hx" + ESC + "8cd");
+
+        ok("  to the column, and in the style it was saved in",
+           v.row(0) == "abcd" && v.style("cd") == "bold", v.row(0) + " " + v.style("cd"));
+    }
+
     std::cout << "\nerasing the display, by its parameter:\n";
 
     {
