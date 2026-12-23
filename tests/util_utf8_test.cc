@@ -216,6 +216,44 @@ static void where_a_fragment_may_be_cut() {
        !utf8_ends_mid_character("caf\xc3\xa9"));
 }
 
+static void a_character_at_a_time() {
+    std::cout << "\ndecoding, and back:\n";
+
+    // Every one there is, so the bounds are met from both sides.
+    bool same = true;
+
+    for(char32_t c = 0; c <= 0x10FFFF && same; c++) {
+        if(c >= 0xD800 && c <= 0xDFFF) continue;
+
+        std::string s;
+        jlib::util::utf8_append(s, c);
+
+        std::size_t at = 0;
+        same = jlib::util::utf8_valid(s) && jlib::util::utf8_decode(s, at) == c && at == s.size();
+
+        if(!same) std::cout << "  .. U+" << std::hex << unsigned(c) << std::dec << "\n";
+    }
+
+    ok("every character survives the round trip", same);
+
+    std::string bad;
+    jlib::util::utf8_append(bad, 0xD800);
+    jlib::util::utf8_append(bad, 0x110000);
+    ok("what is not a character is written as U+FFFD", bad == "\xef\xbf\xbd\xef\xbf\xbd", hex(bad));
+
+    const auto count = [](const std::string& s) {
+        std::size_t at = 0;
+        int n = 0;
+        while(at < s.size()) if(jlib::util::utf8_decode(s, at) == 0xFFFD) n++;
+        return n;
+    };
+
+    // Unicode's own example of how many, from its section on U+FFFD.
+    ok("one for each good beginning",
+       count("a\xf1\x80\x80\xe1\x80\xc2" "b\x80" "c\x80\xbf" "d") == 6,
+       std::to_string(count("a\xf1\x80\x80\xe1\x80\xc2" "b\x80" "c\x80\xbf" "d")));
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -226,6 +264,7 @@ int main() {
     bytes_that_cannot_start_a_character();
     a_lead_byte_that_is_never_finished();
     where_a_fragment_may_be_cut();
+    a_character_at_a_time();
 
     // What a green run does not establish.
     //

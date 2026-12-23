@@ -4,7 +4,7 @@ AM_CPPFLAGS = -I$(top_srcdir) \
 	$(GPGME_CFLAGS) $(GPGERROR_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
 EXTRA_DIST = audio_test.hh certificate.hh mailserver.hh httpserver.hh pty.hh vt.hh \
-             scripted.hh
+             scripted.hh html5lib
 
 JSYS_LA   = $(top_builddir)/jlib/sys/libjsys.la
 JUTIL_LA  = $(top_builddir)/jlib/util/libjutil.la
@@ -153,6 +153,7 @@ TESTS = \
 	util_headers_fold_test \
 	util_headers_angie_test \
 	util_xml_test \
+	util_html_test \
 	util_json_test \
 	util_http_test \
 	util_http_async_test \
@@ -430,6 +431,9 @@ util_abnf_compile_test_LDADD   = $(JUTIL_LA)
 
 util_xml_test_SOURCES = util_xml_test.cc
 util_xml_test_LDADD   = $(JUTIL_LA)
+
+util_html_test_SOURCES = util_html_test.cc
+util_html_test_LDADD   = $(JUTIL_LA) $(JSYS_LA) $(JSONC_LIBS)
 
 x_window_test_SOURCES = x_window_test.cc
 x_window_test_LDADD   = $(JX_LA)

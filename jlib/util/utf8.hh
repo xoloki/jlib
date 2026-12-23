@@ -122,6 +122,22 @@ private:
     std::size_t m_need = 0;
 };
 
+/**
+ * The character at `at`, which moves past it.
+ *
+ * For input that has to be read whatever is in it. A sequence that is not
+ * UTF-8 comes back as U+FFFD, once per *maximal subpart*: the bytes that were
+ * a good beginning go together, and the byte that spoiled them is looked at
+ * again. That is the Encoding Standard's decoder, so a browser and this agree
+ * about how many replacement characters a damaged page has in it.
+ *
+ * @param at must be less than s.size()
+ */
+inline char32_t utf8_decode(std::string_view s, std::size_t& at);
+
+/** Append one character. A surrogate or anything past U+10FFFF is U+FFFD. */
+inline void utf8_append(std::string& out, char32_t c);
+
 inline std::size_t utf8_stream::promised(unsigned char c) {
     if(c < 0x80) return 1;    // ASCII
     if(c < 0xC2) return 0;    // a continuation with no lead, or an overlong two
@@ -305,6 +321,67 @@ inline bool utf8_valid(std::string_view s)
     }
 
     return true;
+}
+
+inline char32_t utf8_decode(std::string_view s, std::size_t& at)
+{
+    const unsigned char c = static_cast<unsigned char>(s[at++]);
+
+    if(c < 0x80) return c;
+
+    const std::size_t len = utf8_stream::promised(c);
+
+    if(len == 0) return 0xFFFD;
+
+    // Only the second byte has bounds of its own: they keep out the overlong
+    // forms, the surrogates, and what is past the end of Unicode.
+    unsigned char lo = 0x80, hi = 0xBF;
+
+    if(c == 0xE0)      lo = 0xA0;
+    else if(c == 0xED) hi = 0x9F;
+    else if(c == 0xF0) lo = 0x90;
+    else if(c == 0xF4) hi = 0x8F;
+
+    char32_t out = c & (0xFF >> (len + 1));
+
+    for(std::size_t k = 1; k < len; k++) {
+        if(at >= s.size()) return 0xFFFD;
+
+        const unsigned char n = static_cast<unsigned char>(s[at]);
+
+        if(n < lo || n > hi) return 0xFFFD;
+
+        out = (out << 6) | (n & 0x3F);
+        lo = 0x80;
+        hi = 0xBF;
+        at++;
+    }
+
+    return out;
+}
+
+inline void utf8_append(std::string& out, char32_t c)
+{
+    if(c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) c = 0xFFFD;
+
+    if(c < 0x80) {
+        out += static_cast<char>(c);
+    }
+    else if(c < 0x800) {
+        out += static_cast<char>(0xC0 | (c >> 6));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+    else if(c < 0x10000) {
+        out += static_cast<char>(0xE0 | (c >> 12));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+    else {
+        out += static_cast<char>(0xF0 | (c >> 18));
+        out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
 }
 
 }
