@@ -671,6 +671,78 @@ int main() {
                             std::to_string(server.port()) + "/v1";
 
     {
+        // **Lines break between words** (#502), checked a whole row at a
+        // time. A row holds COLS - 1 characters, and each line below is built
+        // to that width so that one character either way changes the answer.
+        std::cout << "\nthe transcript breaks lines between words (#502):\n";
+
+        const std::size_t row = std::size_t(COLS - 1);
+
+        tests::tree tr;
+
+        const auto run = [](char c, std::size_t n) { return std::string(n, c); };
+
+        sc.content = run('x', row - 9) + " boundary after\n" +
+                     run('y', row - 9) + " straddles\n" +
+                     "see " + run('z', row + 40) + "\n" +
+                     "        " + run('q', row - 4) + "\n";
+
+        tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes",
+                       "--instructions", "" }, ROWS, COLS);
+
+        until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+        const int n = sc.requests + 1;
+
+        // With its "> " the first word is one character too long for a row,
+        // which leaves a one-letter word to start the next. Then Ctrl-J, and
+        // a second line that starts with one too.
+        p.send(run('k', row - 1) + " " + run('n', row - 1) + "\n" +
+               "a " + run('m', row - 1) + "\r");
+
+        until(p, [&sc, n](const tests::vt& v) {
+            return sc.requests >= n &&
+                   v.row(STATUS_ROW).find("idle") != std::string::npos;
+        }, 20.0);
+
+        const tests::vt v = shown(p);
+
+        // Two whole transcript rows, one straight after the other.
+        const auto rows = [&v](const std::string& a, const std::string& b) {
+            for(int r = FIRST_ROW; r < LAST_ROW; r++)
+                if(v.row(r) == a && v.row(r + 1) == b) return true;
+
+            return false;
+        };
+
+        ok("a word that ends at the edge stays, and the space after it goes",
+           rows(run('x', row - 9) + " boundary", "after"), v.dump());
+
+        ok("  one character longer and it moves down whole",
+           rows(run('y', row - 9), "straddles"), v.dump());
+
+        ok("  a word no row can hold fills the row it starts on",
+           rows("see " + run('z', row - 4), run('z', 44)), v.dump());
+
+        ok("  an indented line does not leave a blank row behind",
+           rows("        " + run('q', row - 8), "qqqq"), v.dump());
+
+        ok("  nor does a tag stand alone on one",
+           rows("> " + run('k', row - 2), "k"), v.dump());
+
+        // The tag is on the first row only: allowed for on a later one, it
+        // would hide a word shorter than it is.
+        ok("  and past the first row a word that short is one again",
+           rows("k", run('n', row - 1)), v.dump());
+
+        ok("  as it is on the next line", rows("a", run('m', row - 1)), v.dump());
+
+        p.send("/quit\r");
+
+        ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
         std::cout << "\na reply from a scripted endpoint, end to end:\n";
 
         tests::tree tr;
