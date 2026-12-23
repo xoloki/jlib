@@ -1408,7 +1408,7 @@ bool media(const tokens& all, part p, const medium& m) {
 // Declarations
 
 /** The properties there are. */
-enum property : std::size_t { DISPLAY, VISIBILITY, COLLAPSE, WRAP, PROPERTIES };
+enum property : std::size_t { DISPLAY, VISIBILITY, COLLAPSE, WRAP, MARKER, PROPERTIES };
 
 /** A value that is not the property's own, kept beside those that are. */
 enum special : int { INHERIT = -1, INITIAL = -2, UNSET = -3, REVERT = -4 };
@@ -1478,13 +1478,23 @@ std::vector<setting> settings(const tokens& all, const construct& c) {
     const std::string name = lower(c.name);
 
     if(!one_of(name, { "display", "visibility", "white-space", "white-space-collapse",
-                       "text-wrap", "text-wrap-mode", "all" }))
+                       "text-wrap", "text-wrap-mode", "list-style", "list-style-type", "all" }))
         return {};
 
     std::vector<std::string> words;
 
     for(std::size_t i = c.before.begin; i < c.before.end; i++) {
         if(all[i].is(kind::whitespace)) continue;
+
+        // A picture for a bullet, or a string.
+        if(name.compare(0, 10, "list-style") == 0 &&
+           (all[i].is(kind::string) || all[i].is(kind::url) ||
+            (all[i].is(kind::function) && lower(all[i].text) != "var"))) {
+            words.push_back(all[i].is(kind::string) ? "\"" : "()");
+            i = past(all, i, c.before.end) - 1;
+            continue;
+        }
+
         if(!all[i].is(kind::ident)) return {};
 
         words.push_back(lower(all[i].text));
@@ -1498,7 +1508,8 @@ std::vector<setting> settings(const tokens& all, const construct& c) {
     else if(name == "visibility") which = { VISIBILITY };
     else if(name == "white-space") which = { COLLAPSE, WRAP };
     else if(name == "white-space-collapse") which = { COLLAPSE };
-    else if(name == "all") which = { DISPLAY, VISIBILITY, COLLAPSE, WRAP };
+    else if(name == "all") which = { DISPLAY, VISIBILITY, COLLAPSE, WRAP, MARKER };
+    else if(name.compare(0, 10, "list-style") == 0) which = { MARKER };
     else which = { WRAP };
 
     if(words.size() == 1) {
@@ -1524,6 +1535,27 @@ std::vector<setting> settings(const tokens& all, const construct& c) {
         const std::optional<display> d = display_named(words);
 
         return d ? std::vector<setting>{ { DISPLAY, int(*d) } } : std::vector<setting>();
+    }
+
+    if(name == "list-style-type")
+        return words.size() == 1 && words[0] != "()"
+            ? std::vector<setting>{ { MARKER, words[0] != "none" } } : std::vector<setting>();
+
+    if(name == "list-style") {
+        // A type, a picture and a place, each at most once and in any order;
+        // `none` may be either of the first two.
+        int none = 0, type = 0, image = 0, place = 0;
+
+        for(const std::string& w : words) {
+            if(w == "none") none++;
+            else if(w == "()") image++;
+            else if(one_of(w, { "inside", "outside" })) place++;
+            else type++;
+        }
+
+        if(type > 1 || image > 1 || place > 1 || none + type + image > 2) return {};
+
+        return { { MARKER, image > 0 || type > 0 || none == 0 } };
     }
 
     if(name == "visibility") {
@@ -1935,6 +1967,18 @@ article, aside, :heading, hgroup, nav, section {
 dir, dd, dl, dt, menu, ol, ul { display: block; }
 li { display: list-item; }
 
+ol { list-style-type: decimal; }
+
+dir, menu, ul {
+  list-style-type: disc;
+}
+:is(dir, menu, ol, ul) :is(dir, menu, ul) {
+  list-style-type: circle;
+}
+:is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) {
+  list-style-type: square;
+}
+
 table { display: table; }
 caption { display: table-caption; }
 colgroup, colgroup[hidden] { display: table-column-group; }
@@ -1965,7 +2009,10 @@ textarea { white-space: pre-wrap; }
 fieldset { display: block; }
 
 details, summary { display: block; }
-details > summary:first-of-type { display: list-item; }
+details > summary:first-of-type {
+  display: list-item;
+  list-style: disclosure-closed inside;
+}
 
 marquee { display: inline-block; }
 
@@ -2133,6 +2180,7 @@ computed styles::of(const html::document& page) const {
             case VISIBILITY: return int(s.visible);
             case COLLAPSE:   return (s.keep_spaces ? SPACES : 0) | (s.keep_newlines ? NEWLINES : 0);
             case WRAP:       return int(s.wrap);
+            case MARKER:     return int(s.marker);
             case PROPERTIES: break;
             }
 
@@ -2175,6 +2223,7 @@ computed styles::of(const html::document& page) const {
         s.keep_spaces = value(COLLAPSE) & SPACES;
         s.keep_newlines = value(COLLAPSE) & NEWLINES;
         s.wrap = value(WRAP) != 0;
+        s.marker = value(MARKER) != 0;
 
         out.emplace(n, s);
     }

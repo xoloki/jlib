@@ -299,6 +299,64 @@ static void the_grammar_itself() {
     }
 }
 
+/** RFC 3986 5.4: the RFC's own table, all of it, and what a page adds. */
+static void references_against_a_base() {
+    std::cout << "\nreferences against a base:\n";
+
+    const std::string base = "http://a/b/c/d;p?q";
+
+    static const char* const TABLE[][2] = {
+        // 5.4.1, normal.
+        { "g:h", "g:h" }, { "g", "http://a/b/c/g" }, { "./g", "http://a/b/c/g" },
+        { "g/", "http://a/b/c/g/" }, { "/g", "http://a/g" }, { "//g", "http://g/" },
+        { "?y", "http://a/b/c/d;p?y" }, { "g?y", "http://a/b/c/g?y" },
+        { "#s", "http://a/b/c/d;p?q#s" }, { "g#s", "http://a/b/c/g#s" },
+        { "g?y#s", "http://a/b/c/g?y#s" }, { ";x", "http://a/b/c/;x" },
+        { "g;x", "http://a/b/c/g;x" }, { "g;x?y#s", "http://a/b/c/g;x?y#s" },
+        { "", "http://a/b/c/d;p?q" }, { ".", "http://a/b/c/" }, { "./", "http://a/b/c/" },
+        { "..", "http://a/b/" }, { "../", "http://a/b/" }, { "../g", "http://a/b/g" },
+        { "../..", "http://a/" }, { "../../", "http://a/" }, { "../../g", "http://a/g" },
+        // 5.4.2, abnormal.
+        { "../../../g", "http://a/g" }, { "../../../../g", "http://a/g" },
+        { "/./g", "http://a/g" }, { "/../g", "http://a/g" }, { "g.", "http://a/b/c/g." },
+        { ".g", "http://a/b/c/.g" }, { "g..", "http://a/b/c/g.." }, { "..g", "http://a/b/c/..g" },
+        { "./../g", "http://a/b/g" }, { "./g/.", "http://a/b/c/g/" },
+        { "g/./h", "http://a/b/c/g/h" }, { "g/../h", "http://a/b/c/h" },
+        { "g;x=1/./y", "http://a/b/c/g;x=1/y" }, { "g;x=1/../y", "http://a/b/c/y" },
+        { "g?y/./x", "http://a/b/c/g?y/./x" }, { "g?y/../x", "http://a/b/c/g?y/../x" },
+        { "g#s/./x", "http://a/b/c/g#s/./x" }, { "g#s/../x", "http://a/b/c/g#s/../x" },
+        { "http:g", "http:g" }
+    };
+
+    int good = 0;
+
+    for(const auto& t : TABLE) {
+        const std::string got = URL::resolve(base, t[0]);
+
+        if(got == t[1]) good++;
+        else ok(t[0], false, got + " and not " + t[1]);
+    }
+
+    // "//g" is http://g there. A page has to be asked for by a path.
+    ok("the RFC's own examples", good == 42, std::to_string(good) + "/42");
+
+    const auto is = [](const std::string& from, const std::string& link, const std::string& want) {
+        const std::string got = URL::resolve(from, link);
+        ok("\"" + link + "\" is " + want, got == want && URL::valid(got), got);
+    };
+
+    is("https://x.org", "a b.html", "https://x.org/a%20b.html");
+    is("https://x.org/d/", " \n page\t.html \n", "https://x.org/d/page.html");
+    is("https://x.org/d/", "caf\xc3\xa9?q=\xc3\xa9", "https://x.org/d/caf%C3%A9?q=%C3%A9");
+    is("https://x.org/d/", "%41%20{}|", "https://x.org/d/%41%20%7B%7D%7C");
+    is("https://x.org/d/", "..\\e?a\\b", "https://x.org/e?a%5Cb");
+    is("https://x.org/d/", "HTTPS://y.org", "https://y.org/");
+    is("https://x.org/d/", "mailto:joe@example.com", "mailto:joe@example.com");
+    is("file:///a/b", "../../c", "file:///c");
+
+    ok("without a base it is left alone", URL::resolve("", "../x") == "../x");
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -311,6 +369,7 @@ int main() {
     round_trip();
     what_it_refuses();
     the_grammar_itself();
+    references_against_a_base();
 
     // What a green run does NOT establish.
     //

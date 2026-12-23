@@ -123,6 +123,9 @@ const VALUES = {
   'white-space-collapse': ['preserve', 'collapse', 'preserve-breaks', 'nope'],
   'text-wrap': ['nowrap', 'wrap', 'balance', 'nowrap stable', 'nope'],
   'text-wrap-mode': ['nowrap', 'wrap'],
+  'list-style': ['none', 'inside', 'none inside', 'square', 'url(x) none', 'none none', 'none square', 'square circle',
+                 'inherit', 'none none none', '"x"', 'initial'],
+  'list-style-type': ['none', 'disc', '"-"', 'none none', 'nope', 'inherit'],
   all: ['unset', 'initial', 'inherit', 'revert', 'nope'],
   color: ['red'],
 };
@@ -130,7 +133,7 @@ const VALUES = {
 function declarations(n) {
   return some(n, () => {
     const p = pick(['display', 'display', 'display', 'visibility', 'visibility', 'white-space', 'white-space',
-                    'white-space-collapse', 'text-wrap', 'text-wrap-mode', 'color', 'color',
+                    'white-space-collapse', 'text-wrap', 'text-wrap-mode', 'color', 'color', 'list-style', 'list-style-type',
                     rnd(4) ? 'display' : 'all']);
     return `${p}:${pick(VALUES[p])}${rnd(6) ? '' : pick(['!important', ' ! IMPORTANT', '!nope'])}`;
   }).join(';');
@@ -215,7 +218,8 @@ await evaluate(`(() => {
   window.which = (d, s) => { try { const e = [...d.querySelectorAll('*')];
     return [...d.querySelectorAll(s)].map(x => e.indexOf(x)); } catch { return null; } };
   window.styles = d => [...d.querySelectorAll('*')].map(e => { const c = d.defaultView.getComputedStyle(e);
-    return [c.display, c.visibility, c.whiteSpaceCollapse, c.textWrapMode].join(' '); });
+    return [c.display, c.visibility, c.whiteSpaceCollapse, c.textWrapMode,
+      c.listStyleType === 'none' && c.listStyleImage === 'none' ? 'unmarked' : 'marked'].join(' '); });
 })()`);
 
 const J = JSON.stringify;

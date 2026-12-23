@@ -21,6 +21,10 @@
 #ifndef JLIB_UTIL_UTF8_HH
 #define JLIB_UTIL_UTF8_HH
 
+#include <jlib/util/utf8_width.hh>
+
+#include <algorithm>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -137,6 +141,18 @@ inline char32_t utf8_decode(std::string_view s, std::size_t& at);
 
 /** Append one character. A surrogate or anything past U+10FFFF is U+FFFD. */
 inline void utf8_append(std::string& out, char32_t c);
+
+/**
+ * How many columns of a terminal a character takes: none, one or two.
+ *
+ * One character at a time, which is how a terminal does it too. So a family
+ * joined out of four people comes to eight columns, and in most terminals
+ * that is what it takes. A control character has no answer, and is given none.
+ */
+inline int utf8_columns(char32_t c);
+
+/** All of a string's. */
+inline std::size_t utf8_columns(std::string_view s);
 
 inline std::size_t utf8_stream::promised(unsigned char c) {
     if(c < 0x80) return 1;    // ASCII
@@ -382,6 +398,31 @@ inline void utf8_append(std::string& out, char32_t c)
         out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
         out += static_cast<char>(0x80 | (c & 0x3F));
     }
+}
+
+inline int utf8_columns(char32_t c)
+{
+    if(c < 0x300) return c >= 0x20 && (c < 0x7F || c >= 0xA0) ? 1 : 0;
+
+    const auto in = [c](const utf8_range* from, const utf8_range* to) {
+        const utf8_range* const r =
+            std::upper_bound(from, to, c, [](char32_t x, const utf8_range& y) { return x < y.first; });
+
+        return r != from && c <= (r - 1)->last;
+    };
+
+    if(in(std::begin(UTF8_NONE), std::end(UTF8_NONE))) return 0;
+
+    return in(std::begin(UTF8_TWO), std::end(UTF8_TWO)) ? 2 : 1;
+}
+
+inline std::size_t utf8_columns(std::string_view s)
+{
+    std::size_t n = 0;
+
+    for(std::size_t at = 0; at < s.size(); ) n += std::size_t(utf8_columns(utf8_decode(s, at)));
+
+    return n;
 }
 
 }

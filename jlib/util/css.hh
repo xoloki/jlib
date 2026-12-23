@@ -36,10 +36,11 @@ namespace util {
 /**
  * As much CSS as it takes to know what a page says (#398).
  *
- * Which text is shown, what begins a line, and where white space counts:
- * `display`, `visibility` and `white-space`. Those three and no others, which
- * is what keeps this small enough to be right. Every rule about anything else
- * is read, as it has to be, and thrown away.
+ * Which text is shown, what begins a line, where white space counts, and
+ * whether an item has a bullet: `display`, `visibility`, `white-space` and
+ * `list-style`. Those four and no others, which is what keeps this small enough
+ * to be right. Every rule about anything else is read, as it has to be, and
+ * thrown away.
  *
  *     css::styles s;
  *
@@ -166,7 +167,7 @@ enum class display {
     table_row, table_cell, table_caption, table_column, table_column_group
 };
 
-/** What the three properties come to, for one element. */
+/** What the four properties come to, for one element. */
 struct style {
     display shown = display::inline_;
 
@@ -177,6 +178,12 @@ struct style {
     bool keep_spaces = false;       ///< and tabs, and does not run them together
     bool keep_newlines = false;
     bool wrap = true;
+
+    /**
+     * `list-style`, as far as whether there is a marker at all. A menu is a
+     * list with none, and so is a table of contents that has its own numbers.
+     */
+    bool marker = true;
 };
 
 /** Every element's style, by element. */
