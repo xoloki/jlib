@@ -2087,7 +2087,12 @@ int main() {
                                const std::string& want) {
             const std::size_t rows = std::size_t(std::count(want.begin(), want.end(), '/')) + 1;
 
+            // Seen to be empty first, or a case that wants what the last one
+            // did would pass on what the last one left.
             p.send(CLEAR);
+
+            for(int i = 0; i < 30 && shown(p).row(PROMPT_ROW) != ">"; i++) p.settle(0.05);
+
             p.send(keys + "|");
 
             for(int i = 0; i < 30 && prompt(rows) != want; i++) p.settle(0.1);
@@ -2100,8 +2105,10 @@ int main() {
         reads("Option-Right goes on to the end of one", "one two_2, three" + HOME + W_RIGHT + W_RIGHT,
               "one two_2|, three");
         reads("  and stops at the end", "one" + W_RIGHT, "one|");
-        reads("  as the forms that number the key do",
-              "one two three" "\x1b[1;3D" "\x1b[1;5D" "\x1b[1;3C", "one two| three");
+        reads("  as Alt does, as xterm sends it",
+              "one two three" "\x1b[1;3D" "\x1b[1;3D" "\x1b[1;3C", "one two| three");
+        reads("  and Control, which is the usual one on Linux",
+              "one two three" "\x1b[1;5D" "\x1b[1;5D" "\x1b[1;5C", "one two| three");
 
         reads("Ctrl-A and Ctrl-E go to the ends of the line", "one two" + HOME + "<" + END + ">",
               "<one two>|");

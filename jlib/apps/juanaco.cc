@@ -1612,13 +1612,16 @@ public:
                 ask_tone };
 
     /**
-     * What key() gives for the wheel, up and down: past anything curses
-     * names. WHEEL is the start of a report, before it has been read.
+     * What key() gives for the wheel, up and down. WHEEL is the start of a
+     * report, before it has been read.
+     *
+     * Well past KEY_MAX, because curses numbers the keys terminfo has and it
+     * does not name from there on: some eighty of them, from the eighth.
      */
-    static const int WHEEL = KEY_MAX + 1, WHEEL_UP = KEY_MAX + 2, WHEEL_DOWN = KEY_MAX + 3;
+    static const int WHEEL = 0x1000, WHEEL_UP = 0x1001, WHEEL_DOWN = 0x1002;
 
     /** And for the keys that go by a word (#525). */
-    static const int WORD_LEFT = KEY_MAX + 4, WORD_RIGHT = KEY_MAX + 5, WORD_RUBOUT = KEY_MAX + 6;
+    static const int WORD_LEFT = 0x1003, WORD_RIGHT = 0x1004, WORD_RUBOUT = 0x1005;
 
     /**
      * @param colour whether to use any, where the terminal has it
@@ -1651,9 +1654,11 @@ public:
 
         keypad(stdscr, TRUE);
 
-        // Option and an arrow: a word at a time. What Apple's Terminal sends
-        // is the first of each, and the others are what terminals send that
-        // number the key held down, which is 3 for Option and 5 for Control.
+        // Option, or Alt, or Control, and an arrow: a word at a time. What
+        // Apple's Terminal sends for Option is the first of each. The others
+        // are xterm's, which most terminals on Linux send, and number the key
+        // held down: 3 for Alt and 5 for Control. All of them everywhere,
+        // since what sends them is the terminal and not the system.
         for(const char* k : { "\033b", "\033[1;3D", "\033[1;5D" }) define_key(k, WORD_LEFT);
         for(const char* k : { "\033f", "\033[1;3C", "\033[1;5C" }) define_key(k, WORD_RIGHT);
         for(const char* k : { "\033\177", "\033\010" }) define_key(k, WORD_RUBOUT);
@@ -2727,7 +2732,7 @@ const char* HELP[] = {
     "A prompt that starts with a slash is written //like-this.",
     "Enter sends; Ctrl-J adds a line without sending; Ctrl-U clears it.",
     "Ctrl-W deletes a word, Ctrl-K to the end of the line, and Ctrl-Y puts it back.",
-    "Ctrl-A and Ctrl-E go to the ends of the line, Option-Left and -Right by a word.",
+    "Ctrl-A and Ctrl-E go to the ends of the line, Ctrl or Option (Alt) and an arrow by a word.",
     "Up and Down bring back what was sent, to send again or change first.",
     "Ctrl-B and Ctrl-F, Page Up and Page Down, or the wheel read back; End returns.",
     "To select text, hold fn while dragging (or Shift, or Option: it is the terminal's).",
