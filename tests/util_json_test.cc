@@ -305,6 +305,28 @@ static void what_it_could_already_do_it_still_does() {
        u->str());
 }
 
+static void a_string_with_a_nul_in_it() {
+    std::cout << "\na string with a NUL in it:\n";
+
+    const std::string whole("a\0b", 3);
+
+    json::object::ptr o = json::object::create("{\"s\":\"a\\u0000b\",\"l\":[\"a\\u0000b\"]}");
+
+    ok("is read to its end", std::string(o->get("s")) == whole,
+       std::to_string(std::string(o->get("s")).size()));
+    ok("and by str_or", o->get("s").str_or("") == whole);
+    ok("and out of an array", std::string(o->arr("l")->get(0)) == whole);
+
+    json::object::ptr out = json::object::create();
+    json::array::ptr list = json::array::create();
+
+    out->add("s", whole);
+    list->add(whole);
+
+    ok("and is written to its end", out->str().find("a\\u0000b") != std::string::npos, out->str());
+    ok("in an array too", list->str().find("a\\u0000b") != std::string::npos, list->str());
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -314,6 +336,7 @@ int main() {
     the_whole_input_has_to_be_json();
     an_exception_does_not_carry_the_payload();
     what_it_could_already_do_it_still_does();
+    a_string_with_a_nul_in_it();
 
     // What a green run does not establish.
     //

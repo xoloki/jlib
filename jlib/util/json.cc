@@ -224,6 +224,22 @@ namespace {
 
 }
 
+/**
+ * A value as text, by its length.
+ *
+ * A JSON string may hold \u0000, and json-c keeps it. Reading the value
+ * through a `const char*` stopped there, so a string with a NUL in it lost
+ * everything after it and nothing said so.
+ */
+static std::string text_of(json_object* o) {
+    const char* s = json_object_get_string(o);
+
+    if(json_object_is_type(o, json_type_string))
+        return std::string(s, std::size_t(json_object_get_string_len(o)));
+
+    return s;
+}
+
 proxy::proxy(json_object* obj, const std::string& what)
     : m_obj(obj),
       m_what(what)
@@ -248,7 +264,7 @@ proxy::operator std::string() const {
 
     if(s == 0) throw type_mismatch(m_what + " is " + name_of(m_obj));
 
-    return s;
+    return text_of(m_obj);
 }
 
 proxy::operator int64_t() const {
@@ -325,7 +341,7 @@ std::string proxy::str_or(const std::string& dflt) const {
 
     const char* s = json_object_get_string(m_obj);
 
-    return s == 0 ? dflt : std::string(s);
+    return s == 0 ? dflt : text_of(m_obj);
 }
 
 int64_t proxy::int_or(int64_t dflt) const {
@@ -405,7 +421,8 @@ proxy object::get(std::size_t idx) const {
 }
     
 void object::add(const std::string& key, const std::string& val) {
-    json_object_object_add(m_obj, key.data(), json_object_new_string(const_cast<char*>(val.data())));
+    json_object_object_add(m_obj, key.data(),
+                           json_object_new_string_len(val.data(), int(val.size())));
 }
     
 void object::add(const std::string& key, const char* val) {
@@ -549,7 +566,7 @@ array::~array() {
 }
     
 void array::add(const std::string& val) {
-    json_object_array_add(m_obj, json_object_new_string(const_cast<char*>(val.data())));
+    json_object_array_add(m_obj, json_object_new_string_len(val.data(), int(val.size())));
 }
     
 void array::add(const char* val) {

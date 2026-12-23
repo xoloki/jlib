@@ -1,6 +1,6 @@
 # Util
 
-The layer between bytes and values. A socket hands you octets; something has to turn them into a date, a media type, a URL, a header set, a tree — and turn them back. That is all of this: 15,584 lines, second only to `jlib/net` among the library modules.
+The layer between bytes and values. A socket hands you octets; something has to turn them into a date, a media type, a URL, a header set, a tree — and turn them back. That is all of this: 17,677 lines, second only to `jlib/net` among the library modules.
 
 A map. Every type named here is documented at its declaration, and where the two disagree the header is right.
 
@@ -8,6 +8,7 @@ A map. Every type named here is documented at its declaration, and where the two
 - `jlib/util/http.hh` — `Request`, `Response`, `fields`, chunked bodies
 - `jlib/util/jinja.hh` — a Jinja2 subset, for chat templates
 - `jlib/util/xml.hh`, `json.hh`, `conf.hh` — tree formats
+- `jlib/util/html.hh` — the HTML tokenizer, and no tree yet
 - `jlib/util/Headers.hh`, `encoded_word.hh`, `content_type.hh`, `MimeType.hh`
 - `jlib/util/Date.hh`, `URL.hh`, `utf8.hh`, `Regex.hh`
 - `jlib/util/util.hh` — string surgery, base64, and `util::file`
@@ -47,6 +48,8 @@ Counting references to `abnf` against `find`/`substr` in each implementation, th
 
 `Headers` is the one component that never made the move. It is also the best-tested thing here — five dedicated test files — which is the argument for leaving it alone and the reason to be suspicious of that argument.
 
+`html` is in neither column, because it is written out by hand and that is the right way to do it. [Its own section](#html-which-has-no-grammar-at-all) says why.
+
 Three things parse nothing and belong to no column.
 
 `json` is a facade over json-c, so the parsing is libjson-c's — the type `json_object` is forward-declared in the header and never spelled out.
@@ -62,6 +65,16 @@ Three things parse nothing and belong to no column.
 Every other grammar here is pasted from a document, so a reader can check the header against the RFC line by line. **Jinja has no published grammar.** It is defined by its implementation, so `jinja.hh` was written from the language reference and from the templates that actually have to work — `jlib/ai/chat.cc` renders a model's chat template with it.
 
 The header says so, in those terms, which is the honest version of a dependency you cannot verify. It is a subset: enough to render a chat template, not enough to run Jinja.
+
+## html, which has no grammar at all
+
+HTML is not defined by a grammar, or by an implementation either. The WHATWG's standard gives a state machine, 84 states with an instruction for every character in each, so `html.cc` is that machine, with the standard's names in the standard's order. What carries over from the pasted grammars is the habit: a reader can hold the two side by side, and a departure is marked `; jlib:` where it is made.
+
+**It cannot fail.** Every string is a document, and what the standard calls a parse error comes with the one permitted way to carry on. So there is no exception to catch, and the errors go to a callback if anybody asks. `xml` is the opposite on purpose: XML requires a bad document to be refused.
+
+**It is checked against the suite the other parsers use.** `util_html_test` runs html5lib-tests, vendored unmodified in `tests/html5lib`: 7,042 cases, comparing tokens, errors and the position of each error. Four more are left out because they contain half a surrogate pair, which UTF-8 cannot write. Sixteen have a position in them that is wrong, and the test corrects those and counts them.
+
+This is the tokenizer only. Building the tree is the standard's next section and the next piece of #398. Until then a caller has to tell the tokenizer when it is inside a `<script>` or a `<title>`, because nothing else knows.
 
 ## conf, and writing the grammar before the feature
 
