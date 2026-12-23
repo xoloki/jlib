@@ -263,7 +263,7 @@ static std::vector<const html::node*> elements(const html::document& d) {
     return out;
 }
 
-/** As the browser's four are written, but for what comes to the same here. */
+/** As the browser's five are written, but for what comes to the same here. */
 static std::string named(const css::style& s) {
     static const char* const DISPLAY[] = {
         "none", "contents", "inline", "inline-block", "block", "list-item",
@@ -275,14 +275,14 @@ static std::string named(const css::style& s) {
     return std::string(DISPLAY[int(s.shown)]) + (s.visible ? " visible" : " hidden") +
         (s.keep_spaces ? s.keep_newlines ? " preserve" : " preserve-spaces"
                        : s.keep_newlines ? " preserve-breaks" : " collapse") +
-        (s.wrap ? " wrap" : " nowrap");
+        (s.wrap ? " wrap" : " nowrap") + (s.marker ? " marked" : " unmarked");
 }
 
 static std::string folded(const std::string& all, const html::node& n) {
     std::istringstream in(all);
-    std::string shown, visible, spaces, wrap;
+    std::string shown, visible, spaces, wrap, marker;
 
-    in >> shown >> visible >> spaces >> wrap;
+    in >> shown >> visible >> spaces >> wrap >> marker;
 
     if(shown == "flow-root") shown = "block";
     if(visible == "collapse") visible = "hidden";
@@ -293,7 +293,7 @@ static std::string folded(const std::string& all, const html::node& n) {
     if((n.is("button") || n.is("input")) && shown != "none")
         shown = shown.compare(0, 6, "inline") == 0 || shown == "table-cell" ? "inline" : "block";
 
-    return shown + " " + visible + " " + spaces + " " + wrap;
+    return shown + " " + visible + " " + spaces + " " + wrap + " " + marker;
 }
 
 static void against_a_browser() {
@@ -622,7 +622,7 @@ int main() {
     a_stylesheet_made_to_be_expensive();
 
     // What a green run does not establish: that a page looks as it does in a
-    // browser. Three properties are not a layout, and a page that hides
+    // browser. Four properties are not a layout, and a page that hides
     // something by moving it off the screen has not hidden it here.
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures

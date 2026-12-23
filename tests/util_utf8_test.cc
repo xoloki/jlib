@@ -254,6 +254,25 @@ static void a_character_at_a_time() {
        std::to_string(count("a\xf1\x80\x80\xe1\x80\xc2" "b\x80" "c\x80\xbf" "d")));
 }
 
+static void how_wide_it_is() {
+    std::cout << "\nhow wide it is:\n";
+
+    const auto is = [](const std::string& what, const std::string& s, std::size_t want) {
+        const std::size_t got = jlib::util::utf8_columns(s);
+        ok(what, got == want, std::to_string(got));
+    };
+
+    is("a letter is one", "a", 1);
+    is("with an accent of its own", "\xc3\xa9", 1);
+    is("or put on after", "e\xcc\x81", 1);
+    is("a Chinese character is two", "\xe4\xbd\xa0\xe5\xa5\xbd", 4);
+    is("and so is a pizza", "\xf0\x9f\x8d\x95", 2);
+    is("a fullwidth letter", "\xef\xbc\xa1", 2);
+    is("a syllable spelled out in jamo", "\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab", 2);
+    is("a zero-width space", "\xe2\x80\x8b", 0);
+    is("and what is not to be printed", "\x1b\x07\x7f\xc2\x9b", 0);
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -265,6 +284,7 @@ int main() {
     a_lead_byte_that_is_never_finished();
     where_a_fragment_may_be_cut();
     a_character_at_a_time();
+    how_wide_it_is();
 
     // What a green run does not establish.
     //

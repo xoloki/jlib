@@ -156,6 +156,7 @@ TESTS = \
 	util_html_test \
 	util_html_tree_test \
 	util_css_test \
+	util_page_test \
 	util_json_test \
 	util_http_test \
 	util_http_async_test \
@@ -442,6 +443,9 @@ util_html_tree_test_LDADD   = $(JUTIL_LA)
 
 util_css_test_SOURCES = util_css_test.cc
 util_css_test_LDADD   = $(JUTIL_LA) $(JSYS_LA) $(JSONC_LIBS)
+
+util_page_test_SOURCES = util_page_test.cc
+util_page_test_LDADD   = $(JUTIL_LA)
 
 x_window_test_SOURCES = x_window_test.cc
 x_window_test_LDADD   = $(JX_LA)

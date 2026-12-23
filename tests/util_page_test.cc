@@ -1,0 +1,434 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// A page as something to read: as lines of a width, and as Markdown.
+//
+// There is no suite for this, there being no right answer. So there is what it
+// is meant to come to, written out; what may never come out of a page whatever
+// is in it; and that nothing that went in is lost on the way.
+
+#include <jlib/util/css.hh>
+#include <jlib/util/html.hh>
+#include <jlib/util/page.hh>
+#include <jlib/util/utf8.hh>
+
+#include <algorithm>
+#include <iostream>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace css = jlib::util::css;
+namespace html = jlib::util::html;
+namespace page = jlib::util::page;
+
+static int failures = 0;
+
+static void ok(const std::string& what, bool good, const std::string& detail = "") {
+    if(!good) ++failures;
+    std::cout << (good ? "  ok   " : "  FAIL ") << what;
+    if(!detail.empty()) std::cout << ": " << detail;
+    std::cout << "\n";
+}
+
+static page::content read(const std::string& s, const page::options& o = page::options()) {
+    const html::document d = html::parse("<!DOCTYPE html>" + s);
+
+    css::styles styles;
+    for(const css::source& from : css::sources(d)) styles.add(from.text);
+
+    return page::read(d, styles.of(d), o);
+}
+
+static std::string lines(const std::string& s, std::size_t width = 40) {
+    return page::text(page::lines(read(s), width));
+}
+
+static std::string markdown(const std::string& s) {
+    page::options o;
+    o.base = "https://x.org/d/p?q";
+    return page::markdown(read(s, o)).text;
+}
+
+static void same(const std::string& what, const std::string& have, const std::string& want) {
+    ok(what, have == want);
+    if(have != want) std::cout << "  .. want\n" << want << "  .. got\n" << have;
+}
+
+static std::string times(const std::string& s, int n) {
+    std::string out;
+    for(int i = 0; i < n; i++) out += s;
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+
+static void paragraphs() {
+    std::cout << "\nparagraphs:\n";
+
+    same("white space runs together, across elements too",
+         lines(" <p> a  <b> b </b>\n c<i>d</i> </p>"), "a b cd\n");
+    same("a gap between two of them, and none between two blocks",
+         lines("<p>a<p>b<div>c</div><div>d</div>"), "a\n\nb\n\nc\nd\n");
+    same("a line where the page asks for one", lines("<p>a<br>b<br><br>c<br>"), "a\nb\n\nc\n");
+    same("folded at spaces", lines("<p>one two three four", 9), "one two\nthree\nfour\n");
+    same("or in a word if there are none", lines("<p>abcdefghijkl m", 8), "abcdefgh\nijkl m\n");
+    same("after a hyphen, if it is in a word", lines("<p>abcd-efgh -ij", 8), "abcd-\nefgh -ij\n");
+    same("and not at a space that says not to", lines("<p>ab cd&nbsp;efg", 8), "ab\ncd efg\n");
+    same("Chinese anywhere, but not before what closes",
+         lines("<p>你好世界你好。你", 12), "你好世界你\n好。你\n");
+    same("and nothing between an accent and its letter", lines("<p>abcdefge&#x301;f", 8),
+         "abcdefge\xcc\x81\nf\n");
+    same("wherever a line may end", lines("<p>你好你好&#x301;。", 8), "你好你\n好\xcc\x81。\n");
+    same("pre-line keeps its lines", lines("<p style='white-space:pre-line'>a  b\n c"), "a b\nc\n");
+    same("pre-wrap its spaces as well", lines("<p style='white-space:pre-wrap'>a  b\n c"), "a  b\n c\n");
+    same("what is hidden is not there", lines("<p>a<span hidden>b</span>c<span style='visibility:hidden'>d</span>e"),
+         "ace\n");
+    same("two boxes do not touch, and two words do", lines("<p><button>a</button><button>b</button>c<b>d</b>"),
+         "[a] [b]cd\n");
+    same("a button is one thing, whatever is in it", lines("<p><button> <div>a</div><div>b</div> </button>"), "[a b]\n");
+    same("a paragraph of nothing is not one", lines("<p>a<p>&nbsp;<p> <br>&nbsp;<p>b"), "a\n\nb\n");
+    same("an empty page", lines(""), "");
+}
+
+static void blocks() {
+    std::cout << "\nblocks:\n";
+
+    same("headings", lines("<h1>A</h1><h2>Bc</h2><h3>D</h3>e"), "A\n═\n\nBc\n──\n\nD\n\ne\n");
+    same("a list, and one in it", lines("<ul><li>a<li>b<ul><li>c</ul><li>d</ul>"),
+         "• a\n• b\n  ◦ c\n• d\n");
+    same("folded under itself", lines("<ul><li>one two three", 9), "• one two\n  three\n");
+    same("numbers, from where it says", lines("<ol start=9><li>a<li>b<li value=20>c<li>d</ol>"),
+         "9. a\n10. b\n20. c\n21. d\n");
+    same("backwards", lines("<ol reversed><li>a<li>b</ol>"), "2. a\n1. b\n");
+    same("and letters", lines("<ol type=a start=26><li>a<li>b</ol><ol type=I start=4><li>c</ol>"),
+         "z. a\naa. b\n\nIV. c\n");
+    same("a list with no markers has none", lines("<ul style='list-style:none'><li>a<ul style='list-style:none'><li>b</ul></ul>"),
+         "a\n  b\n");
+    same("an item of single paragraphs is not spread out", lines("<ul><li><p>a</p><li><p>b</p></ul>"), "• a\n• b\n");
+    same("and one of two is", lines("<ul><li><p>a<p>b<li>c</ul>"), "• a\n\n  b\n\n• c\n");
+    same("a quotation, down its side", lines("<blockquote><p>a<p>b<ul><li>c</ul></blockquote>d"),
+         "│ a\n│\n│ b\n│\n│ • c\n\nd\n");
+    same("terms", lines("<dl><dt>a<dd>b<dt>c<dd>d</dl>"), "a\n    b\nc\n    d\n");
+    same("code is not folded, and its tabs are where they were",
+         lines("<pre>int a;\n\tb  = 'cccccccccccc';\n\n</pre>", 12), "int a;\n        b  = 'cccccccccccc';\n");
+    same("with a line to each of its lines, however it says so",
+         lines("<pre><code><div>a</div><div>b</div></code></pre>"), "a\nb\n");
+    same("a closed <details> says so and is open", lines("<details><summary>a</summary>b</details>"),
+         "▾ a\nb\n");
+    same("very deep is not all margin", lines(times("<blockquote>", 100) + "a b", 16), "│ │ │ │ a b\n");
+}
+
+static void rows_and_tables() {
+    std::cout << "\nrows and tables:\n";
+
+    same("a menu is on one line", lines("<ul style='display:flex'><li><a href=a>A</a><li><a href=b>B</a></ul>"), "A · B\n");
+    same("and columns of a page are not",
+         lines("<div style='display:flex'><div><h2>a</h2>b</div><div><p>c<p>d</div></div>"),
+         "a\n─\n\nb\n\nc\n\nd\n");
+    same("nor are long things in a row", lines("<div style='display:flex'><div>" + times("a ", 40) + "</div><div>b</div>", 100),
+         times("a ", 39) + "a\nb\n");
+    same("a table",
+         lines("<table><caption>T<tr><th>ab<th>c<tr><td>d<td>e f<tr><td>g</table>"),
+         "T\nab  c\n──  ───\nd   e f\ng\n");
+    same("folded in its columns", lines("<table><tr><td>a<td>one two three four<tr><td>b<td>c</table>", 16),
+         "a  one two three\n   four\nb  c\n");
+    same("cells across several, and down",
+         lines("<table><tr><td colspan=2>ab<td>c<tr><td rowspan=2>d<td>e<td>f<tr><td>g<td>h</table>"),
+         "ab    c\nd  e  f\n   g  h\n");
+    same("columns that only have cells across them",
+         lines("<table><tr><th colspan=2>name<th>b<tr><td colspan=2>longer<td>c</table>"),
+         "name    b\n──────  ─\nlonger  c\n");
+    same("a list, if there is no room for it",
+         lines("<table><tr><th>one<th>two<th>three<tr><td>aaaaaaaaaaaa<td>bbbbbbbbbbbb<td>cccccccccccc</table>", 20),
+         "one: aaaaaaaaaaaa\ntwo: bbbbbbbbbbbb\nthree: cccccccccccc\n");
+    same("one a page is laid out in is not a table",
+         lines("<table><tr><td><h1>a</h1><td><table><tr><td>b<td>c<tr><td>d<td>e</table></table>"),
+         "a\n═\n\nb  c\nd  e\n");
+}
+
+static void what_is_not_text() {
+    std::cout << "\nwhat is not text:\n";
+
+    same("a picture says what the page says of it", lines("<p>a <img src=x alt='a  cat'> <img src=y alt=''><img src=z>b"),
+         "a [a cat] b\n");
+    same("a form", lines("<p><input value=v> <input placeholder=p> <input> <input type=hidden value=h><input type=radio checked>"
+                         " <input type=checkbox> <select><option>a<option selected>b</select> <input type=submit>", 60),
+         "[v] [p] [____] (•) [ ] [b ▾] [Submit]\n");
+    same("digits above and below the line", lines("<p>H<sub>2</sub>O 10<sup>-3</sup> e<sup>x</sup> x<sub>i</sub> 1<sup>st</sup> a<sup>[1]</sup>"),
+         "H₂O 10⁻³ e^x xᵢ 1st a[1]\n");
+    same("more digits than are looked at", lines("<p>a<sup>" + times("1", 40) + "b</sup>", 60), "a^" + times("1", 40) + "b\n");
+    same("a formula", lines("<p><math><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mfrac></math>"),
+         "(a+b)/c^2\n");
+    same("a reading", lines("<p><ruby>漢<rp>(</rp><rt>kan</rt><rp>)</rp></ruby>"), "漢(kan)\n");
+    same("a drawing has a name or nothing", lines("<p>a<svg><title>T</title><text>u</text></svg><svg><text>v</text></svg>"),
+         "a[T]\n");
+
+    const page::content c = read("<p><a href=/x><svg></svg></a><a href=/y aria-label=Y><i></i></a><a href=#z aria-label=Z></a>"
+                                 "<h2>h<a href=#h>¶</a></h2>");
+    same("a link with nothing in it says what it is called", page::text(page::lines(c, 40)), "Y\n\nh\n─\n");
+}
+
+static void links() {
+    std::cout << "\nlinks:\n";
+
+    page::options o;
+    o.base = "https://x.org/d/p";
+
+    const page::content c = read("<base href=../e/><p id=top><a href=f>a <b>b</b></a> <a href='#g'>c</a> <a href=f>d</a>"
+                                 " <a href=' java\nscr\tipt:x()'>e</a> <a href=data:text/html,x>f</a> <a>g</a><h2 id=g>h</h2>", o);
+
+    ok("are whole, and each once", c.links == std::vector<std::string>{ "https://x.org/e/f", "https://x.org/e/#g" },
+       c.links.empty() ? "" : c.links[0]);
+    ok("what is not a place is not one", c.blocks[0].text.back().link == -1 && c.blocks[0].text.back().text == " e f g",
+       c.blocks[0].text.back().text);
+    ok("a block knows what it is called", c.blocks[0].names == std::vector<std::string>{ "top" } &&
+       c.blocks[1].names == std::vector<std::string>{ "g" });
+
+    // Folded in the middle of one, both halves are it.
+    const std::vector<page::line> l = page::lines(read("<p>aaa <a href=x:y>bbb ccc</a>"), 8);
+    ok("a link in two lines is one in each", l.size() == 2 && l[0].text.back().link == 0 && l[1].text[0].link == 0);
+    ok("and a line knows its block", page::lines(c, 40).back().from == 1);
+}
+
+static void only_the_main_part() {
+    std::cout << "\nonly the main part:\n";
+
+    page::options o;
+    o.main = true;
+
+    const auto main = [&o](const std::string& s) { return page::text(page::lines(read(s, o), 40)); };
+
+    same("<main>", main("<nav>a</nav><main>b</main>c"), "b\n");
+    same("or what says it is", main("a<div role=main>b</div>"), "b\n");
+    same("or the only article", main("a<article>b<article>c</article></article>"), "b\nc\n");
+    same("but not one of several", main("a<article>b</article><article>c</article>"), "a\nb\nc\n");
+    same("nor one that is empty, or hidden", main("a<main> <img></main>"), "a\n");
+    same("", main("a<main hidden>b</main>"), "a\n");
+}
+
+static void as_markdown() {
+    std::cout << "\nas Markdown:\n";
+
+    same("looks", markdown("<p>a <b>b </b><i>c</i> <code>d*e</code> <s>f</s> <b><i>g</i></b>"),
+         "a **b** *c* `d*e` ~~f~~ ***g***\n");
+    same("links, whole or short", markdown("<p><a href=../a>b <b>c</b></a> <a href=#d>e</a> <a href='f(g)'>h</a> <a href=/>https://x.org/</a>"),
+         "[b **c**](https://x.org/a) [e](#d) [h](<https://x.org/d/f(g)>) <https://x.org/>\n");
+    same("headings", markdown("<h1>a <b>b</b></h1><h3>c<br>d</h3>"), "# a b\n\n### c d\n");
+    same("lists", markdown("<ul><li>a<li>b<ol><li>c</ol></ul><p>d"), "- a\n- b\n  1. c\n\nd\n");
+    same("a paragraph after a block is apart from it", markdown("<div>a</div><div>b</div>"), "a\n\nb\n");
+    same("terms", markdown("<dl><dt>a<dd>b</dl>"), "a\n: b\n");
+    same("a quotation", markdown("<blockquote><p>a<br>b<p>c</blockquote>"), "> a  \n> b\n>\n> c\n");
+    same("code, to the byte", markdown("<pre class='x language-c++'>\n\ta  *b*  \n\n```\n&lt;c>\n</pre>"),
+         "````c++\n\ta  *b*  \n\n```\n<c>\n````\n");
+    same("in an item", markdown("<ul><li>a<pre>b\n\n c</pre></ul>"), "- a\n\n  ```\n  b\n  \n   c\n  ```\n");
+    same("a backtick in code", markdown("<p><code>a`b</code> <code>`</code>"), "``a`b`` `` ` ``\n");
+    same("a table", markdown("<table><tr><th>a<th>b|c<tr><td>d<br>e<td></table>"),
+         "| a | b\\|c |\n| --- | --- |\n| d<br>e | |\n");
+    same("one with no headings", markdown("<table><tr><td>a<td>b<tr><td colspan=2>c</table>"),
+         "| | |\n| --- | --- |\n| a | b |\n| c | |\n");
+    same("what would be something else", markdown("<p># a<p>1. b<p>- c<p>2*3*4<p>a_b_c<p>#d<p>---"),
+         "\\# a\n\n1\\. b\n\n\\- c\n\n2\\*3\\*4\n\na_b_c\n\n#d\n\n\\---\n");
+    same("a picture", markdown("<p><a href=/><img alt=x></a>"), "[[image: x]](https://x.org/)\n");
+}
+
+static void a_part_at_a_time() {
+    std::cout << "\na part at a time:\n";
+
+    std::string s;
+    for(int i = 0; i < 50; i++) s += "<ol><li>item " + std::to_string(i) + "<p>more<pre>c\nd</pre></ol>";
+
+    const page::content c = read(s);
+
+    std::string all;
+    std::size_t at = 0, parts = 0, most = 0;
+
+    do {
+        const page::portion p = page::markdown(c, at, 300);
+        if(!all.empty()) all += "\n";
+        all += p.text;
+        at = p.next;
+        parts++;
+        most = std::max(most, p.text.size());
+    } while(at && parts < 100);
+
+    same("together they are the whole of it", all, page::markdown(c).text);
+    ok("none is more than was asked", most <= 300 && parts > 5, std::to_string(parts) + " of up to " + std::to_string(most));
+    ok("but for one block that is by itself", page::markdown(read("<p>" + times("a", 500) + "<p>b"), 0, 10).next == 1);
+}
+
+/** What must not come out of a page: see page.hh. */
+static bool safe(const std::string& s) {
+    if(!jlib::util::utf8_valid(s)) return false;
+
+    for(std::size_t at = 0; at < s.size(); ) {
+        const char32_t c = jlib::util::utf8_decode(s, at);
+
+        if((c < 0x20 && c != '\n' && c != '\t') || (c >= 0x7F && c < 0xA0) || (c >= 0x202A && c <= 0x202E) ||
+           (c >= 0x2066 && c <= 0x2069) || (c >= 0xE000 && c <= 0xF8FF) || c >= 0xE0000)
+            return false;
+    }
+
+    return true;
+}
+
+static void a_strangers_words() {
+    std::cout << "\na stranger's words:\n";
+
+    const std::string escape = "&#27;]0;x&#7;&#x9b;31m\x1b[2J\xc2\x9b"
+        "\f&#12;\rA&#x202E;B&#x2066;C&#xE0041;&#xE0042;D&#x200B;E&#xAD;F&#xE123;&#xF1234;";
+
+    const page::content c = read("<title>" + escape + "</title><body><p id=i>" + escape + "<img alt='" + escape + "'><input value='" +
+                                 escape + "'><pre class='language-" + escape + "'>" + escape + "</pre><table><tr><td>" + escape +
+                                 "<td>x<tr><td>y<td>z</table><a href='http://x/" + escape + "'>" + escape +
+                                 "</a><button aria-label='" + escape + "'></button><select><option>" + escape + "</select>");
+
+    const std::string all = page::text(page::lines(c, 40)) + page::markdown(c).text + c.title;
+
+    ok("no escape gets to the terminal, however it is written", safe(all));
+    ok("and what is left is the text", c.title.find("ABCDEF") != std::string::npos, c.title);
+    for(const std::string& l : c.links) ok("nor in a link", safe(l) && l.find('\x1b') == std::string::npos, l);
+
+    // Sixteen of these can be told apart, so a row of them is a message.
+    ok("a variation selector is one to a character",
+       read("<p>\xe2\x9d\xa4\xef\xb8\x8f\xef\xb8\x80\xef\xb8\x81x").blocks[0].text[0].text == "\xe2\x9d\xa4\xef\xb8\x8fx");
+}
+
+static void a_page_made_to_be_expensive() {
+    std::cout << "\na page made to be expensive:\n";
+
+    // They come back, which is what is asked of them. What each would take
+    // without a limit is hours.
+    const auto survives = [](const std::string& what, const std::string& s) {
+        const page::content c = read(s + "<p>end");
+        const std::string all = page::text(page::lines(c, 80));
+
+        ok(what, all.find("end") != std::string::npos && page::markdown(c).text.find("end") != std::string::npos,
+           std::to_string(c.blocks.size()) + " blocks");
+    };
+
+    survives("quotations in quotations", times("<blockquote>x", 20000));
+    survives("lists in lists", times("<ul><li>x", 20000));
+    survives("rows in rows, and nothing in them", times("<div style=display:flex><div>", 500) + times("<i></i>", 50000));
+    survives("tables in tables", times("<table><tr><td>x<td>", 5000));
+    survives("a cell that says it is very wide", "<table>" + times("<tr><td colspan=9999999 rowspan=9999999>x<td>y", 200) + "</table>");
+    survives("a table of a great many columns", "<table><tr>" + times("<td>x", 5000) + "<tr><td>y</table>");
+    survives("one long word", "<p>" + times("x", 500000));
+    survives("and one long line of code", "<pre>" + times("\tx", 200000) + "</pre>");
+    survives("one item of a great many paragraphs", "<li>" + times("<p>x</p>", 50000));
+    survives("one formula of a great many letters", "<math><mrow>" + times("<mi>x</mi>", 50000) + "</mrow></math>");
+    survives("anchors in anchors", times("<a href=x><b><i>", 20000));
+}
+
+static void anything_at_all() {
+    std::cout << "\nanything at all:\n";
+
+    static const std::vector<std::string> TAGS = {
+        "a href=x", "b", "i", "code", "p", "div", "span", "h1", "h3", "ul", "ol", "li", "dl", "dd", "dt", "blockquote",
+        "pre", "table", "caption", "tr", "td", "th", "sup", "sub", "q", "button", "section", "details", "summary",
+        "div style=display:flex", "div style=display:grid", "span style=display:inline-block", "p style=white-space:pre",
+        "ul style=list-style:none", "div style=display:contents", "main", "article", "figure", "center"
+    };
+
+    std::mt19937 rng(398);
+
+    int lost = 0, wide = 0, bad = 0, mislinked = 0;
+
+    for(int i = 0; i < 5000; i++) {
+        std::string s;
+        int count = 0;
+
+        for(unsigned int n = rng() % 50; n > 0; n--) {
+            const std::string& tag = TAGS[rng() % TAGS.size()];
+
+            switch(rng() % 6) {
+            case 0: case 1: s += "<" + tag + ">"; break;
+            case 2: s += "</" + tag.substr(0, tag.find(' ')) + ">"; break;
+            case 3: s += rng() % 3 ? " " : rng() % 2 ? "\n" : "<br>"; break;
+            // Not digits, which <sup> would have in the air.
+            default: s += "w" + std::string(1, char('a' + count / 26)) + std::string(1, char('a' + count % 26)) + "z"; count++; break;
+            }
+        }
+
+        const page::content c = read(s);
+        const std::size_t width = 8 + rng() % 60;
+        const std::vector<page::line> l = page::lines(c, width);
+
+        std::string narrow, all = page::text(page::lines(c, 100000)), md = page::markdown(c).text;
+
+        for(const page::line& one : l) {
+            std::size_t columns = 0;
+
+            for(const page::piece& p : one.text) {
+                columns += jlib::util::utf8_columns(p.text);
+                if(p.link >= int(c.links.size())) mislinked++;
+                for(const char ch : p.text) if(ch >= 'a' && ch <= 'z') narrow += ch;
+            }
+
+            if(columns > width && c.blocks[one.from].type != page::block::kind::code) {
+                if(++wide <= 3) std::cout << "  .. " << columns << " in " << width << ": " << s << "\n";
+            }
+        }
+
+        if(!safe(all) || !safe(md)) bad++;
+
+        // Each once, in both. In the narrow one a word may be in two halves,
+        // and a table that is a list says its headings again.
+        for(int w = 0; w < count; w++) {
+            const std::string word = "w" + std::string(1, char('a' + w / 26)) + std::string(1, char('a' + w % 26)) + "z";
+            const auto once = [&word](const std::string& in) {
+                const std::size_t at = in.find(word);
+                return at != std::string::npos && in.find(word, at + 1) == std::string::npos;
+            };
+
+            if(!once(all) || !once(md) || narrow.find(word) == std::string::npos) {
+                if(++lost <= 3) std::cout << "  .. " << word << " in " << s << "\n" << all << "--\n" << md;
+                break;
+            }
+        }
+    }
+
+    ok("every word that went in comes out once", lost == 0, std::to_string(lost));
+    ok("no line is wider than was asked, but one of code", wide == 0, std::to_string(wide));
+    ok("nothing comes out that should not", bad == 0, std::to_string(bad));
+    ok("and every link is to something", mislinked == 0, std::to_string(mislinked));
+}
+
+int main() {
+    std::cout << std::unitbuf;
+
+    paragraphs();
+    blocks();
+    rows_and_tables();
+    what_is_not_text();
+    links();
+    only_the_main_part();
+    as_markdown();
+    a_part_at_a_time();
+    a_strangers_words();
+    a_page_made_to_be_expensive();
+    anything_at_all();
+
+    // What a green run does not establish: that a real page reads well. That is
+    // for somebody to look at, and they should.
+    std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
+              << " failure(s)\n";
+
+    return failures ? 1 : 0;
+}

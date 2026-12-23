@@ -1,0 +1,195 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef JLIB_UTIL_PAGE_HH
+#define JLIB_UTIL_PAGE_HH
+
+#include <jlib/util/css.hh>
+#include <jlib/util/html.hh>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace jlib {
+namespace util {
+
+/**
+ * A page as something to read (#398).
+ *
+ *     const html::document d = html::parse(bytes);
+ *
+ *     css::styles s;
+ *     for(const css::source& from : css::sources(d)) s.add(from.text);
+ *
+ *     const page::content c = page::read(d, s.of(d), { .base = url });
+ *
+ *     page::text(page::lines(c, 80));      // for a person
+ *     page::markdown(c).text;              // for a model
+ *
+ * ## In two steps, because there are two readers
+ *
+ * read() takes a page apart into a list: paragraphs, headings, code, tables,
+ * each knowing what list or quotation it is in. lines() makes that lines of a
+ * width, for a terminal, and markdown() makes it Markdown. Neither of them has
+ * seen the page, and there is nothing about a terminal in any of this.
+ *
+ * ## What a page says is a stranger's
+ *
+ * It is text to be shown, and that is all it can be. A control character is
+ * not text: an escape in a page would otherwise be an instruction to the
+ * terminal it is printed in. Nor are the characters that say which way to
+ * read, which can put a line in another order than it is in, or those that are
+ * never drawn, which can hold words a person does not see and a model does.
+ * Nor are the private ones, which are pictures in a font the page has and
+ * nobody else. None of them comes out of read().
+ *
+ * ## What it does not know
+ *
+ * Where anything is. Whether two blocks are side by side is a matter of layout,
+ * and here they are one after the other, in the order the page has them. It
+ * guesses once: a few short things in a row that a page says are a row, a menu
+ * that is, are put on one line.
+ */
+namespace page {
+
+/** How some text looks, as bits. */
+enum look : unsigned {
+    PLAIN = 0, BOLD = 1, ITALIC = 2, CODE = 4, STRUCK = 8,
+
+    /** It is not text of the page's, but what the page says of a picture. */
+    PICTURE = 16
+};
+
+/**
+ * Some text that all looks the same.
+ *
+ * A newline in it is one the page asked for. U+00A0 is a space that a line may
+ * not be broken at, until lines() or markdown() has made it an ordinary one.
+ */
+struct piece {
+    std::string text;
+    unsigned looks = PLAIN;
+    int link = -1;              ///< in content::links, or -1
+
+    bool like(const piece& o) const { return looks == o.looks && link == o.link; }
+};
+
+typedef std::vector<piece> pieces;
+
+/** Something blocks are in that shows down their left side. */
+struct container {
+    enum class kind { quote, item, indented };
+
+    kind type = kind::item;
+    std::string marker;         ///< an item's: a bullet, "3.", or empty for none
+    int within = -1;            ///< the container this one is in, or -1
+};
+
+struct cell {
+    pieces text;
+    int columns = 1;
+    bool heading = false;
+};
+
+struct block {
+    enum class kind { paragraph, heading, code, table, rule };
+
+    kind type = kind::paragraph;
+
+    pieces text;                ///< of any but a table and a rule
+    int level = 0;              ///< a heading's
+    std::string language;       ///< code's, if the page says
+    std::vector<std::vector<cell> > rows;
+
+    int within = -1;            ///< in content::containers, or -1
+    bool apart = false;         ///< whether there is a gap above it
+
+    /** What a link to a part of this page may call this one. */
+    std::vector<std::string> names;
+};
+
+struct content {
+    std::string where;                  ///< options::base, as it was given
+    std::string title;
+    std::string language;
+
+    std::vector<block> blocks;
+    std::vector<container> containers;
+    std::vector<std::string> links;     ///< whole ones, each once
+};
+
+struct options {
+    /** Where the page is, for the sake of its links. */
+    std::string base;
+
+    /**
+     * Only its main part, if it says which that is: its `<main>`, or its only
+     * `<article>`. If it does not, or there is nothing in it, all of it.
+     */
+    bool main = false;
+};
+
+content read(const html::document& page, const css::computed& styles,
+             const options& o = options());
+
+/** One line, no wider than was asked, unless it is of code. */
+struct line {
+    pieces text;
+    std::size_t from = 0;       ///< which block
+};
+
+/**
+ * Lines, for a terminal.
+ *
+ * Code is not folded: a line of it broken in two is two lines of code. Nor is
+ * a table squeezed to where its words do not fit, and is a list instead.
+ */
+std::vector<line> lines(const content& c, std::size_t width);
+
+/** The characters alone. */
+std::string text(const std::vector<line>& all);
+
+struct portion {
+    std::string text;
+
+    /** Where to go on from for the rest, or 0 if there is none. */
+    std::size_t next = 0;
+};
+
+/**
+ * Markdown, for a model or to be kept.
+ *
+ * What is in a `<pre>` is there to the byte, but for what read() lets nobody
+ * have. Little else is escaped: a star and a backtick, and what would begin a
+ * line as something else. A link to somewhere on the same page is only `#name`,
+ * the rest of it being known.
+ *
+ * @param from the block to begin at
+ * @param most how many bytes there may be. It stops before the block that
+ *             would be too many, and gives at least one
+ */
+portion markdown(const content& c, std::size_t from = 0,
+                 std::size_t most = std::string::npos);
+
+}
+}
+}
+
+#endif // JLIB_UTIL_PAGE_HH

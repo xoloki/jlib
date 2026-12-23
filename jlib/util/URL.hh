@@ -99,11 +99,27 @@ namespace jlib {
              * URI-reference, and a 302 pointing at "/signin" is the ordinary
              * case rather than the exotic one.
              *
-             * Nothing here resolves a reference against a base.  RFC 3986 5.3
-             * is an algorithm of its own and no caller has needed it yet;
-             * relative() is how to find out that you have one.
+             * Nothing here resolves a reference against a base: resolve()
+             * does, and relative() is how to find out that you need it.
              */
             void parse_reference(const std::string& url);
+
+            /**
+             * What a reference means in something found at `base`: RFC 3986
+             * 5.2, and what a link in a page is.
+             *
+             * It does not throw, because a link is whatever somebody typed.
+             * White space around it goes, as do newlines and tabs in it; what
+             * the grammar has no place for, a space or a letter that is not
+             * ASCII, is percent-encoded; and after http or https a backslash
+             * is a slash.  That is what a browser does with one, and what
+             * comes of it parses, or was never going to: valid() says.
+             *
+             * @param base a URI, with a scheme.  Without one there is nothing
+             *             to resolve against and the reference comes back as
+             *             it was
+             */
+            static std::string resolve(const std::string& base, const std::string& reference);
 
             /** Would it parse as a URI?  The way to ask without catching. */
             static bool valid(const std::string& url);

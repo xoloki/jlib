@@ -25,6 +25,10 @@
 
 #include <jlib/util/abnf.hh>
 
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <vector>
 #include <cstdlib>
 
 namespace jlib {
@@ -89,6 +93,203 @@ namespace jlib {
 
         void URL::parse_reference(const std::string& url) {
             parse(url, "URI-reference");
+        }
+
+        namespace {
+
+        /**
+         * RFC 3986 appendix B: the five parts of any string at all.
+         *
+         * Not the grammar, on purpose.  This splits what somebody typed, which
+         * the grammar may well refuse, and appendix B is the RFC's own way of
+         * doing that.
+         */
+        struct five_parts {
+            std::string scheme, authority, path, query, fragment;
+            bool has_scheme = false, has_authority = false, has_query = false,
+                has_fragment = false;
+
+            explicit five_parts(std::string s) {
+                const auto cut = [&s](char c, std::string& into, bool& has) {
+                    const std::string::size_type at = s.find(c);
+
+                    if(at == std::string::npos) return;
+
+                    has = true;
+                    into = s.substr(at + 1);
+                    s.erase(at);
+                };
+
+                cut('#', fragment, has_fragment);
+                cut('?', query, has_query);
+
+                const std::string::size_type end = s.find_first_of(":/");
+
+                // The one thing a scheme has to be that appendix B does not
+                // ask: begin with a letter.  "1:2" is a path.
+                if(end != std::string::npos && end > 0 && s[end] == ':' &&
+                   std::isalpha((unsigned char)s[0]) &&
+                   std::all_of(s.begin(), s.begin() + long(end), [](unsigned char c) {
+                       return std::isalnum(c) || c == '+' || c == '-' || c == '.';
+                   })) {
+                    has_scheme = true;
+                    scheme = s.substr(0, end);
+                    s.erase(0, end + 1);
+
+                    for(char& c : scheme) c = char(std::tolower((unsigned char)c));
+                }
+
+                if(s.compare(0, 2, "//") == 0) {
+                    const std::string::size_type slash = s.find('/', 2);
+
+                    has_authority = true;
+                    authority = s.substr(2, slash == std::string::npos ? slash : slash - 2);
+                    s.erase(0, slash);
+                }
+
+                path = s;
+            }
+
+            /** 5.3. */
+            std::string str() const {
+                return (has_scheme ? scheme + ":" : "") + (has_authority ? "//" + authority : "") +
+                    path + (has_query ? "?" + query : "") + (has_fragment ? "#" + fragment : "");
+            }
+        };
+
+        /**
+         * 5.2.4, remove_dot_segments.
+         *
+         * By segments rather than by the RFC's loop over an input buffer,
+         * which it says is only one way: taking the front off a string for
+         * every segment is the square of a long path.
+         */
+        std::string without_dots(const std::string& path) {
+            std::vector<std::string> kept;
+
+            const bool rooted = !path.empty() && path[0] == '/';
+
+            for(std::string::size_type at = rooted ? 1 : 0; at <= path.size(); ) {
+                std::string::size_type end = path.find('/', at);
+                const bool last = end == std::string::npos;
+
+                if(last) end = path.size();
+
+                const std::string segment = path.substr(at, end - at);
+
+                if(segment == "." || segment == "..") {
+                    if(segment == ".." && !kept.empty()) kept.pop_back();
+
+                    // "a/." is "a/", and not "a".
+                    if(last) kept.push_back("");
+                }
+                else {
+                    kept.push_back(segment);
+                }
+
+                at = end + 1;
+            }
+
+            std::string out;
+
+            for(std::size_t i = 0; i < kept.size(); i++) out += (i || rooted ? "/" : "") + kept[i];
+
+            return out;
+        }
+
+        /** Percent-encode what no part of a URI may have in it as it is. */
+        std::string encoded(const std::string& s) {
+            static const char* const HEX = "0123456789ABCDEF";
+
+            std::string out;
+
+            for(const char ch : s) {
+                const unsigned char c = (unsigned char)ch;
+
+                if(c <= ' ' || c >= 0x7F || std::strchr("\"<>\\^`{|}", c)) {
+                    out += '%';
+                    out += HEX[c >> 4];
+                    out += HEX[c & 15];
+                }
+                else {
+                    out += ch;
+                }
+            }
+
+            return out;
+        }
+
+        }
+
+        std::string URL::resolve(const std::string& base, const std::string& given) {
+            std::string text;
+
+            for(const char c : jlib::util::trim(given))
+                if(c != '\n' && c != '\r' && c != '\t') text += c;
+
+            const five_parts b(base);
+
+            if(!b.has_scheme) return text;
+
+            const auto web = [](const std::string& scheme) {
+                return scheme == "http" || scheme == "https";
+            };
+
+            // Before anything is split, since it is slashes that split it.
+            const five_parts first(text);
+
+            if(web(first.has_scheme ? first.scheme : b.scheme))
+                std::replace(text.begin(),
+                             text.begin() + long(std::min(text.find_first_of("?#"), text.size())),
+                             '\\', '/');
+
+            const five_parts r(encoded(text));
+
+            // 5.2.2, as it is there.
+            five_parts t = r;
+
+            if(r.has_scheme) {
+                t.path = without_dots(r.path);
+            }
+            else {
+                t.has_scheme = true;
+                t.scheme = b.scheme;
+
+                if(r.has_authority) {
+                    t.path = without_dots(r.path);
+                }
+                else {
+                    t.has_authority = b.has_authority;
+                    t.authority = b.authority;
+
+                    if(r.path.empty()) {
+                        t.path = b.path;
+
+                        if(!r.has_query) {
+                            t.has_query = b.has_query;
+                            t.query = b.query;
+                        }
+                    }
+                    else if(r.path[0] == '/') {
+                        t.path = without_dots(r.path);
+                    }
+                    else {
+                        // 5.2.3, merge.
+                        const std::string::size_type slash = b.path.rfind('/');
+
+                        t.path = without_dots(
+                            b.has_authority && b.path.empty() ? "/" + r.path :
+                            slash == std::string::npos ? r.path :
+                            b.path.substr(0, slash + 1) + r.path);
+                    }
+                }
+            }
+
+            // "http://a" and "http://a/" are the same page, and only one of
+            // them can be asked for.
+            if(web(t.scheme) && t.has_authority && t.path.empty()) t.path = "/";
+
+            return t.str();
         }
 
         void URL::parse(const std::string& url, const char* start) {
