@@ -18,8 +18,8 @@
  *
  */
 
-#ifndef JLIB_APPS_JCODE_HH
-#define JLIB_APPS_JCODE_HH
+#ifndef JLIB_APPS_HARNESS_JCODE_HH
+#define JLIB_APPS_HARNESS_JCODE_HH
 
 /**
  * @file
@@ -764,4 +764,4 @@ std::vector<ai::message> fit(const std::vector<std::vector<ai::message> >& earli
 }
 }
 
-#endif // JLIB_APPS_JCODE_HH
+#endif // JLIB_APPS_HARNESS_JCODE_HH

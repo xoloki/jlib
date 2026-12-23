@@ -69,8 +69,10 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
                     ksp-axes-ps3.map ksp-buttons-ps3.map \
                     tor-axes-ps3.map tor-buttons-ps3.map
 
-EXTRA_DIST = Hyper.hh color.hh magick.hh jserve.hh jcode.hh markup.hh session.hh \
-             jhttpd.hh \
+EXTRA_DIST = Hyper.hh color.hh magick.hh jserve.hh jhttpd.hh \
+             harness/commands.hh harness/input.hh harness/jcode.hh \
+             harness/markup.hh harness/model.hh harness/screen.hh \
+             harness/session.hh harness/settings.hh harness/worker.hh \
              jhttpd.conf.example jhttpd.service.example \
              jhttpd.logrotate.example
 
@@ -94,7 +96,13 @@ jcrypt_LDADD   = $(JCRYPT_LA) $(JSYS_LA)
 jm3u_SOURCES = jm3u.cc
 jm3u_LDADD   = $(JSYS_LA) $(JUTIL_LA)
 
-juanaco_SOURCES  = juanaco.cc jcode.cc markup.cc session.cc
+# What juanaco and jcode are made of is in harness/, and each program keeps one
+# file here (#513).  That directory cannot be called after either of them: with
+# subdir-objects its objects go in a build directory of the same name, which is
+# where the program itself has to be.
+juanaco_SOURCES  = juanaco.cc harness/commands.cc harness/input.cc \
+                   harness/jcode.cc harness/markup.cc harness/screen.cc \
+                   harness/session.cc harness/settings.cc harness/worker.cc
 juanaco_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
 juanaco_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
                    $(CURSES_LIBS)
@@ -116,7 +124,7 @@ jhttpd_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
 # jcode's main is separate from its implementation because a test compiles
 # the implementation and cannot have a second main().  jserve needs no such
 # split: its endpoint is a header.
-jcode_SOURCES   = jcode_main.cc jcode.cc
+jcode_SOURCES   = jcode_main.cc harness/jcode.cc
 jcode_CPPFLAGS  = $(AM_CPPFLAGS)
 jcode_LDADD     = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 

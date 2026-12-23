@@ -18,7 +18,7 @@
  *
  */
 
-#include <jlib/apps/jcode.hh>
+#include <jlib/apps/harness/jcode.hh>
 
 #include <jlib/util/json.hh>
 #include <climits>

@@ -2,7 +2,7 @@
 
 A map. Every type named here is documented at its declaration, and where the two disagree the header is right.
 
-- `jlib/apps/jcode.hh`, `jcode.cc`, `jcode_main.cc`
+- `jlib/apps/harness/jcode.hh`, `jcode.cc`, and `jlib/apps/jcode_main.cc`
 - `docs/jserve.md` — the server it talks to
 
 A coding harness over jserve: read the files, lay out a request that fits, send it down a connection that stays open, stream the reply, read the edits out of it, and put them on disk after saying what will happen.

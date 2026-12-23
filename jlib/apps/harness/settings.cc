@@ -1,0 +1,386 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ */
+
+#include <jlib/apps/harness/settings.hh>
+
+#include <jlib/sys/sys.hh>
+#include <jlib/util/URL.hh>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <fstream>
+
+#include <sys/stat.h>
+
+namespace jlib {
+namespace apps {
+namespace juanaco {
+
+namespace {
+
+/** A whole number with nothing after it, or false. */
+bool whole_number(const std::string& v, unsigned long long& n) {
+    if(v.empty() || v.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+
+    errno = 0;
+    n = std::strtoull(v.c_str(), 0, 10);
+
+    return errno == 0;
+}
+
+/** A directory as the filesystem names it, or empty if there is none. */
+std::string real_directory(const std::string& path) {
+    char* r = ::realpath(path.c_str(), 0);
+
+    if(!r) return "";
+
+    const std::string out = r;
+
+    std::free(r);
+
+    return out;
+}
+
+}
+
+std::string apply(const setting& v, options& o, state& s) {
+    const std::string& n = v.name;
+
+    unsigned long long u = 0;
+
+    const auto number = [&](unsigned long long most) -> bool {
+        return whole_number(v.value, u) && u <= most;
+    };
+
+    const auto onoff = [&](bool& b) -> std::string {
+        if(v.value == "on" || v.value == "true") { b = true; return ""; }
+        if(v.value == "off" || v.value == "false") { b = false; return ""; }
+
+        return n + " is on or off, not '" + v.value + "'";
+    };
+
+    if(n == "url") { o.url = v.value; return ""; }
+    if(n == "model") { o.model = v.value; return ""; }
+    if(n == "build") { o.build = v.value; return ""; }
+
+    if(n == "key-command") { o.key_command = v.value; return ""; }
+
+    if(n == "instructions") {
+        o.instructions = v.value;
+        o.instructions_named = true;
+
+        return "";
+    }
+
+    if(n == "context") {
+        if(!number(0xffffffffu) || u == 0)
+            return "context is a number of tokens, not '" + v.value + "'";
+
+        o.context = std::size_t(u);
+
+        return "";
+    }
+
+    if(n == "tokens" || n == "rounds" || n == "attempts") {
+        if(!number(0xffffffffu))
+            return n + " is a whole number, not '" + v.value + "'";
+
+        (n == "tokens" ? o.tokens : n == "rounds" ? s.rounds : s.attempts) =
+            unsigned(u);
+
+        return "";
+    }
+
+    if(n == "timeout") {
+        char* end = 0;
+
+        errno = 0;
+
+        const double d = v.value.empty() ? 0 : std::strtod(v.value.c_str(), &end);
+
+        if(v.value.empty() || *end || errno || !(d > 0) || d > 1e9)
+            return "timeout is a number of seconds, not '" + v.value + "'";
+
+        o.timeout = d;
+
+        return "";
+    }
+
+    if(n == "format") {
+        if(v.value == "whole") { s.edits = jcode::format::whole; return ""; }
+        if(v.value == "hunks") { s.edits = jcode::format::hunks; return ""; }
+
+        return "format is whole or hunks, not '" + v.value + "'";
+    }
+
+    // `loop` is /mode build: `build` names the command, and this says
+    // whether it runs between attempts.
+    if(n == "loop") return onoff(s.build);
+    if(n == "yes") return onoff(o.yes);
+    if(n == "stream") return onoff(o.stream);
+    if(n == "color") return onoff(o.color);
+    if(n == "mouse") return onoff(o.mouse);
+
+    return "no such setting: " + n;
+}
+
+std::string config_path() {
+    const char* x = std::getenv("XDG_CONFIG_HOME");
+
+    if(x && x[0] == '/') return std::string(x) + "/juanaco/config";
+
+    const char* h = std::getenv("HOME");
+
+    if(h && *h) return std::string(h) + "/.config/juanaco/config";
+
+    return "";
+}
+
+config read_config(const std::string& path, const std::string& root,
+                   std::string& error) {
+    config c;
+
+    if(path.empty()) return c;
+
+    // Asked of stat() rather than the stream, which promises nothing about
+    // errno: missing is fine, anything else that is not a readable file is
+    // not.
+    struct stat st;
+
+    if(::stat(path.c_str(), &st) != 0) {
+        if(errno == ENOENT) return c;
+
+        error = path + ": " + std::strerror(errno);
+
+        return c;
+    }
+
+    std::ifstream in(path.c_str());
+
+    if(S_ISDIR(st.st_mode) || !in) {
+        error = path + ": " + (S_ISDIR(st.st_mode) ? "a directory, not a file"
+                                                    : "cannot be read");
+
+        return c;
+    }
+
+    c.path = path;
+
+    const std::string here = real_directory(root.empty() ? "." : root);
+
+    struct section {
+        std::string written;
+        std::size_t depth = 0;
+        std::vector<setting> settings;
+    };
+
+    std::vector<setting> top;
+
+    // A deque, so `into` survives the next section being added.
+    std::deque<section> matched;
+
+    // Where the lines being read go: the top, a matching section, or nowhere.
+    std::vector<setting>* into = &top;
+    std::vector<setting> ignored;
+
+    std::string line;
+
+    for(unsigned int number = 1; std::getline(in, line); number++) {
+        const std::string where = path + ":" + std::to_string(number);
+
+        const std::size_t first = line.find_first_not_of(" \t\r");
+
+        if(first == std::string::npos || line[first] == '#') continue;
+
+        const std::size_t last = line.find_last_not_of(" \t\r");
+
+        const std::string text = line.substr(first, last - first + 1);
+
+        if(text[0] == '[') {
+            if(text.size() < 3 || text.back() != ']') {
+                error = where + ": a section is [directory]";
+
+                return c;
+            }
+
+            std::string dir = text.substr(1, text.size() - 2);
+
+            const char* h = std::getenv("HOME");
+
+            if(dir[0] == '~' && (dir.size() == 1 || dir[1] == '/') && h)
+                dir = h + dir.substr(1);
+
+            const std::string real = real_directory(dir);
+
+            const bool in_it =
+                !real.empty() && !here.empty() &&
+                (here == real || real == "/" ||
+                 here.compare(0, real.size() + 1, real + "/") == 0);
+
+            if(in_it) {
+                section sec;
+
+                sec.written = text.substr(1, text.size() - 2);
+                sec.depth = real == "/" ? 0 : real.size();
+
+                matched.push_back(sec);
+
+                into = &matched.back().settings;
+            }
+            else {
+                ignored.clear();
+
+                into = &ignored;
+            }
+
+            continue;
+        }
+
+        const std::size_t eq = text.find('=');
+
+        if(eq == std::string::npos || eq == 0) {
+            error = where + ": not name = value";
+
+            return c;
+        }
+
+        setting v;
+
+        v.name = text.substr(0, text.find_last_not_of(" \t", eq - 1) + 1);
+
+        const std::size_t value = text.find_first_not_of(" \t", eq + 1);
+
+        v.value = value == std::string::npos ? "" : text.substr(value);
+        v.where = where;
+
+        into->push_back(v);
+    }
+
+    // The order they apply in: the top, then the sections from the least
+    // specific to the most. Stable, so two sections for one directory apply
+    // in the order they were written.
+    std::stable_sort(matched.begin(), matched.end(),
+                     [](const section& a, const section& b) {
+                         return a.depth < b.depth;
+                     });
+
+    c.settings = top;
+
+    for(const section& sec : matched) {
+        c.sections.push_back(sec.written);
+        c.settings.insert(c.settings.end(), sec.settings.begin(),
+                          sec.settings.end());
+    }
+
+    return c;
+}
+
+std::vector<std::string> words(const std::string& line) {
+    std::vector<std::string> out;
+
+    std::size_t i = 0;
+
+    while(i < line.size()) {
+        while(i < line.size() && line[i] == ' ') i++;
+
+        const std::size_t start = i;
+
+        while(i < line.size() && line[i] != ' ') i++;
+
+        if(i > start) out.push_back(line.substr(start, i - start));
+    }
+
+    return out;
+}
+
+bool read_key(const std::string& command, std::string& key, std::string& why) {
+    const std::vector<std::string> argv = words(command);
+
+    if(argv.empty()) { why = "names no program"; return false; }
+
+    std::string out, err;
+    int status = 0;
+
+    try { status = sys::run(argv, out, err); }
+    catch(std::exception& e) {
+        why = argv[0] + " could not be run: " + e.what();
+
+        return false;
+    }
+
+    if(status != 0) {
+        const std::string first = err.substr(0, err.find('\n'));
+
+        why = argv[0] + " exited " + std::to_string(status) +
+              (first.empty() ? std::string() : ": " + first);
+
+        return false;
+    }
+
+    const std::size_t from = out.find_first_not_of(" \t\r\n");
+
+    if(from == std::string::npos) { why = argv[0] + " printed nothing"; return false; }
+
+    const std::string got =
+        out.substr(from, out.find_last_not_of(" \t\r\n") - from + 1);
+
+    for(const char c : got)
+        if((unsigned char)c <= ' ' || c == 0x7f) {
+            why = argv[0] + " printed more than one word, or a control "
+                  "character; a key is one token";
+
+            return false;
+        }
+
+    key = got;
+
+    return true;
+}
+
+bool may_carry_key(const std::string& url, std::string& why) {
+    try {
+        const util::URL u(url);
+
+        const std::string scheme = u.get_protocol();
+        const std::string host = u.get_host();
+
+        if(scheme == "https") return true;
+
+        if(scheme == "http" &&
+           (host == "localhost" || host == "::1" || host.rfind("127.", 0) == 0))
+            return true;
+
+        why = "a key is sent only over https, or to this machine, and " + url +
+              " is neither";
+    }
+    catch(std::exception& e) {
+        why = "the url does not parse: " + std::string(e.what());
+    }
+
+    return false;
+}
+
+}
+}
+}

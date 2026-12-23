@@ -18,8 +18,8 @@
  *
  */
 
-#ifndef JLIB_APPS_SESSION_HH
-#define JLIB_APPS_SESSION_HH
+#ifndef JLIB_APPS_HARNESS_SESSION_HH
+#define JLIB_APPS_HARNESS_SESSION_HH
 
 /**
  * juanaco's sessions on disk (#503): what a conversation is made of, one JSON
@@ -159,4 +159,4 @@ private:
 }
 }
 
-#endif // JLIB_APPS_SESSION_HH
+#endif // JLIB_APPS_HARNESS_SESSION_HH

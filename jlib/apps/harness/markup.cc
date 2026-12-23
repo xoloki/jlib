@@ -18,7 +18,7 @@
  *
  */
 
-#include <jlib/apps/markup.hh>
+#include <jlib/apps/harness/markup.hh>
 
 namespace jlib {
 namespace apps {

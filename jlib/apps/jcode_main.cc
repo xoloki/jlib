@@ -45,7 +45,7 @@
  * side of a network is somebody's paid API with a key this does not carry.
  */
 
-#include <jlib/apps/jcode.hh>
+#include <jlib/apps/harness/jcode.hh>
 
 #include <jlib/ai/openai.hh>
 
