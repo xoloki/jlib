@@ -135,6 +135,8 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 | Enter | sends — or, while a request is in flight, is refused and the line kept |
 | Ctrl-J | a newline in the prompt rather than a send |
 | Ctrl-U | clears the prompt |
+| Up, Down | bring back what was sent before, and come forward again |
+| the wheel, or a trackpad | scrolls the transcript |
 | Ctrl-B, Page Up | reads back a page |
 | Ctrl-F, Page Down | comes forward a page |
 | End | returns to the end |
@@ -144,9 +146,13 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 
 **Ctrl-U is load-bearing, not a convenience.** A line refused because a request is in flight stays in the prompt, which is the kind thing to do with a paragraph — and without a way to clear it, `/quit` typed next became `and so is this/quit`, which is not a command, so it was refused in turn and Ctrl-C was the only way out.
 
+**Up brings back the prompt sent before**, and again the one before that (#514), to send again or change first. Down comes forward, and past the newest is whatever was being typed, as it was left. Commands are there too, and the same line twice running is there once. In a prompt of several lines Up and Down move between the lines first, and only from the first or the last go to what was sent. Changing a line brought back does not change what was sent: the change lasts until something is. Clearing one with Ctrl-U keeps the place, as a shell does. A resumed session starts with its own prompts, though not its commands, which it does not keep.
+
 **Reading back** (#512) turns a screen less two rows, so the last lines read are still there to go on from. Ctrl-B and Ctrl-F are `less`'s, and are there because a Page key may not be: a laptop has them under fn, as fn-Up and fn-Down, and a terminal may keep one, or its shifted one, for itself. Either is taken when it comes. The terminal's own scrollback cannot help, since juanaco draws on the alternate screen.
 
-While somebody is reading back, what arrives goes on below without moving the view, and the rule under the transcript says how many rows are there. Sending anything returns to the end, and so does a write question when it is asked; the pages still turn while it waits, to read what it is about. A reader's place is kept as an entry and how far into its text, not as a count of rows, because the rows are made afresh at every width: a resize leaves the same words at the top. The mouse wheel is not asked for, because a terminal that sends it to a program stops letting the mouse select text.
+While somebody is reading back, what arrives goes on below without moving the view, and the rule under the transcript says how many rows are there. Sending anything returns to the end, and so does a write question when it is asked; the pages still turn while it waits, to read what it is about. A reader's place is kept as an entry and how far into its text, not as a count of rows, because the rows are made afresh at every width: a resize leaves the same words at the top.
+
+**The wheel scrolls the transcript because juanaco asks the terminal for it**, and that has a price: **selecting text by dragging then needs a key held**, fn in Apple's Terminal, and often Shift or Option in others. Left unasked, a terminal turns the wheel into arrow keys on the alternate screen, and Up and Down are for what was sent before. Nor can the two be told apart by speed. Measured on Apple's Terminal, a scroll sends an arrow every 17ms at its fastest and one at a time up to 120ms apart as it dies away, and a held key repeats every 83. `mouse = off` leaves the mouse to the terminal: dragging selects again, and the wheel goes through what was sent.
 
 A prompt that starts with a slash is written `//like-this`, IRC's convention, because a coding harness meets a leading slash the first time someone pastes an absolute path.
 
@@ -205,6 +211,7 @@ loop = on
 | `yes` | `--yes`, `--ask` | off |
 | `stream` | `--stream`, `--no-stream` | on |
 | `color` | `--color`, `--no-color` | on, unless `NO_COLOR` is set |
+| `mouse` | `--mouse`, `--no-mouse` | on: the wheel scrolls the transcript |
 | `instructions` | `--instructions` | `AGENTS.md`, else `CLAUDE.md`; empty for none |
 | `key-command` | `--key-command` | none: no `Authorization` is sent |
 
@@ -363,4 +370,4 @@ There is still no estimate, deliberately: prefill is superlinear and machine-dep
 
 ## Deliberately absent
 
-No mouse, no split panes, no syntax highlighting, no diff viewer beyond plain hunks, no MCP, no sub-agents. Each is where a terminal interface stops being a program and becomes a project.
+No mouse beyond the wheel, no split panes, no syntax highlighting, no diff viewer beyond plain hunks, no MCP, no sub-agents. Each is where a terminal interface stops being a program and becomes a project.

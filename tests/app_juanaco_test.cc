@@ -1324,6 +1324,46 @@ int main() {
             ok("it stops at the beginning", top.row(FIRST_ROW) == "-- juanaco.  /help lists the commands.",
                top.dump());
 
+            // **The wheel** (#514), as a terminal asked for it reports it:
+            // 64 is up and 65 down, a row each, and they come in bursts.
+            const auto wheel = [](const std::string& button, int times) {
+                std::string all;
+
+                for(int i = 0; i < times; i++) all += "\x1b[<" + button + ";20;10M";
+
+                return all;
+            };
+
+            const tests::vt turned = press(*p, wheel("65", 7));
+
+            ok("the wheel turns it a row at a time", turned.row(FIRST_ROW) == top.row(FIRST_ROW + 7),
+               turned.dump());
+
+            // With a key held, which is 4, 8 or 16 more.
+            const tests::vt back = press(*p, wheel("64", 3) + wheel("68", 2));
+
+            ok("  and back", back.row(FIRST_ROW) == top.row(FIRST_ROW + 2), back.dump());
+
+            // A click and its release, and the wheel pushed sideways.
+            const tests::vt same = press(*p, wheel("0", 1) + "\x1b[<0;20;10m" + wheel("66", 2));
+
+            ok("  a click and a sideways push do nothing, and are not typed",
+               same.dump() == back.dump() && same.row(PROMPT_ROW) == ">", same.dump());
+
+            // A report in two pieces, straight after a whole one, which is
+            // when the rest of it is not being waited for as a key is.
+            p->send(wheel("64", 1) + "\x1b[<64;2");
+            p->settle(0.1);
+
+            const tests::vt split = press(*p, "0;10Mtyped");
+
+            ok("  one that comes in two pieces is one, and what is typed after is typed",
+               split.dump().find(top.row(FIRST_ROW + 1)) != std::string::npos &&
+                   split.row(FIRST_ROW) == top.row(FIRST_ROW) && split.row(PROMPT_ROW) == "> typed",
+               split.dump());
+
+            press(*p, "\x15");
+
             const tests::vt down = press(*p, FORWARD);
 
             ok("Ctrl-F comes forward by as much",
@@ -1414,6 +1454,21 @@ int main() {
             p->send("/quit\r");
 
             ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+
+            const std::size_t on = p->seen().find("\x1b[?1000h"), off = p->seen().find("\x1b[?1000l");
+
+            ok("  and gives the mouse back to the terminal",
+               on != std::string::npos && off != std::string::npos && on < off);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--no-mouse" });
+
+            p->send("/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+
+            ok("--no-mouse never takes it", p->seen().find("\x1b[?1000") == std::string::npos);
         }
 
         {
@@ -1514,6 +1569,170 @@ int main() {
 
             ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
         }
+    }
+
+    {
+        // **What was sent, brought back** (#514), read off the prompt's row
+        // and, for what is sent again, from what the endpoint is sent.
+        std::cout << "\ninput history (#514):\n";
+
+        tests::tree tr;
+
+        ::setenv("XDG_DATA_HOME", (tr.path + "/data").c_str(), 1);
+
+        const std::string UP = "\x1bOA", DOWN = "\x1bOB";
+
+        sc.content = "Nothing to change.";
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path,
+                                              "--yes", "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto ask = [&](tests::pty& p, const std::string& keys) {
+            const int n = sc.requests + 1;
+
+            p.send(keys + "\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            return std::string(sc.last_body);
+        };
+
+        // Keys, and whether the prompt's row then reads `want`.
+        const auto reads = [](tests::pty& p, const std::string& keys, const std::string& want) {
+            p.send(keys);
+
+            until(p, [&want](const tests::vt& v) { return v.row(PROMPT_ROW) == want; }, 3.0);
+
+            return shown(p).row(PROMPT_ROW) == want;
+        };
+
+        const auto now = [](tests::pty& p) { return shown(p).dump(); };
+
+        {
+            std::unique_ptr<tests::pty> p = start({});
+
+            p->send("half");
+
+            ok("with nothing sent, Up and Down leave the line alone",
+               reads(*p, UP + DOWN + UP + "!", "> half!"), now(*p));
+
+            p->send("\x15");
+
+            ask(*p, "first");
+
+            p->send("/mode\r");
+
+            until(*p, [](const tests::vt& v) { return v.shows("-- edits"); }, 5.0);
+
+            ask(*p, "second");
+            ask(*p, "second");
+
+            ok("Up brings back what was sent, once if it was sent twice running",
+               reads(*p, "typing" + UP, "> second") && reads(*p, UP, "> /mode"), now(*p));
+
+            ok("  and stops at the first", reads(*p, UP, "> first") && reads(*p, UP + UP, "> first"),
+               now(*p));
+
+            ok("Down comes forward again, to what was being typed",
+               reads(*p, DOWN, "> /mode") && reads(*p, DOWN, "> second") &&
+                   reads(*p, DOWN, "> typing") && reads(*p, DOWN + "!", "> typing!"), now(*p));
+
+            // Changed, left and come back to.
+            ok("a line brought back can be changed, with the caret at its end",
+               reads(*p, UP + " thoughts", "> second thoughts") &&
+                   reads(*p, UP, "> /mode") && reads(*p, DOWN, "> second thoughts"), now(*p));
+
+            const std::string body = ask(*p, "");
+
+            ok("  and sent", body.find("second thoughts") != std::string::npos,
+               body.substr(body.size() > 300 ? body.size() - 300 : 0));
+
+            ok("  which leaves what was sent before as it was",
+               reads(*p, UP, "> second thoughts") && reads(*p, UP, "> second"), now(*p));
+
+            // Cleared, it is still that place in the history, as in a shell.
+            ok("clearing a line brought back keeps the place",
+               reads(*p, "\x15" + UP, "> /mode") && reads(*p, DOWN + DOWN + DOWN, ">"), now(*p));
+
+            // Three lines, the middle one short: "abcdef", "gh", "ijklmn".
+            p->send("abcdef\ngh\nijklmn");
+
+            until(*p, [](const tests::vt& v) { return v.row(PROMPT_ROW) == "  ijklmn"; }, 3.0);
+
+            // Marking each line on the way: from the end of the third to the
+            // end of the shorter second, up to the column that is, and down
+            // by way of the second, whose end is column three.
+            const bool moved = reads(*p, UP + "2" + UP + "1" + DOWN + DOWN + "3", "  ijk3lmn");
+
+            ok("in several lines, Up and Down move between them, column by column",
+               moved && shown(*p).row(PROMPT_ROW - 1) == "  gh2" &&
+                   shown(*p).row(PROMPT_ROW - 2) == "> abc1def", now(*p));
+
+            // Two to the first line, and a third to what was sent.
+            ok("  and go to what was sent only from the first",
+               reads(*p, UP + UP + UP, "> second thoughts"), now(*p));
+
+            ok("  coming back to all of it, at the end, and no further than that",
+               reads(*p, DOWN + DOWN + "4", "  ijk3lmn4") &&
+                   shown(*p).row(PROMPT_ROW - 2) == "> abc1def", now(*p));
+
+            p->send("\x15/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--resume" });
+
+            ok("a resumed session starts with its own prompts",
+               reads(*p, UP, "> second thoughts") && reads(*p, UP, "> second") &&
+                   reads(*p, UP, "> first"), now(*p));
+
+            p->send("\x15");
+
+            // A line refused is not one sent.
+            sc.first_delay = 1.0;
+
+            p->send("a slow one\r");
+
+            until(*p, [](const tests::vt& v) { return v.shows("> a slow one"); }, 5.0);
+
+            p->send("too soon\r");
+
+            until(*p, [](const tests::vt& v) { return v.shows("still working"); }, 5.0);
+
+            ok("a prompt refused while a reply is coming is kept, and says how to stop it",
+               shown(*p).row(PROMPT_ROW) == "> too soon" && shown(*p).shows("Escape stops the reply"),
+               now(*p));
+
+            ok("  and is not one that was sent", reads(*p, UP, "> a slow one") &&
+               reads(*p, UP, "> second thoughts") && reads(*p, DOWN + DOWN, "> too soon"), now(*p));
+
+            until(*p, [](const tests::vt& v) {
+                return v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            sc.first_delay = 0;
+
+            p->send("\x15/quit\r");
+
+            ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        }
+
+        ::setenv("XDG_DATA_HOME", (home.path + "/data").c_str(), 1);
     }
 
     {
@@ -3625,6 +3844,9 @@ int main() {
 
 
         ok("  and says that it did not wait", said);
+
+        ok("  and still gives the mouse back",
+           p.seen().rfind("\x1b[?1000l") != std::string::npos);
 
         ok("  nothing was written", tr.get("hello.cc") == "original\n",
            "[" + tr.get("hello.cc") + "]");

@@ -50,7 +50,8 @@
  * `DCH` (`ESC[nP`), `ICH` (`ESC[n@`) and `ECH` (`ESC[nX`) -- **scrolling**:
  * the region (`DECSTBM`, `ESC[t;br`), `SU` and `SD` (`ESC[nS`, `ESC[nT`),
  * `IL` and `DL` (`ESC[nL`, `ESC[nM`), `IND`, `RI` and `NEL` (`ESC D`,
- * `ESC M`, `ESC E`) -- `REP` (`ESC[nb`), and `CR`, `LF` and `BS`, with `LF` at the region's
+ * `ESC M`, `ESC E`) -- `REP` (`ESC[nb`), `DECSC` and `DECRC` (`ESC 7`,
+ * `ESC 8`), and `CR`, `LF` and `BS`, with `LF` at the region's
  * bottom margin scrolling it. `SGR` (`ESC[...m`) is kept as far as bold and
  * the foreground colour, per cell, and style() reads it (#507). Every other
  * CSI -- cursor visibility and the like -- is parsed and discarded, and the two character-set sequences (`ESC(B`)
@@ -80,6 +81,12 @@
  * terminal's description offers it: Ubuntu's `xterm` does and macOS's does
  * not. So a test drawing a row of `k`s passed on the one and, with this
  * discarding the sequence, saw a single `k` on the other.
+ *
+ * **And saving the cursor, round a scroll region** (#514). Setting a region
+ * homes the cursor, so ncurses saves it before and restores it after, and
+ * the `LF` that follows scrolls because it is on the region's last row.
+ * Without the restore it was a `LF` at the top, which scrolls nothing, and a
+ * prompt going to a second line was written over its first.
  *
  * ### What it does not model, and where that will bite
  *
@@ -285,6 +292,18 @@ private:
         if(kind == 'M') { reverse_index(); return at + 1; }
         if(kind == 'E') { index(); m_col = 0; return at + 1; }
 
+        // DECSC and DECRC, which keep the style along with the place.
+        if(kind == '7') { m_saved = { m_row, m_col, m_bold, m_fg }; return at + 1; }
+
+        if(kind == '8') {
+            m_row = m_saved.row;
+            m_col = m_saved.col;
+            m_bold = m_saved.bold;
+            m_fg = m_saved.fg;
+
+            return at + 1;
+        }
+
         if(kind != '[') return at + 1;                  // ESC something: skip
 
         // CSI: parameters, then a final byte in @..~
@@ -464,6 +483,14 @@ private:
     // What the next character is written in.
     bool m_bold = false;
     int m_fg = 0;
+
+    // What DECRC goes back to: home, until something has been saved.
+    struct saved {
+        int row = 0;
+        int col = 0;
+        bool bold = false;
+        int fg = 0;
+    } m_saved;
 
     // The scroll region, inclusive; the whole screen until one is set.
     int m_top = 0;

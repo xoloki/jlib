@@ -475,6 +475,10 @@ struct options {
      */
     bool color = !std::getenv("NO_COLOR") || !*std::getenv("NO_COLOR");
 
+    /** Whether the wheel scrolls the transcript; see ui::key() for what that
+     *  costs. */
+    bool mouse = true;
+
     /** The files put in front of the model, named on the command line. */
     std::vector<std::string> names;
 
@@ -610,6 +614,7 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "yes") return onoff(o.yes);
     if(n == "stream") return onoff(o.stream);
     if(n == "color") return onoff(o.color);
+    if(n == "mouse") return onoff(o.mouse);
 
     return "no such setting: " + n;
 }
@@ -1598,8 +1603,17 @@ class ui {
 public:
     enum tone { plain = 0, you_tone, note_tone, tool_tone, build_tone, code_tone, head_tone };
 
-    /** @param colour whether to use any, where the terminal has it */
-    explicit ui(bool colour) {
+    /**
+     * What key() gives for the wheel, up and down: past anything curses
+     * names. WHEEL is the start of a report, before it has been read.
+     */
+    static const int WHEEL = KEY_MAX + 1, WHEEL_UP = KEY_MAX + 2, WHEEL_DOWN = KEY_MAX + 3;
+
+    /**
+     * @param colour whether to use any, where the terminal has it
+     * @param mouse  whether to ask for the wheel; see key()
+     */
+    ui(bool colour, bool mouse) : m_mouse(mouse) {
         // Before initscr, and not optional: without it ncurses runs in the C
         // locale and draws each *byte* as a cell, so one four-byte character
         // becomes four cells of rubbish. jalpaca found that with a model that
@@ -1632,7 +1646,17 @@ public:
         // getch() for a key decoder of our own, because curses owns the
         // terminal's input. Not worth it at this size; worth revisiting if
         // the poll ever shows up in a profile.
-        timeout(50);
+        timeout(PULSE);
+
+        // Asked for by hand rather than through mousemask(), whose older
+        // version, which macOS has, knows no button for the wheel turning
+        // down. 1000 is presses, which a wheel's turn is reported as, and
+        // 1006 is the form of report whose numbers are written out.
+        if(m_mouse) {
+            define_key("\033[<", WHEEL);
+            putp("\033[?1000h\033[?1006h");
+            fflush(stdout);
+        }
 
         if(colour && has_colors()) {
             start_color();
@@ -1653,24 +1677,101 @@ public:
         layout();
     }
 
-    ~ui() { endwin(); }
+    ~ui() { leave(); }
+
+    /** Give the terminal back, as it was. */
+    void leave() {
+        if(m_mouse) {
+            putp("\033[?1006l\033[?1000l");
+            fflush(stdout);
+        }
+
+        endwin();
+    }
+
+    /**
+     * The next key, or ERR when none came in `wait` milliseconds.
+     *
+     * **The wheel is one, and has to be asked for** (#514). On the alternate
+     * screen a terminal turns it into arrow keys, and those are for what was
+     * sent before. They cannot be told apart by how fast they come: measured
+     * on Apple's Terminal, the end of a scroll sends one at a time as much as
+     * 120ms apart, and a held key repeats every 83. What asking costs is
+     * selecting text by dragging, which then wants a key held with it.
+     *
+     * A click is reported too and is nobody's business here, so it is read
+     * and dropped, or its numbers would be typed into the prompt.
+     */
+    int key(int wait = PULSE) {
+        timeout(wait);
+
+        const int c = getch();
+
+        if(c != WHEEL) return c;
+
+        // The rest of a report is on its way whatever the caller was willing
+        // to wait, and left unread it would be typed into the prompt. Longer
+        // than it could need, since it is only ever waited out by a terminal
+        // that stopped in the middle of one.
+        timeout(500);
+
+        // `button;column;row`, then M, or m for a release.
+        std::string report;
+
+        for(int d = getch(); d != 'M'; d = getch()) {
+            if(d == ERR || d == 'm' || report.size() > 32) return ERR;
+
+            report += char(d);
+        }
+
+        const int button = std::atoi(report.c_str());
+
+        // 64 is a wheel's, and the two lowest bits which way: 2 and 3 are
+        // sideways. The rest are the keys held with it.
+        if(!(button & 64) || (button & 2)) return ERR;
+
+        return button & 1 ? WHEEL_DOWN : WHEEL_UP;
+    }
+
+    /**
+     * How many rows the wheel has turned, down being more than 0, from the
+     * turn `c` and any more already waiting. One flick is hundreds of them,
+     * and each on its own would be a screen drawn.
+     */
+    int turned(int c) {
+        int rows = 0;
+
+        while(c == WHEEL_UP || c == WHEEL_DOWN) {
+            rows += c == WHEEL_DOWN ? 1 : -1;
+            c = key(0);
+        }
+
+        if(c != ERR) ungetch(c);
+
+        return rows;
+    }
 
     ui(const ui&) = delete;
     ui& operator=(const ui&) = delete;
 
     /**
-     * Turn `pages` of the transcript, back when negative (#512).
+     * Turn a page of the transcript, back when `pages` is negative (#512).
      *
      * A page is a screen less two rows, so that the last lines read are still
      * there to go on from.
      */
     void page(const transcript& t, int pages) {
+        scroll_by(t, pages * int(m_view > 3 ? m_view - 2 : 1));
+    }
+
+    /** Move the view by so many rows, back when negative. */
+    void scroll_by(const transcript& t, int rows) {
         const std::vector<line> ls = lines(t);
 
         const std::size_t first = first_row(ls);
-        const std::size_t by = m_view > 3 ? m_view - 2 : 1;
+        const std::size_t by = std::size_t(rows < 0 ? -rows : rows);
 
-        const std::size_t to = pages > 0 ? first + by : first > by ? first - by : 0;
+        const std::size_t to = rows > 0 ? first + by : first > by ? first - by : 0;
 
         // first_row() sees to it if this is the end.
         if(to < ls.size()) {
@@ -2161,6 +2262,10 @@ private:
     int m_rows = 0;
     int m_cols = 0;
     bool m_colour = false;
+    bool m_mouse = false;
+
+    // How long a key is waited for, in milliseconds; see the constructor.
+    static const int PULSE = 50;
 
     // How many rows of transcript the last draw had room for.
     std::size_t m_view = 1;
@@ -2255,6 +2360,83 @@ bool same_file(const std::string& root, const std::string& offered,
     const std::string a = offerable(root, offered, why);
 
     return !a.empty() && a == offerable(root, typed, why);
+}
+
+/**
+ * What has been sent, for Up and Down to bring back to the prompt (#514).
+ *
+ * The last line is always the one being typed now, so coming forward past
+ * the newest is no special case: it is there, as it was left. A line brought
+ * back and changed keeps the change while it is moved away from and back, and
+ * loses it when something is sent, since what was sent is what the history is
+ * of.
+ */
+class input_history {
+public:
+    /** A line was sent. The same one twice running is there once. */
+    void sent(const std::string& line) {
+        if(m_sent.empty() || m_sent.back() != line) m_sent.push_back(line);
+
+        m_lines = m_sent;
+        m_lines.push_back("");
+        m_at = m_sent.size();
+    }
+
+    /** Swap `prompt` for the line before it, or say there is none. */
+    bool back(std::string& prompt) { return m_at > 0 && go(m_at - 1, prompt); }
+
+    /** And for the one after. */
+    bool forward(std::string& prompt) {
+        return m_at + 1 < m_lines.size() && go(m_at + 1, prompt);
+    }
+
+private:
+    bool go(std::size_t to, std::string& prompt) {
+        m_lines[m_at] = prompt;
+        m_at = to;
+        prompt = m_lines[m_at];
+
+        return true;
+    }
+
+    std::vector<std::string> m_sent;
+    std::vector<std::string> m_lines = std::vector<std::string>(1);
+    std::size_t m_at = 0;
+};
+
+/**
+ * Move `caret` up a line of the prompt, or down one, to the same column or
+ * the end of a shorter line. False when there is no line that way.
+ */
+bool move_line(const std::string& prompt, std::size_t& caret, bool up) {
+    const std::size_t npos = std::string::npos;
+
+    // Where the caret's line starts, and the one it is going to.
+    const std::size_t nl = caret ? prompt.rfind('\n', caret - 1) : npos;
+    const std::size_t here = nl == npos ? 0 : nl + 1;
+
+    std::size_t there;
+
+    if(up) {
+        if(!here) return false;
+
+        const std::size_t before = here > 1 ? prompt.rfind('\n', here - 2) : npos;
+
+        there = before == npos ? 0 : before + 1;
+    }
+    else {
+        const std::size_t after = prompt.find('\n', caret);
+
+        if(after == npos) return false;
+
+        there = after + 1;
+    }
+
+    const std::string line = prompt.substr(there, prompt.find('\n', there) - there);
+
+    caret = there + head(line, chars_in(prompt.substr(here), caret - here)).size();
+
+    return true;
 }
 
 /** When, to the minute, as the clock on this machine has it. */
@@ -2400,7 +2582,9 @@ const char* HELP[] = {
     "",
     "A prompt that starts with a slash is written //like-this.",
     "Enter sends; Ctrl-J adds a line without sending; Ctrl-U clears it.",
-    "Ctrl-B and Ctrl-F, or Page Up and Page Down, read back and forward; End returns.",
+    "Up and Down bring back what was sent, to send again or change first.",
+    "Ctrl-B and Ctrl-F, Page Up and Page Down, or the wheel read back; End returns.",
+    "To select text, hold fn while dragging (or Shift, or Option: it is the terminal's).",
     "Each prompt carries the ones before it; Escape stops a reply and keeps them.",
     "Anything else is sent to the model.",
     "At a write question: y writes it, n leaves it, Escape leaves it and the rest.",
@@ -3050,6 +3234,9 @@ void usage(std::ostream& o, const char* me) {
       << "                  empty for none\n"
       << "  --no-color      no colour, as with NO_COLOR set; --color uses it\n"
       << "                  even so\n"
+      << "  --no-mouse      leave the mouse to the terminal: dragging selects\n"
+      << "                  text with no key held, and the wheel does not\n"
+      << "                  scroll the transcript; --mouse is the default\n"
       << "  --resume [ID]   go on with a saved session of this project: the\n"
       << "                  one saved last, or the one with that id\n"
       << "  --sessions      list them and leave\n"
@@ -3064,7 +3251,8 @@ void usage(std::ostream& o, const char* me) {
       << "  specific last. Options on the command line win.\n"
       << "\n"
       << "  Enter sends, Ctrl-J adds a line, Ctrl-U clears the prompt,\n"
-      << "  Ctrl-B and Ctrl-F or the Page keys read back and forward,\n"
+      << "  Up and Down bring back what was sent, Ctrl-B and Ctrl-F or\n"
+      << "  the Page keys read back and forward,\n"
       << "  Escape stops a reply, Ctrl-C or /quit leaves.\n";
 }
 
@@ -3091,6 +3279,7 @@ int main(int argc, char** argv) {
         { "--stream", "stream", "on" }, { "--no-stream", "stream", "off" },
         { "--loop", "loop", "on" },     { "--no-loop", "loop", "off" },
         { "--color", "color", "on" },   { "--no-color", "color", "off" },
+        { "--mouse", "mouse", "on" },   { "--no-mouse", "mouse", "off" },
         { 0, 0, 0 }
     };
 
@@ -3350,7 +3539,7 @@ int main(int argc, char** argv) {
         ~parting() { if(!text.empty()) std::cout << text << std::flush; }
     } bye;
 
-    ui sc(o.color);
+    ui sc(o.color, o.mouse);
 
     // **One at a time, and held by the UI thread.** The relay is created when
     // a request goes out and destroyed when it has been drained; `worker`
@@ -3380,6 +3569,12 @@ int main(int argc, char** argv) {
 
     std::string prompt;
     std::size_t caret = 0;
+
+    // A resumed session's prompts are what was sent in it.
+    input_history history;
+
+    for(const std::vector<ai::message>& asked : s.conversation)
+        if(!asked.empty()) history.sent(asked[0].content);
 
     sc.draw(t, s, prompt, caret);
 
@@ -3486,7 +3681,7 @@ int main(int argc, char** argv) {
             if(moved) sc.draw(t, s, prompt, caret);
         }
 
-        const int c = getch();
+        const int c = sc.key();
 
         if(c == KEY_RESIZE) { sc.layout(); sc.draw(t, s, prompt, caret); continue; }
 
@@ -3504,6 +3699,12 @@ int main(int argc, char** argv) {
 
         if(c == KEY_NPAGE || c == KEY_SNEXT || c == 6) {
             sc.page(t, 1);
+            sc.draw(t, s, prompt, caret);
+            continue;
+        }
+
+        if(c == ui::WHEEL_UP || c == ui::WHEEL_DOWN) {
+            sc.scroll_by(t, sc.turned(c));
             sc.draw(t, s, prompt, caret);
             continue;
         }
@@ -3578,7 +3779,7 @@ int main(int argc, char** argv) {
             // the next request rather than halfway through this one.
             if(worker && !is_command(prompt)) {
                 t.add(kind::note, "still working -- your line is kept; "
-                                  "cancelling is #448");
+                                  "Escape stops the reply");
 
                 sc.draw(t, s, prompt, caret);
 
@@ -3586,6 +3787,8 @@ int main(int argc, char** argv) {
             }
 
             const std::string line = prompt;
+
+            history.sent(line);
 
             prompt.clear();
             caret = 0;
@@ -3674,6 +3877,21 @@ int main(int argc, char** argv) {
                 prompt.erase(at, caret - at);
                 caret = at;
             }
+
+            sc.draw(t, s, prompt, caret);
+
+            continue;
+        }
+
+        // **Up and Down move within a prompt of several lines first** (#514),
+        // and go to what was sent before only from its first line or past its
+        // last, or a paragraph could not be edited without losing the place.
+        if(c == KEY_UP || c == KEY_DOWN) {
+            const bool up = c == KEY_UP;
+
+            if(!move_line(prompt, caret, up) &&
+               (up ? history.back(prompt) : history.forward(prompt)))
+                caret = prompt.size();
 
             sc.draw(t, s, prompt, caret);
 
@@ -3791,9 +4009,9 @@ int main(int argc, char** argv) {
         for(int i = 0; i < 20 && !worker->done(); i++) ::usleep(100 * 1000);
 
         if(!worker->done()) {
-            // endwin first, so the message lands on a terminal that can
-            // show it.
-            endwin();
+            // The terminal first, so the message lands on one that can show
+            // it, and because _Exit runs no destructor to give it back.
+            sc.leave();
 
             std::cerr << "juanaco: left with a request still in flight; "
                       << "not waiting for it\n";
