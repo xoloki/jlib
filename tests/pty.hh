@@ -141,9 +141,12 @@ public:
      *        through a shell, so nothing here interprets a metacharacter
      * @param rows,cols the window size the child will read, which a curses
      *        program asks for immediately and lays itself out around
+     * @param term what to say the terminal is. `xterm` has eight colours and
+     *        is in every terminfo database this is likely to meet.
      */
     pty(const std::vector<std::string>& argv,
-        unsigned short rows = 24, unsigned short cols = 80)
+        unsigned short rows = 24, unsigned short cols = 80,
+        const std::string& term = "xterm")
     {
         m_master = ::posix_openpt(O_RDWR | O_NOCTTY);
 
@@ -229,9 +232,8 @@ public:
 
             // TERM matters: curses refuses to start without a terminfo entry
             // it recognises, and the value inherited from a CI runner may be
-            // "dumb" or absent. xterm is present in every terminfo database
-            // this is likely to meet.
-            ::setenv("TERM", "xterm", 1);
+            // "dumb" or absent.
+            ::setenv("TERM", term.c_str(), 1);
 
             std::vector<char*> args;
 

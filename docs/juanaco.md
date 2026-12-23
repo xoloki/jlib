@@ -46,12 +46,19 @@ Lines break between words (#502), and the spaces at a break are dropped. A word 
 
 ## The layout, as built
 
-    top line, inverted   the task, then the model and the edit format
+    top line             the prompt being worked on, or what --task says
     transcript           your prompts, the reply, tool calls, build output, edits, notes
-    prompt               multi-line; replaced by the write question while one is up
-    status line          tokens in / out, ctx used/ceiling, rounds, attempts, state and clock
+    prompt               wrapped, up to five rows; replaced by the write question while one is up
+    status line          tokens in / out, ctx used/ceiling, rounds, attempts, state and clock;
+                         at the right, the model, the edit format and the build
 
-Each transcript entry carries a tag: `>` for what you typed, nothing for the model, `::` for a tool call, `|` for build output, `**` for an edit, `--` for juanaco talking about itself. Each has a colour as well (#507), cyan, magenta, green, bold green and yellow in that order, with the model's own words in the terminal's colour. The colour repeats what the tag says and never replaces it. It was lost when the pad went (below), and came back when a line of the transcript became text and a look for each byte of it.
+Each transcript entry carries a tag: `>` for what you typed, nothing for the model, `::` for a tool call, `|` for build output, `**` for an edit, `--` for juanaco talking about itself. Each has a colour as well (#507), cyan, magenta, green, bold green and grey in that order, with the model's own words in the terminal's colour. The colour repeats what the tag says and never replaces it. It was lost when the pad went (below), and came back when a line of the transcript became text and a look for each byte of it.
+
+The colours are the bright half of the terminal's own palette where it has sixteen or more (#517), so a theme still decides what each looks like, and the plain ones where it has eight. Notes are grey because they are most of the screen and say the least; with eight colours there is no grey, and they are yellow. The top line is bright red and a write question bold yellow, the one line that waits for somebody.
+
+**The top line is the prompt's alone**, the latest one, and what it is asked with is at the bottom right. When the bottom line cannot hold everything, the rounds and attempts go first, being what `/mode` says, then the edit format, then the model. The counts and the state are never what goes.
+
+**A prompt wider than the screen wraps** (#516), between words where it can, to as many as five rows, with the caret's always in view. Until then it was cut at the edge and typed blind. Nothing is dropped at a break, as it is in the transcript, because the caret has to have somewhere to be.
 
 **A reply's Markdown is drawn, as far as bold, inline code, headings and fenced blocks** (#507). `apps/markup.hh` reads it, and its rule is that code is not Markdown: replies are full of C++, not all of it marked as code, and `char **argv` without its stars is wrong code that looks right. So anything in doubt is left as written. Nothing in a fence, a code span or a search/replace block is read, `**` counts only as a pair on one line held against what it encloses, single stars and underscores never count, and a heading keeps its `#`. What a reply has not finished saying is drawn as it stands: half of a `**bold**` is two stars until the rest arrives.
 
@@ -146,7 +153,7 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 
 **Ctrl-U is load-bearing, not a convenience.** A line refused because a request is in flight stays in the prompt, which is the kind thing to do with a paragraph — and without a way to clear it, `/quit` typed next became `and so is this/quit`, which is not a command, so it was refused in turn and Ctrl-C was the only way out.
 
-**Up brings back the prompt sent before**, and again the one before that (#514), to send again or change first. Down comes forward, and past the newest is whatever was being typed, as it was left. Commands are there too, and the same line twice running is there once. In a prompt of several lines Up and Down move between the lines first, and only from the first or the last go to what was sent. Changing a line brought back does not change what was sent: the change lasts until something is. Clearing one with Ctrl-U keeps the place, as a shell does. A resumed session starts with its own prompts, though not its commands, which it does not keep.
+**Up brings back the prompt sent before**, and again the one before that (#514), to send again or change first. Down comes forward, and past the newest is whatever was being typed, as it was left. Commands are there too, and the same line twice running is there once. In a prompt of several rows, whether typed as lines or wrapped, Up and Down move a row at a time first, and only from the first or the last go to what was sent. Changing a line brought back does not change what was sent: the change lasts until something is. Clearing one with Ctrl-U keeps the place, as a shell does. A resumed session starts with its own prompts, though not its commands, which it does not keep.
 
 **Reading back** (#512) turns a screen less two rows, so the last lines read are still there to go on from. Ctrl-B and Ctrl-F are `less`'s, and are there because a Page key may not be: a laptop has them under fn, as fn-Up and fn-Down, and a terminal may keep one, or its shifted one, for itself. Either is taken when it comes. The terminal's own scrollback cannot help, since juanaco draws on the alternate screen.
 

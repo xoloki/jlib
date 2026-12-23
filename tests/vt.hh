@@ -173,7 +173,8 @@ public:
 
     /**
      * How `text` looks where it first appears: `plain`, `bold`, `36`, or
-     * `bold 36`, the number being SGR's for the foreground colour. `mixed` if
+     * `bold 36`, the number being SGR's for the foreground colour, and
+     * `38;5;245` for one of the 256 (#517). `mixed` if
      * it is not one style throughout, and `absent` if it is not there.
      */
     std::string style(const std::string& text) const {
@@ -190,13 +191,18 @@ public:
 
         if(!g.fg) return g.bold ? "bold" : "plain";
 
-        return (g.bold ? "bold " : "") + std::to_string(g.fg);
+        return (g.bold ? "bold " : "") +
+               (g.fg < PALETTE ? std::to_string(g.fg)
+                               : "38;5;" + std::to_string(g.fg - PALETTE));
     }
 
     int cursor_row() const { return m_row; }
     int cursor_col() const { return m_col; }
 
 private:
+    /** Where the 256 colours start in `glyph::fg`, past SGR's own numbers. */
+    static const int PALETTE = 1000;
+
     /** What a cell holds; a blank one has no style. `fg` 0 is the default. */
     struct glyph {
         char ch = ' ';
@@ -439,9 +445,13 @@ private:
             else if((n[i] >= 30 && n[i] <= 37) || (n[i] >= 90 && n[i] <= 97)) m_fg = n[i];
 
             // 256 and true colour bring parameters of their own, which are
-            // not styles: `38;5;1` is a red, not a bold.
-            else if(n[i] == 38 || n[i] == 48)
+            // not styles: `38;5;1` is a red, not a bold. True colour is
+            // passed over.
+            else if(n[i] == 38 || n[i] == 48) {
+                if(n[i] == 38 && i + 2 < n.size() && n[i + 1] == 5) m_fg = PALETTE + n[i + 2];
+
                 i += i + 1 < n.size() && n[i + 1] == 2 ? 4 : 2;
+            }
         }
     }
 
