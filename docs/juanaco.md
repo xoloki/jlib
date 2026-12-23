@@ -40,6 +40,8 @@ That reason argues for sharing rather than copying, and the build proved it. #44
 
 A reply accumulates into **one** transcript entry rather than one per fragment, because the transcript is re-wrapped from text on every draw — sixty entries of four characters wrap to sixty rows.
 
+Lines break between words (#502), and the spaces at a break are dropped. A word longer than a row is cut where it falls rather than moved down first, and a break needs a word before it: neither an entry's tag nor a line's indentation counts, so an indented line of code never leaves a blank row behind it. Only the drawing breaks lines. The entry keeps its text as it came, so a resize wraps it afresh.
+
 **Token counts on a stream need asking for.** The protocol puts no usage block in a chunk, so for five phases the streaming path — the default — could not say what a reply cost or how full the context was. #450 asks with `stream_options.include_usage`, which makes the server send one last chunk with an *empty* `choices` array and a `usage` object; jserve sends it only to a client that asked, because a client that did not may not survive that shape — `delta::parse` itself refused it until it learned to read it.
 
 ## The layout, as built

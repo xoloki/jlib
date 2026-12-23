@@ -1767,7 +1767,8 @@ private:
             case kind::note:  tag = "-- "; break;
             }
 
-            for(const std::string& l : wrap(std::string(tag) + e.text))
+            for(const std::string& l : wrap(std::string(tag) + e.text,
+                                            std::strlen(tag)))
                 out.push_back(l);
         }
 
@@ -1775,13 +1776,20 @@ private:
     }
 
     /**
-     * Break text to the current width, on character boundaries.
+     * Break text to the current width: between words where one ends in time,
+     * and always on a character boundary.
      *
-     * `utf8::length` rather than `std::string::size`, because a wrap that
-     * counts bytes cuts a multi-byte character in half and curses then draws
-     * the halves as two cells of nothing.
+     * Counted with head() rather than `std::string::size`, because a wrap
+     * that counts bytes cuts a multi-byte character in half and curses then
+     * draws the halves as two cells of nothing.
+     *
+     * `lead` is how much of the text is its tag. A break needs a word before
+     * it, and neither the tag nor a line's indentation is one: breaking there
+     * would leave `--` or nothing at all on a row of its own.
      */
-    std::vector<std::string> wrap(const std::string& text) const {
+    std::vector<std::string> wrap(const std::string& text,
+                                  std::size_t lead) const
+    {
         std::vector<std::string> out;
 
         const std::size_t width = m_cols > 1 ? std::size_t(m_cols - 1) : 1;
@@ -1797,11 +1805,37 @@ private:
             if(line.empty()) out.push_back("");
 
             while(!line.empty()) {
-                const std::string piece = head(line, width);
+                std::string piece = head(line, width);
+                std::size_t next = piece.size();
+
+                // The last space that fits, or the one just past the edge,
+                // which is a word that ends exactly there.
+                const std::size_t space =
+                    next < line.size() ? line.rfind(' ', next) : std::string::npos;
+
+                const std::size_t first = line.find_first_not_of(' ', lead);
+
+                if(space != std::string::npos && first < space) {
+                    const std::size_t word = line.find_first_not_of(' ', space);
+
+                    const std::string following =
+                        word == std::string::npos
+                            ? std::string()
+                            : line.substr(word, line.find(' ', word) - word);
+
+                    // A word no row can hold is cut where it falls: moving it
+                    // down would leave this row short and still have to cut
+                    // it.
+                    if(space == next || head(following, width) == following) {
+                        piece = line.substr(0, line.find_last_not_of(' ', space) + 1);
+                        next = word == std::string::npos ? line.size() : word;
+                    }
+                }
 
                 out.push_back(piece);
 
-                line = line.substr(piece.size());
+                line = line.substr(next);
+                lead = 0;
             }
 
             from = nl == std::string::npos ? text.size() : nl + 1;
