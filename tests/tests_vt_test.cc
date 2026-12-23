@@ -178,6 +178,33 @@ int main() {
         ok("ED 2 erases all of it", rows(v) == ". . . . . .", rows(v));
     }
 
+    std::cout << "\nrepeating a character, which only some terminals offer (#502):\n";
+
+    {
+        tests::vt v(2, 10);
+
+        v.feed("ab" + ESC + "[3bc");
+
+        ok("REP writes that many more, and the cursor follows",
+           v.row(0) == "abbbbc", "[" + v.row(0) + "]");
+
+        // ncurses puts the attributes on before the character and moves the
+        // cursor after the run, so neither is what is repeated.
+        v.feed(ESC + "[2;1H" + ESC + "[7mx" + ESC + "[2b" + ESC + "[mz");
+
+        ok("  of the character, not of what came round it",
+           v.row(1) == "xxxz", "[" + v.row(1) + "]");
+    }
+
+    {
+        tests::vt v(2, 10);
+
+        v.feed("k" + ESC + "[9b");
+
+        ok("  and a run can fill the row", v.row(0) == "kkkkkkkkkk" && v.row(1).empty(),
+           "[" + v.row(0) + "]");
+    }
+
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
               << " failure(s)\n";
 
