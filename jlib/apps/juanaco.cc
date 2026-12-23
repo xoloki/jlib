@@ -83,6 +83,7 @@
 #include <ncurses.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <clocale>
@@ -100,6 +101,7 @@
 #include <vector>
 
 #include <sys/stat.h>
+#include <termios.h>
 #include <unistd.h>
 
 namespace ai = jlib::ai;
@@ -1615,6 +1617,9 @@ public:
      */
     static const int WHEEL = KEY_MAX + 1, WHEEL_UP = KEY_MAX + 2, WHEEL_DOWN = KEY_MAX + 3;
 
+    /** And for the keys that go by a word (#525). */
+    static const int WORD_LEFT = KEY_MAX + 4, WORD_RIGHT = KEY_MAX + 5, WORD_RUBOUT = KEY_MAX + 6;
+
     /**
      * @param colour whether to use any, where the terminal has it
      * @param mouse  whether to ask for the wheel; see key()
@@ -1637,7 +1642,34 @@ public:
         // \r and the two are distinct keys again.
         nonl();
 
+        // **How long an Escape waits to see whether it is the start of another
+        // key**, which curses makes a whole second, and Escape is how a reply
+        // is stopped (#525). A key that starts with one comes all at once, so
+        // this is long enough for it. Somebody who has set ESCDELAY has their
+        // reasons.
+        if(!std::getenv("ESCDELAY")) set_escdelay(50);
+
         keypad(stdscr, TRUE);
+
+        // Option and an arrow: a word at a time. What Apple's Terminal sends
+        // is the first of each, and the others are what terminals send that
+        // number the key held down, which is 3 for Option and 5 for Control.
+        for(const char* k : { "\033b", "\033[1;3D", "\033[1;5D" }) define_key(k, WORD_LEFT);
+        for(const char* k : { "\033f", "\033[1;3C", "\033[1;5C" }) define_key(k, WORD_RIGHT);
+        for(const char* k : { "\033\177", "\033\010" }) define_key(k, WORD_RUBOUT);
+
+#ifdef VDSUSP
+        // On macOS Ctrl-Y stops the program, as Ctrl-Z does but later, and
+        // cbreak() leaves that alone. def_prog_mode() so that curses knows it
+        // was meant; endwin() puts back what was there before either.
+        struct termios tty;
+
+        if(::tcgetattr(STDIN_FILENO, &tty) == 0) {
+            tty.c_cc[VDSUSP] = _POSIX_VDISABLE;
+
+            if(::tcsetattr(STDIN_FILENO, TCSANOW, &tty) == 0) def_prog_mode();
+        }
+#endif
         curs_set(1);
 
         // **A key read that gives up, which is what makes the worker
@@ -2507,6 +2539,50 @@ private:
     std::size_t m_at = 0;
 };
 
+/** Where the line of `text` that `at` is on starts, and where it ends: a line
+ *  as it was typed, up to a Ctrl-J, whatever it was wrapped into. */
+std::size_t line_start(const std::string& text, std::size_t at) {
+    const std::size_t nl = at ? text.rfind('\n', at - 1) : std::string::npos;
+
+    return nl == std::string::npos ? 0 : nl + 1;
+}
+
+std::size_t line_end(const std::string& text, std::size_t at) {
+    return std::min(text.find('\n', at), text.size());
+}
+
+/** What a word is made of, for moving by one. Every byte of a character past
+ *  ASCII is, so that one is never stopped in the middle of. */
+bool in_word(char c) {
+    return std::isalnum((unsigned char)c) || c == '_' || (unsigned char)c >= 0x80;
+}
+
+/** The start of the word before `at`, and the end of the one after. */
+std::size_t word_left(const std::string& text, std::size_t at) {
+    while(at && !in_word(text[at - 1])) at--;
+    while(at && in_word(text[at - 1])) at--;
+
+    return at;
+}
+
+std::size_t word_right(const std::string& text, std::size_t at) {
+    while(at < text.size() && !in_word(text[at])) at++;
+    while(at < text.size() && in_word(text[at])) at++;
+
+    return at;
+}
+
+/** What Ctrl-W deletes back to: a word there is anything between spaces, as
+ *  it is in a shell, so that a path goes in one. */
+std::size_t rubout_left(const std::string& text, std::size_t at) {
+    const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n'; };
+
+    while(at && space(text[at - 1])) at--;
+    while(at && !space(text[at - 1])) at--;
+
+    return at;
+}
+
 /** When, to the minute, as the clock on this machine has it. */
 std::string clock_of(std::int64_t microseconds) {
     const std::time_t at = std::time_t(microseconds / 1000000);
@@ -2650,6 +2726,8 @@ const char* HELP[] = {
     "",
     "A prompt that starts with a slash is written //like-this.",
     "Enter sends; Ctrl-J adds a line without sending; Ctrl-U clears it.",
+    "Ctrl-W deletes a word, Ctrl-K to the end of the line, and Ctrl-Y puts it back.",
+    "Ctrl-A and Ctrl-E go to the ends of the line, Option-Left and -Right by a word.",
     "Up and Down bring back what was sent, to send again or change first.",
     "Ctrl-B and Ctrl-F, Page Up and Page Down, or the wheel read back; End returns.",
     "To select text, hold fn while dragging (or Shift, or Option: it is the terminal's).",
@@ -3637,6 +3715,11 @@ int main(int argc, char** argv) {
     std::string prompt;
     std::size_t caret = 0;
 
+    // What Ctrl-W, Ctrl-K and Ctrl-U took, for Ctrl-Y to put back (#525),
+    // and whether the last key was one of them.
+    std::string deleted;
+    bool deleting = false;
+
     // A resumed session's prompts are what was sent in it.
     input_history history;
 
@@ -3753,6 +3836,12 @@ int main(int argc, char** argv) {
         if(c == KEY_RESIZE) { sc.layout(); sc.draw(t, s, prompt, caret); continue; }
 
         if(c == ERR) continue;
+
+        // Deleting twice running is one deletion to Ctrl-Y, and any other key
+        // comes between.
+        const bool again = deleting;
+
+        deleting = false;
 
         // **Reading back** (#512), and before the question below, which may
         // be about something a page up. Ctrl-B and Ctrl-F are less's, and
@@ -3924,9 +4013,68 @@ int main(int argc, char** argv) {
         // in turn and Ctrl-C was the only way out of the program. The pty
         // test found that, and it is why the refusal and the clear had to
         // arrive together.
+        const auto take = [&](std::size_t from, std::size_t to) {
+            const std::string piece = prompt.substr(from, to - from);
+
+            // In the order it was in, whichever way it was taken.
+            deleted = !again ? piece : from < caret ? piece + deleted : deleted + piece;
+            deleting = true;
+
+            prompt.erase(from, to - from);
+            caret = from;
+
+            sc.draw(t, s, prompt, caret);
+        };
+
         if(c == 21) {
-            prompt.clear();
-            caret = 0;
+            if(!prompt.empty()) take(0, prompt.size());
+
+            continue;
+        }
+
+        // Ctrl-W. A terminal that says Option was held with Backspace gets it
+        // too; Apple's sends a plain Backspace.
+        if(c == 23 || c == ui::WORD_RUBOUT) {
+            if(caret) take(rubout_left(prompt, caret), caret);
+
+            continue;
+        }
+
+        // Ctrl-K, which at the end of a line takes the end of the line.
+        if(c == 11) {
+            const std::size_t end = line_end(prompt, caret);
+
+            if(caret < prompt.size()) take(caret, end == caret ? end + 1 : end);
+
+            continue;
+        }
+
+        // Ctrl-Y.
+        if(c == 25) {
+            prompt.insert(caret, deleted);
+            caret += deleted.size();
+
+            sc.draw(t, s, prompt, caret);
+
+            continue;
+        }
+
+        // Delete, and Ctrl-D with something typed: the character at the caret,
+        // all the bytes of it.
+        if(c == KEY_DC || c == 4) {
+            if(caret < prompt.size())
+                prompt.erase(caret, head(prompt.substr(caret), 1).size());
+
+            sc.draw(t, s, prompt, caret);
+
+            continue;
+        }
+
+        if(c == ui::WORD_LEFT || c == ui::WORD_RIGHT || c == 1 || c == KEY_HOME || c == 5) {
+            caret = c == ui::WORD_LEFT  ? word_left(prompt, caret)
+                  : c == ui::WORD_RIGHT ? word_right(prompt, caret)
+                  : c == 5              ? line_end(prompt, caret)
+                                        : line_start(prompt, caret);
 
             sc.draw(t, s, prompt, caret);
 
