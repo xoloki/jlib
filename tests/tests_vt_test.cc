@@ -205,6 +205,41 @@ int main() {
            "[" + v.row(0) + "]");
     }
 
+    std::cout << "\nbold and colour, cell by cell (#507):\n";
+
+    {
+        tests::vt v(4, 20);
+
+        v.feed("aa" + ESC + "[1mbb" + ESC + "[36mcc" + ESC + "[mdd" + ESC + "[32mee" +
+               ESC + "[39mff" + ESC + "[1;33mgg" + ESC + "[22mhh");
+
+        ok("each text has the style it was written in",
+           v.style("aa") == "plain" && v.style("bb") == "bold" &&
+               v.style("cc") == "bold 36" && v.style("dd") == "plain" &&
+               v.style("ee") == "32" && v.style("ff") == "plain" &&
+               v.style("gg") == "bold 33" && v.style("hh") == "33");
+
+        ok("  text in two of them is mixed, and text not there is absent",
+           v.style("ab") == "mixed" && v.style("zz") == "absent");
+
+        v.feed(ESC + "[m" + ESC + "[4;1H\n");
+
+        ok("  it scrolls with the text",
+           v.find("aa") == -1 && v.row(0).empty());
+
+        v.feed(ESC + "[2;1H" + ESC + "[1mup" + ESC + "[4;1H\n");
+
+        ok("  to the row the text goes to", v.find("up") == 0 && v.style("up") == "bold");
+
+        v.feed(ESC + "[1;1H" + ESC + "[mup");
+
+        ok("  and writing over it replaces it", v.style("up") == "plain");
+
+        v.feed(ESC + "[3;1H" + ESC + "[38;5;1mred" + ESC + "[m");
+
+        ok("  and a 256-colour number is not taken for bold", v.style("red") == "plain");
+    }
+
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
               << " failure(s)\n";
 

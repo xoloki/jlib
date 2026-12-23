@@ -51,7 +51,13 @@ Lines break between words (#502), and the spaces at a break are dropped. A word 
     prompt               multi-line; replaced by the write question while one is up
     status line          tokens in / out, ctx used/ceiling, rounds, attempts, state and clock
 
-Each transcript entry carries a tag rather than a colour: `>` for what you typed, nothing for the model, `::` for a tool call, `|` for build output, `**` for an edit, `--` for juanaco talking about itself. Colour was lost when the pad went (below), and the tags carry the distinction instead.
+Each transcript entry carries a tag: `>` for what you typed, nothing for the model, `::` for a tool call, `|` for build output, `**` for an edit, `--` for juanaco talking about itself. Each has a colour as well (#507), cyan, magenta, green, bold green and yellow in that order, with the model's own words in the terminal's colour. The colour repeats what the tag says and never replaces it. It was lost when the pad went (below), and came back when a line of the transcript became text and a look for each byte of it.
+
+**A reply's Markdown is drawn, as far as bold, inline code, headings and fenced blocks** (#507). `apps/markup.hh` reads it, and its rule is that code is not Markdown: replies are full of C++, not all of it marked as code, and `char **argv` without its stars is wrong code that looks right. So anything in doubt is left as written. Nothing in a fence, a code span or a search/replace block is read, `**` counts only as a pair on one line held against what it encloses, single stars and underscores never count, and a heading keeps its `#`. What a reply has not finished saying is drawn as it stands: half of a `**bold**` is two stars until the rest arrives.
+
+Only the drawing changes. The entry keeps the reply as it came, which is what the model is sent back and what the edits are parsed from. Nothing but a reply is read this way, so a prompt with stars in it shows them.
+
+There is no colour where the terminal has none, or when `NO_COLOR` is set, or with `color = off`; the setting overrules the variable. Inline code then keeps its backticks, which would otherwise be all that said it was code. Bold is not a colour, and stays.
 
 **The transcript is a list of typed entries rendered on demand**, as designed — and that turned out to be load-bearing for a reason the design did not foresee. The first version drew it into a curses pad, blitted with `prefresh`; the `refresh()` that followed pushed `stdscr` over the top, whose copy of those rows was blank, so the transcript was painted and wiped on every draw and **nothing but the header, the prompt and the status line was ever visible**. Keeping the text is what made the fix simple rather than a refresh-ordering puzzle: the visible slice goes straight into the one window everything else is in.
 
@@ -190,6 +196,7 @@ loop = on
 | `attempts` | `--attempts` | 3; `/mode attempts` |
 | `yes` | `--yes`, `--ask` | off |
 | `stream` | `--stream`, `--no-stream` | on |
+| `color` | `--color`, `--no-color` | on, unless `NO_COLOR` is set |
 | `instructions` | `--instructions` | `AGENTS.md`, else `CLAUDE.md`; empty for none |
 | `key-command` | `--key-command` | none: no `Authorization` is sent |
 

@@ -269,6 +269,9 @@ int main() {
 
     const std::string config = home.path + "/juanaco/config";
 
+    // Nor their taste in colour, which the style tests below look at (#507).
+    ::unsetenv("NO_COLOR");
+
     std::cout << "juanaco's skeleton, through a pty:\n";
 
     {
@@ -740,6 +743,150 @@ int main() {
         p.send("/quit\r");
 
         ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
+        // **Styles, read back cell by cell** (#507). What counts as Markdown
+        // is app_markup_test's; this is that it reaches the screen, wraps as
+        // what is shown, and goes no further than the screen.
+        std::cout << "\nbold, code and colour in the transcript (#507):\n";
+
+        const std::size_t row = std::size_t(COLS - 1);
+
+        tests::tree tr;
+
+        tr.put("hello.cc", "int main() { return 1; }\n");
+
+        // Seen, the second line's first three words are one short of a row.
+        // Counted with the stars, the third would not be on it.
+        const std::string marked =
+            "**Build** it with `make check`, not char **argv.\n" +
+            std::string(row - 14, 'x') + " **first second third**\n" +
+            "## Heading\n\nIn code:\n\n```\nint **fenced;\n```\n";
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path,
+                                              "--yes", "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto ask = [&](tests::pty& p, const std::string& prompt, int rounds) {
+            const int n = sc.requests + rounds;
+
+            p.send(prompt + "\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n &&
+                       v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+        };
+
+        const auto quit = [](tests::pty& p) {
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        };
+
+        {
+            sc.content = marked;
+
+            std::unique_ptr<tests::pty> p = start({});
+
+            ask(*p, "a **prompt**", 1);
+
+            const tests::vt v = shown(*p);
+
+            ok("bold is bold, without its stars",
+               v.shows("Build it with make check, not char **argv.") &&
+                   v.style("Build") == "bold" && v.style(" it with ") == "plain",
+               v.style("Build") + "\n" + v.dump());
+
+            ok("  code has a colour, without its backticks",
+               v.style("make check") == "36", v.style("make check"));
+
+            ok("  and stars that are not Markdown are left alone",
+               v.style("**argv.") == "plain", v.style("**argv."));
+
+            ok("  a line breaks where what is shown does, still bold after it",
+               v.row(v.find("third")) == "third" && v.style("third") == "bold" &&
+                   v.shows("x first second"), v.dump());
+
+            ok("  a heading is bold and a fenced block is code",
+               v.style("## Heading") == "bold" && v.style("int **fenced;") == "36",
+               v.style("## Heading") + ", " + v.style("int **fenced;"));
+
+            ok("a prompt has its colour, and is not read as Markdown",
+               v.style("> a **prompt**") == "36", v.style("> a **prompt**"));
+
+            ok("  and a note has its own", v.style("-- asking http") == "33",
+               v.style("-- asking http"));
+
+            // The next request carries the reply as the model wrote it.
+            sc.content = tests::listing("hello.cc", "int main() { return 0; }\n");
+            sc.calls = { { "toolu_a", "read_file", R"({"path":"hello.cc"})" } };
+
+            ask(*p, "again", 2);
+
+            sc.calls.clear();
+
+            ok("only the drawing changed: the model is sent its own text back",
+               sc.last_body.find("**Build** it with `make check`") != std::string::npos,
+               sc.last_body.substr(0, 400));
+
+            const tests::vt w = shown(*p);
+
+            ok("a tool call has its colour, and an edit is bold in its own",
+               w.style(":: read_file") == "35" && w.style("** written hello.cc") == "bold 32",
+               w.style(":: read_file") + ", " + w.style("** written hello.cc") + "\n" + w.dump());
+
+            quit(*p);
+        }
+
+        sc.content = marked;
+
+        {
+            ::setenv("NO_COLOR", "1", 1);
+
+            std::unique_ptr<tests::pty> p = start({});
+
+            ask(*p, "anything", 1);
+
+            const tests::vt v = shown(*p);
+
+            ok("NO_COLOR has none, and code keeps its backticks to be told by",
+               v.shows("Build it with `make check`, not") &&
+                   v.style("`make check`") == "plain" && v.style("> anything") == "plain",
+               v.dump());
+
+            ok("  and bold is still bold", v.style("Build") == "bold", v.style("Build"));
+
+            quit(*p);
+
+            std::unique_ptr<tests::pty> q = start({ "--color" });
+
+            ok("  but --color uses it even so",
+               shown(*q).style("-- asking http") == "33", shown(*q).style("-- asking http"));
+
+            quit(*q);
+
+            ::unsetenv("NO_COLOR");
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--no-color" });
+
+            ok("--no-color has none", shown(*p).style("-- asking http") == "plain",
+               shown(*p).style("-- asking http"));
+
+            quit(*p);
+        }
     }
 
     {

@@ -67,6 +67,7 @@
  */
 
 #include <jlib/apps/jcode.hh>
+#include <jlib/apps/markup.hh>
 
 #include <jlib/ai/openai.hh>
 #include <jlib/net/http.hh>
@@ -104,6 +105,7 @@ namespace ai = jlib::ai;
 namespace oa = jlib::ai::openai;
 namespace http = jlib::net::http;
 namespace jcode = jlib::apps::jcode;
+namespace markup = jlib::apps::markup;
 namespace sys = jlib::sys;
 namespace util = jlib::util;
 
@@ -453,6 +455,13 @@ struct options {
 
     bool yes = false;
 
+    /**
+     * Whether to use colour, where the terminal has it (#507). `NO_COLOR` is
+     * the default's to obey and a setting's to overrule, which is how
+     * no-color.org asks for it.
+     */
+    bool color = !std::getenv("NO_COLOR") || !*std::getenv("NO_COLOR");
+
     /** The files put in front of the model, named on the command line. */
     std::vector<std::string> names;
 
@@ -582,6 +591,7 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "loop") return onoff(s.build);
     if(n == "yes") return onoff(o.yes);
     if(n == "stream") return onoff(o.stream);
+    if(n == "color") return onoff(o.color);
 
     return "no such setting: " + n;
 }
@@ -1568,9 +1578,10 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
  */
 class ui {
 public:
-    enum tone { plain = 1, you_tone, note_tone, tool_tone, build_tone, head_tone };
+    enum tone { plain = 0, you_tone, note_tone, tool_tone, build_tone, code_tone, head_tone };
 
-    ui() {
+    /** @param colour whether to use any, where the terminal has it */
+    explicit ui(bool colour) {
         // Before initscr, and not optional: without it ncurses runs in the C
         // locale and draws each *byte* as a cell, so one four-byte character
         // becomes four cells of rubbish. jalpaca found that with a model that
@@ -1605,17 +1616,17 @@ public:
         // the poll ever shows up in a profile.
         timeout(50);
 
-        if(has_colors()) {
+        if(colour && has_colors()) {
             start_color();
             use_default_colors();
 
             // -1 is the terminal's own colour, so the transcript reads as
             // whatever the user chose rather than as this program's opinion.
-            init_pair(plain, -1, -1);
             init_pair(you_tone, COLOR_CYAN, -1);
             init_pair(note_tone, COLOR_YELLOW, -1);
             init_pair(tool_tone, COLOR_MAGENTA, -1);
             init_pair(build_tone, COLOR_GREEN, -1);
+            init_pair(code_tone, COLOR_CYAN, -1);
             init_pair(head_tone, COLOR_BLACK, COLOR_WHITE);
 
             m_colour = true;
@@ -1675,13 +1686,13 @@ public:
         // rather than a refresh-ordering puzzle: the lines are re-wrapped
         // here anyway, so the visible slice can go straight into the window
         // everything else is in. One window, one refresh, nothing overlapping.
-        const std::vector<std::string> ls = lines(t);
+        const std::vector<line> ls = lines(t);
 
         const std::size_t first =
             ls.size() > std::size_t(view) ? ls.size() - std::size_t(view) : 0;
 
         for(std::size_t i = first; i < ls.size(); i++)
-            mvaddstr(2 + int(i - first), 0, ls[i].c_str());
+            show(2 + int(i - first), ls[i]);
 
         mvhline(2 + view, 0, ACS_HLINE, m_cols);
 
@@ -1744,16 +1755,22 @@ private:
         if(m_colour) attroff(COLOR_PAIR(head_tone));
     }
 
+    /** One row of the transcript, and what it is a row of. */
+    struct line {
+        markup::styled what;
+        kind k;
+    };
+
     /**
      * The transcript as screen lines, wrapped to the current width.
      *
-     * Colour is lost by going through plain strings, which is the price of
-     * the simplification above and is worth naming: the tags carry the
-     * distinction instead, and restoring colour means returning a line and
-     * its tone together rather than going back to a pad.
+     * A model's reply has its Markdown read (#507), here and not when it
+     * arrives: the entry keeps the text as it came, because that is what goes
+     * back to the model and what the edits are parsed from. Everything else
+     * is as it was written, a prompt with stars in it included.
      */
-    std::vector<std::string> lines(const transcript& t) const {
-        std::vector<std::string> out;
+    std::vector<line> lines(const transcript& t) const {
+        std::vector<line> out;
 
         for(const entry& e : t.entries()) {
             const char* tag = "";
@@ -1767,12 +1784,57 @@ private:
             case kind::note:  tag = "-- "; break;
             }
 
-            for(const std::string& l : wrap(std::string(tag) + e.text,
-                                            std::strlen(tag)))
-                out.push_back(l);
+            markup::styled all;
+
+            if(e.k == kind::model) all = markup::read(e.text, !m_colour);
+            else all.add(tag + e.text, markup::PLAIN);
+
+            for(const markup::styled& l : wrap(all, std::strlen(tag)))
+                out.push_back({ l, e.k });
         }
 
         return out;
+    }
+
+    /**
+     * Draw one of them. The tag is there as well as the colour, so that a
+     * terminal with none, or a reader who cannot tell two apart, is not
+     * missing anything.
+     */
+    void show(int row, const line& l) const {
+        tone all = plain;
+
+        switch(l.k) {
+        case kind::you:   all = you_tone;   break;
+        case kind::model: all = plain;      break;
+        case kind::tool:  all = tool_tone;  break;
+        case kind::build: all = build_tone; break;
+        case kind::edit:  all = build_tone; break;
+        case kind::note:  all = note_tone;  break;
+        }
+
+        move(row, 0);
+
+        const std::string& looks = l.what.looks;
+
+        for(std::size_t at = 0; at < looks.size(); ) {
+            const std::size_t end = std::min(looks.find_first_not_of(looks[at], at),
+                                             looks.size());
+
+            // An edit is what happened to somebody's files, so it stands out
+            // from the build output it shares a colour with.
+            attr_t how = (looks[at] & markup::BOLD) || l.k == kind::edit
+                             ? A_BOLD : A_NORMAL;
+
+            if(m_colour) how |= COLOR_PAIR(looks[at] & markup::CODE ? code_tone : all);
+
+            attrset(how);
+            addnstr(l.what.text.c_str() + at, int(end - at));
+
+            at = end;
+        }
+
+        attrset(A_NORMAL);
     }
 
     /**
@@ -1787,10 +1849,12 @@ private:
      * it, and neither the tag nor a line's indentation is one: breaking there
      * would leave `--` or nothing at all on a row of its own.
      */
-    std::vector<std::string> wrap(const std::string& text,
-                                  std::size_t lead) const
+    std::vector<markup::styled> wrap(const markup::styled& all,
+                                     std::size_t lead) const
     {
-        std::vector<std::string> out;
+        const std::string& text = all.text;
+
+        std::vector<markup::styled> out;
 
         const std::size_t width = m_cols > 1 ? std::size_t(m_cols - 1) : 1;
 
@@ -1800,13 +1864,15 @@ private:
             const std::size_t nl = text.find('\n', from);
             const std::size_t end = nl == std::string::npos ? text.size() : nl;
 
-            std::string line = text.substr(from, end - from);
+            markup::styled rest = all.part(from, end - from);
 
-            if(line.empty()) out.push_back("");
+            if(rest.text.empty()) out.push_back(rest);
 
-            while(!line.empty()) {
-                std::string piece = head(line, width);
-                std::size_t next = piece.size();
+            while(!rest.text.empty()) {
+                const std::string& line = rest.text;
+
+                std::size_t take = head(line, width).size();
+                std::size_t next = take;
 
                 // The last space that fits, or the one just past the edge,
                 // which is a word that ends exactly there.
@@ -1827,21 +1893,21 @@ private:
                     // down would leave this row short and still have to cut
                     // it.
                     if(space == next || head(following, width) == following) {
-                        piece = line.substr(0, line.find_last_not_of(' ', space) + 1);
+                        take = line.find_last_not_of(' ', space) + 1;
                         next = word == std::string::npos ? line.size() : word;
                     }
                 }
 
-                out.push_back(piece);
+                out.push_back(rest.part(0, take));
 
-                line = line.substr(next);
+                rest = rest.part(next);
                 lead = 0;
             }
 
             from = nl == std::string::npos ? text.size() : nl + 1;
         }
 
-        if(out.empty()) out.push_back("");
+        if(out.empty()) out.push_back(markup::styled());
 
         return out;
     }
@@ -2713,6 +2779,8 @@ void usage(std::ostream& o, const char* me) {
       << "                  the project's instructions, under --root;\n"
       << "                  without it AGENTS.md, else CLAUDE.md, and\n"
       << "                  empty for none\n"
+      << "  --no-color      no colour, as with NO_COLOR set; --color uses it\n"
+      << "                  even so\n"
       << "  --task TEXT     what the top line says\n"
       << "  --help\n"
       << "\n"
@@ -2746,6 +2814,7 @@ int main(int argc, char** argv) {
         { "--yes", "yes", "on" },       { "--ask", "yes", "off" },
         { "--stream", "stream", "on" }, { "--no-stream", "stream", "off" },
         { "--loop", "loop", "on" },     { "--no-loop", "loop", "off" },
+        { "--color", "color", "on" },   { "--no-color", "color", "off" },
         { 0, 0, 0 }
     };
 
@@ -2894,7 +2963,7 @@ int main(int argc, char** argv) {
         t.add(kind::note, "every write is asked about first; --yes skips the "
                           "asking");
 
-    ui sc;
+    ui sc(o.color);
 
     // **One at a time, and held by the UI thread.** The relay is created when
     // a request goes out and destroyed when it has been drained; `worker`
