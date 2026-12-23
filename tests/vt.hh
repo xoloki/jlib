@@ -51,8 +51,9 @@
  * the region (`DECSTBM`, `ESC[t;br`), `SU` and `SD` (`ESC[nS`, `ESC[nT`),
  * `IL` and `DL` (`ESC[nL`, `ESC[nM`), `IND`, `RI` and `NEL` (`ESC D`,
  * `ESC M`, `ESC E`) -- `REP` (`ESC[nb`), and `CR`, `LF` and `BS`, with `LF` at the region's
- * bottom margin scrolling it. Every other CSI -- colour, cursor visibility
- * -- is parsed and discarded, and the two character-set sequences (`ESC(B`)
+ * bottom margin scrolling it. `SGR` (`ESC[...m`) is kept as far as bold and
+ * the foreground colour, per cell, and style() reads it (#507). Every other
+ * CSI -- cursor visibility and the like -- is parsed and discarded, and the two character-set sequences (`ESC(B`)
  * are skipped.
  *
  * **The character edits were added after they bit, which is this file's
@@ -105,7 +106,7 @@ class vt {
 public:
     vt(int rows, int cols)
         : m_rows(rows), m_cols(cols), m_bottom(rows - 1),
-          m_cells(std::size_t(rows * cols), ' ')
+          m_cells(std::size_t(rows * cols))
     {}
 
     /** Apply bytes.  Can be called repeatedly as more arrive. */
@@ -130,8 +131,9 @@ public:
     std::string row(int r) const {
         if(r < 0 || r >= m_rows) return "";
 
-        std::string out(m_cells.begin() + r * m_cols,
-                        m_cells.begin() + (r + 1) * m_cols);
+        std::string out;
+
+        for(int c = 0; c < m_cols; c++) out += m_cells[std::size_t(r * m_cols + c)].ch;
 
         while(!out.empty() && out.back() == ' ') out.pop_back();
 
@@ -162,18 +164,47 @@ public:
 
     bool shows(const std::string& text) const { return find(text) >= 0; }
 
+    /**
+     * How `text` looks where it first appears: `plain`, `bold`, `36`, or
+     * `bold 36`, the number being SGR's for the foreground colour. `mixed` if
+     * it is not one style throughout, and `absent` if it is not there.
+     */
+    std::string style(const std::string& text) const {
+        const int r = find(text);
+
+        if(r < 0 || text.empty()) return "absent";
+
+        const std::size_t at = std::size_t(r * m_cols) + row(r).find(text);
+        const glyph& g = m_cells[at];
+
+        for(std::size_t i = 1; i < text.size(); i++)
+            if(m_cells[at + i].bold != g.bold || m_cells[at + i].fg != g.fg)
+                return "mixed";
+
+        if(!g.fg) return g.bold ? "bold" : "plain";
+
+        return (g.bold ? "bold " : "") + std::to_string(g.fg);
+    }
+
     int cursor_row() const { return m_row; }
     int cursor_col() const { return m_col; }
 
 private:
+    /** What a cell holds; a blank one has no style. `fg` 0 is the default. */
+    struct glyph {
+        char ch = ' ';
+        bool bold = false;
+        int fg = 0;
+    };
+
     /** One cell; callers keep `r` and `c` inside the screen. */
-    char& cell(int r, int c) { return m_cells[std::size_t(r * m_cols + c)]; }
+    glyph& cell(int r, int c) { return m_cells[std::size_t(r * m_cols + c)]; }
 
     void put(char ch) {
         m_last = ch;
 
         if(m_row >= 0 && m_row < m_rows && m_col >= 0 && m_col < m_cols)
-            m_cells[std::size_t(m_row * m_cols + m_col)] = ch;
+            cell(m_row, m_col) = glyph{ ch, m_bold, m_fg };
 
         if(m_col < m_cols - 1) m_col++;
     }
@@ -202,7 +233,7 @@ private:
 
         for(int r = from; r <= m_bottom; r++)
             for(int c = 0; c < m_cols; c++)
-                cell(r, c) = r + k <= m_bottom ? cell(r + k, c) : ' ';
+                cell(r, c) = r + k <= m_bottom ? cell(r + k, c) : glyph();
     }
 
     /** The other way: SD, or IL at the cursor's row. */
@@ -211,7 +242,7 @@ private:
 
         for(int r = m_bottom; r >= from; r--)
             for(int c = 0; c < m_cols; c++)
-                cell(r, c) = r - k >= from ? cell(r - k, c) : ' ';
+                cell(r, c) = r - k >= from ? cell(r - k, c) : glyph();
     }
 
     void erase_line(int mode) {
@@ -221,11 +252,11 @@ private:
         const int to = mode == 1 ? m_col + 1 : m_cols;
 
         for(int c = from; c < to && c < m_cols; c++)
-            m_cells[std::size_t(m_row * m_cols + c)] = ' ';
+            cell(m_row, c) = glyph();
     }
 
     void erase_all() {
-        m_cells.assign(std::size_t(m_rows * m_cols), ' ');
+        m_cells.assign(std::size_t(m_rows * m_cols), glyph());
     }
 
     /** ED: 0 from the cursor to the end, 1 from the start to the cursor. */
@@ -235,7 +266,7 @@ private:
         const int at = m_row * m_cols + m_col;
 
         for(int i = 0; i < m_rows * m_cols; i++)
-            if(mode == 1 ? i <= at : i >= at) m_cells[std::size_t(i)] = ' ';
+            if(mode == 1 ? i <= at : i >= at) m_cells[std::size_t(i)] = glyph();
     }
 
     /** Consume one escape sequence; returns the index of its last byte. */
@@ -328,7 +359,7 @@ private:
             const int k = n.empty() || !n[0] ? 1 : n[0];
 
             for(int c = m_col; c < m_cols; c++)
-                cell(m_row, c) = c + k < m_cols ? cell(m_row, c + k) : ' ';
+                cell(m_row, c) = c + k < m_cols ? cell(m_row, c + k) : glyph();
 
             break;
         }
@@ -339,7 +370,7 @@ private:
             const int k = n.empty() || !n[0] ? 1 : n[0];
 
             for(int c = m_cols - 1; c >= m_col; c--)
-                cell(m_row, c) = c - k >= m_col ? cell(m_row, c - k) : ' ';
+                cell(m_row, c) = c - k >= m_col ? cell(m_row, c - k) : glyph();
 
             break;
         }
@@ -349,7 +380,7 @@ private:
             const int k = n.empty() || !n[0] ? 1 : n[0];
 
             for(int c = m_col; c < m_cols && c < m_col + k; c++)
-                cell(m_row, c) = ' ';
+                cell(m_row, c) = glyph();
 
             break;
         }
@@ -364,7 +395,9 @@ private:
             break;
         }
 
-        default: break;                                 // SGR, and the rest
+        case 'm': style_by(n); break;
+
+        default: break;
         }
 
         if(m_row < 0) m_row = 0;
@@ -373,6 +406,24 @@ private:
         if(m_col >= m_cols) m_col = m_cols - 1;
 
         return i;
+    }
+
+    /** SGR. No parameter is a 0, which is back to plain. */
+    void style_by(const std::vector<int>& n) {
+        if(n.empty()) { m_bold = false; m_fg = 0; }
+
+        for(std::size_t i = 0; i < n.size(); i++) {
+            if(n[i] == 0) { m_bold = false; m_fg = 0; }
+            else if(n[i] == 1) m_bold = true;
+            else if(n[i] == 22) m_bold = false;
+            else if(n[i] == 39) m_fg = 0;
+            else if((n[i] >= 30 && n[i] <= 37) || (n[i] >= 90 && n[i] <= 97)) m_fg = n[i];
+
+            // 256 and true colour bring parameters of their own, which are
+            // not styles: `38;5;1` is a red, not a bold.
+            else if(n[i] == 38 || n[i] == 48)
+                i += i + 1 < n.size() && n[i + 1] == 2 ? 4 : 2;
+        }
     }
 
     static std::vector<int> numbers(const std::string& params) {
@@ -410,11 +461,15 @@ private:
     // What REP repeats; 0 until something has been written.
     char m_last = 0;
 
+    // What the next character is written in.
+    bool m_bold = false;
+    int m_fg = 0;
+
     // The scroll region, inclusive; the whole screen until one is set.
     int m_top = 0;
     int m_bottom;
 
-    std::vector<char> m_cells;
+    std::vector<glyph> m_cells;
 };
 
 } // namespace tests

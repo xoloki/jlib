@@ -161,6 +161,7 @@ TESTS = \
 	util_abnf_compile_test \
 	util_utf8_test \
 	app_jcode_test \
+	app_markup_test \
 	app_jcode_run_test \
 	app_jserve_test \
 	crypt_gpg_test \
@@ -492,6 +493,10 @@ app_jcode_test_CPPFLAGS = $(AM_CPPFLAGS)
 # jcode::parse reads tool calls out of a reply now (#316), so it needs
 # ai::openai and therefore libjai.
 app_jcode_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
+
+# What juanaco takes for Markdown in a reply (#507), built in as jcode.cc is.
+app_markup_test_SOURCES  = app_markup_test.cc $(top_srcdir)/jlib/apps/markup.cc
+app_markup_test_CPPFLAGS = $(AM_CPPFLAGS)
 
 # jcode end to end: the program, against a scripted endpoint, with no model.
 app_jcode_run_test_SOURCES = app_jcode_run_test.cc scripted.hh
