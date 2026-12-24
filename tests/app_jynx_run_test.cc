@@ -88,6 +88,9 @@ int main() {
                                      "<td>One of several there are</table><p>It is one two three four five six seven "
                                      "eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen.", html);
 
+        if(r.head.find("GET /part ") == 0)
+            return httpserver::reply(200, "OK", "<p><a href=#x>here</a> or <a href=/a>there</a><p id=x>x", html);
+
         if(r.head.find("GET /no ") == 0) return httpserver::reply(403, "Forbidden", "<p>go away", html);
 
         if(r.head.find("GET /app ") == 0)
@@ -109,6 +112,15 @@ int main() {
 
     ok("or Markdown, and the main part", r.status == 0 && r.out.find("# Title\n") == 0 &&
        r.out.find("**bold**") != std::string::npos && r.out.find("menu") == std::string::npos, r.out);
+
+    r = run({ "--markdown", "--links", "--main", at });
+
+    ok("links by number, and where they go after it", r.out.find("[one][1], [two][2] and [one][1] again.\n\n[1]: <" + s.url("/a") + ">\n[2]: <" +
+       s.url("/b") + ">\n") != std::string::npos, r.out);
+
+    r = run({ "--markdown", "--links", s.url("/part") });
+
+    ok("but not of what is on the page itself", r.out == "here or [there][2]\n\nx\n\n[2]: <" + s.url("/a") + ">\n", r.out);
 
     r = run({ "--links", "--main", at });
 

@@ -144,6 +144,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         const page::portion p = page::markdown(c, at, 64);
 
         safe(p.text, in);
+        safe(page::markdown(c, at, 64, page::addresses::numbered).text, in);
         JLIB_FUZZ_CHECK(p.next == 0 || p.next > at, in);
         JLIB_FUZZ_CHECK(++parts <= c.blocks.size() + 1, in);
         at = p.next;

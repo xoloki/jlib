@@ -337,10 +337,18 @@ int main(int argc, char** argv) {
     if(p.scripts)
         std::cerr << "jynx: there is next to nothing in this page until its scripts are run, and jynx does not run them\n";
 
-    const std::vector<int> order = o.links ? number_links(p.content) : std::vector<int>();
+    const std::vector<int> order = o.links && !o.markdown ? number_links(p.content) : std::vector<int>();
 
     if(o.markdown) {
-        std::cout << page::markdown(p.content).text;
+        std::cout << page::markdown(p.content, 0, std::string::npos, o.links ? page::addresses::numbered
+                                    : page::addresses::whole).text;
+
+        // As Markdown has it, for whoever wants to have both.
+        if(o.links && !p.content.links.empty()) std::cout << "\n";
+
+        for(std::size_t i = 0; o.links && i < p.content.links.size(); i++)
+            if(page::part_of(p.content, p.content.links[i]).empty())
+                std::cout << "[" << i + 1 << "]: <" << p.content.links[i] << ">\n";
     }
     else {
         const std::vector<page::line> lines = page::lines(p.content, o.width, o.room);

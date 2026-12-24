@@ -229,6 +229,9 @@ struct options {
     /**
      * Only its main part, if it says which that is: its `<main>`, or its only
      * `<article>`. If it does not, or there is nothing in it, all of it.
+     *
+     * Without the navigation that is in that, a row of tabs or a list of pages
+     * like it, unless there is nothing else.
      */
     bool main = false;
 };
@@ -320,6 +323,21 @@ struct portion {
     std::size_t next = 0;
 };
 
+/** The `#name` of a link to somewhere on the same page, or empty if it is not. */
+std::string part_of(const content& c, const std::string& link);
+
+/** Where Markdown has the addresses of its links. */
+enum class addresses {
+    whole,                      ///< `[text](https://x.org/a)`
+
+    /**
+     * `[text][12]`, which is Markdown for one that is somewhere else: here
+     * content::links, counted from 1. They are half of a page with many, and
+     * nobody reads them. A link to the same page is only its text then.
+     */
+    numbered
+};
+
 /**
  * Markdown, for a model or to be kept.
  *
@@ -333,7 +351,8 @@ struct portion {
  *             would be too many, and gives at least one
  */
 portion markdown(const content& c, std::size_t from = 0,
-                 std::size_t most = std::string::npos);
+                 std::size_t most = std::string::npos,
+                 addresses links = addresses::whole);
 
 }
 }
