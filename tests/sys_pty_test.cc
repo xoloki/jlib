@@ -41,9 +41,11 @@
 
 #include <ncurses.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -204,6 +206,31 @@ int main(int argc, char** argv) {
     // which is weaker than it looks only because a hang would show up as the
     // suite's own timeout rather than as a failure here.
     ok("  and the harness returns after the child is gone", true);
+
+    {
+        // **Two at once, and the first one stubborn**: with output that is
+        // never read, and deaf to a hangup, so it has to be killed. That is
+        // what a failed check leaves behind, a program still asking its
+        // question, when the test goes on to start the next. If the second
+        // was handed the first one's master, the first cannot finish exiting.
+        std::unique_ptr<tests::pty> first(new tests::pty(
+            { "/bin/sh", "-c", "trap '' HUP; i=0; while [ $i -lt 2000 ]; do echo 'output nobody reads'; "
+                               "i=$((i+1)); done; sleep 60" }));
+
+        ::usleep(300 * 1000);
+
+        tests::pty second({ "/bin/sh", "-c", "sleep 60" });
+
+        const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+
+        first.reset();
+
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+
+        // A second of asking, and then it is killed.
+        ok("one that has to be killed goes, with another started since", took < 3.0,
+           std::to_string(took) + "s");
+    }
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": "
               << failures << " failure(s)\n";

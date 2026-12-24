@@ -151,6 +151,18 @@ bool names(const rule& allow, const rule& held) {
            (allow.pattern.find_first_of("*?") == NONE && allow.pattern.back() != '/');
 }
 
+/** What a project shows people so that they can make their own, and the half
+ *  of a key that is given out. */
+bool shown_to_anyone(const std::string& target) {
+    const std::string name = target.substr(target.rfind('/') + 1);
+
+    for(const char* const shown : { ".env.example", ".env.sample", ".env.template",
+                                    ".env.dist", "*.pub" })
+        if(match(shown, name, true, false)) return true;
+
+    return false;
+}
+
 /** `$variable/juanaco`, or under `~/home` without it. */
 void add_private(std::vector<std::string>& into, const char* variable, const char* home) {
     const char* const x = std::getenv(variable);
@@ -306,16 +318,7 @@ ruling gate::judge(act what, const std::string& target, const std::string& full)
     for(const rule& held : m_held) {
         if(held.what != what || !covers(held, target)) continue;
 
-        // What a project shows people so that they can make their own, and the
-        // half of a key that is given out.
-        const std::string name = target.substr(target.rfind('/') + 1);
-
-        bool harmless = false;
-
-        if(what == act::read)
-            for(const char* const shown : { ".env.example", ".env.sample", ".env.template",
-                                            ".env.dist", "*.pub" })
-                if(match(shown, name, true, false)) harmless = true;
+        bool harmless = what == act::read && shown_to_anyone(target);
 
         for(const rule* a : allowed) if(names(*a, held)) harmless = true;
 
@@ -329,6 +332,58 @@ ruling gate::judge(act what, const std::string& target, const std::string& full)
         return { answer::allow, "" };
 
     return { answer::ask, "" };
+}
+
+bool gate::secret(const std::string& target, const std::string& full) const {
+    for(const rule& held : m_held)
+        if(held.what == act::read && covers(held, target)) return !shown_to_anyone(target);
+
+    for(const rule& r : m_rules)
+        if(r.what == act::read && r.says != answer::allow && covers(r, target)) return true;
+
+    return judge(act::read, target, full).says == answer::deny;
+}
+
+std::vector<std::string> gate::describe() const {
+    std::vector<std::string> out{ "deny   read, edit  .git/, and juanaco's own config and sessions" };
+
+    const auto line = [](answer says, const std::string& what, const std::string& rest) {
+        std::string l = spell(says);
+
+        l.resize(7, ' ');
+        l += what;
+        l.resize(l.size() < 19 ? 19 : l.size() + 1, ' ');
+
+        return l + rest;
+    };
+
+    for(const answer says : { answer::deny, answer::ask })
+        for(const rule& r : m_rules)
+            if(r.says == says)
+                out.push_back(line(says, spell(r.what), r.pattern + "   (" + r.where + ")"));
+
+    // Our own, those with one reason on one line.
+    for(std::size_t i = 0; i < m_held.size(); ) {
+        std::string all;
+
+        const rule& first = m_held[i];
+
+        for(; i < m_held.size() && m_held[i].where == first.where && m_held[i].what == first.what; i++)
+            all += (all.empty() ? "" : ", ") + m_held[i].pattern;
+
+        out.push_back(line(answer::ask, spell(first.what), all + ": " + first.where));
+    }
+
+    for(const rule& r : m_rules)
+        if(r.says == answer::allow)
+            out.push_back(line(r.says, spell(r.what), r.pattern + "   (" + r.where + ")"));
+
+    if(!m_build.empty()) out.push_back(line(answer::allow, "run", m_build + ": the build"));
+
+    out.push_back(std::string("and otherwise a read is allowed, an edit is ") +
+                  (m_edits ? "allowed (yes)" : "asked about") + ", and a command is asked about");
+
+    return out;
 }
 
 }

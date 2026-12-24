@@ -324,12 +324,15 @@ int main(int argc, char** argv) {
     may.gate.allow_edits(o.yes);
     may.gate.name_build(o.build);
 
-    may.ask = [](rules::act what, const std::string& target, const std::string& why) {
+    may.ask = [](rules::act what, const std::string& target, const std::string& why, bool) {
         return confirm(std::string("jcode: ") + rules::spell(what) + " " + target + "?" +
-                       (why.empty() ? std::string() : " " + why));
+                       (why.empty() ? std::string() : " " + why))
+                   ? jcode::consent::yes : jcode::consent::no;
     };
 
     may.say = [](const std::string& line) { std::cerr << "jcode: " << line << "\n"; };
+
+    for(const std::string& n : names) jcode::has_seen(may, o.root, n);
 
     const std::vector<jcode::tool> tools =
         jcode::toolbox(o.root, o.build, 64 * 1024, may);
@@ -515,7 +518,7 @@ int main(int argc, char** argv) {
                 ? jcode::consent::yes : jcode::consent::no;
         };
 
-        return jcode::deliver(parsed, o.root, say, ask, o.dry_run, 0, may.gate);
+        return jcode::deliver(parsed, o.root, say, ask, o.dry_run, 0, may);
     };
 
     // **Without a build command there is nothing to iterate against**, so one

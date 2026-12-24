@@ -111,6 +111,7 @@ static session::saved one(const std::string& prompt) {
     s.rounds = 5;
     s.attempts = 2;
     s.names = { "a.cc", "dir/with space.cc" };
+    s.secrets = { ".env", "keys/a b.pem" };
 
     ai::message asked, called, result, said;
 
@@ -162,6 +163,25 @@ static void a_round_trip(const scratch& t) {
            b.format == s.format && b.loop && b.rounds == 5 && b.attempts == 2);
 
     ok("  and the files", b.names == s.names);
+    ok("  and which secrets were read (#519)", b.secrets == s.secrets);
+
+    {
+        // One saved before there were any.
+        const std::string at = t.path + "/before.json";
+
+        std::string file;
+
+        ok("a file with none in it", std::system(("f=$(find '" + t.path + "/data' -name " + s.id + ".json) && "
+           "tr -d '\\n' < \"$f\" | sed -E 's/\"secrets\": *\\[[^]]*\\], *//' > '" + at + "' && "
+           "! grep -q secrets '" + at + "' && cp \"$f\" \"$f.kept\" && cp '" + at + "' \"$f\"").c_str()) == 0);
+
+        const session::saved old = st.load(s.id);
+
+        ok("  is read as having read none", old.secrets.empty() && old.names == s.names);
+
+        ok("  and put back", std::system(("f=$(find '" + t.path + "/data' -name " + s.id + ".json) && "
+           "mv \"$f.kept\" \"$f\" && rm '" + at + "'").c_str()) == 0);
+    }
 
     bool same = b.conversation.size() == 1 && b.conversation[0].size() == 4;
 

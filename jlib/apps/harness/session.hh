@@ -87,6 +87,10 @@ struct saved {
     /** The files offered, relative to the root. */
     std::vector<std::string> names;
 
+    /** The files read that may hold a secret, by name and with nothing of
+     *  what was in them: the conversation may have it (#519). */
+    std::vector<std::string> secrets;
+
     /** Every prompt, oldest first, each as jcode::remember() left it. */
     std::vector<std::vector<ai::message> > conversation;
 };

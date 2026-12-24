@@ -193,11 +193,11 @@ private:
      * dialog that gets answered wrongly, and because `[y]` is what the pty
      * test looks for -- a question is recognised by its keys, not its wording.
      */
-    int show_question(const std::string& q, int row, int rows);
+    int show_question(const std::string& q, bool lasting, int row, int rows);
 
     /** The rows a question takes, with the keys that answer it on the last:
      *  one if it fits, and otherwise wrapped over as many as five (#519). */
-    std::vector<std::string> question_rows(const std::string& q) const;
+    std::vector<std::string> question_rows(const std::string& q, bool lasting) const;
 
     /**
      * Draws the prompt, and puts the row and column the caret belongs at in

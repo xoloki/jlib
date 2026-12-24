@@ -185,6 +185,7 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | `/model` | what the server lists, each with its context, the one in use marked; `/model NAME` chooses, and a name the server does not list is refused on the spot |
 | `/stats` | tokens in and out across the session, **context used against the model's ceiling**, the layout budget, and the last request's rounds, attempts and seconds |
 | `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget — and how many earlier prompts went with it |
+| `/rules` | what the model may read, edit and run, and what this session has agreed to |
 | `/new` | a fresh conversation: earlier prompts are no longer sent, and what follows is saved as a session of its own |
 | `/sessions` | this project's saved sessions, newest first |
 | `/add NAME...` | offers these files too, from the next request, each with about what it costs |
@@ -234,6 +235,7 @@ loop = on
 | `attempts` | `--attempts` | 3; `/mode attempts` |
 | `yes` | `--yes`, `--ask` | off |
 | `allow`, `ask`, `deny` | none | see [the rules](#what-a-model-may-do) |
+| `unattended` | none | off; only in a project's section, see [below](#writing-and-building-with-nobody-asked) |
 | `stream` | `--stream`, `--no-stream` | on |
 | `color` | `--color`, `--no-color` | on, unless `NO_COLOR` is set |
 | `mouse` | `--mouse`, `--no-mouse` | on: the wheel scrolls the transcript |
@@ -301,6 +303,40 @@ A rule is `read`, `edit` or `run`, and then a pattern. A search is a read of eac
 - **One that could never match is refused** with its line, before curses: `deny = read ~/.ssh/` is outside any project, and would look like something kept back.
 
 They are in the file and not flags: `--ask` was taken, and what holds a model back is not a thing to leave out one morning.
+
+**`/rules` shows them all**, yours with the line each is on, in the order they count, and what this session has agreed to and read.
+
+### Answering
+
+| key | |
+| --- | --- |
+| `y` | yes, this once |
+| `a` | yes, and for this file not again |
+| `n` | no, and go on |
+| Escape | no, to it and to the rest of the prompt |
+
+**`a` is for the one file, and to the same end**: an edit of `src/a.cc`, or a read of `.env`, and not both. It lasts until `/new` or until you leave, and `--resume` does not bring it back, as it does not bring back `--yes`. It does not open the file to a search. What is denied is still denied.
+
+### After a secret has been read
+
+**A build is asked about, whatever was allowed before**, once the model has read something that may be a secret: `run make? .env was read in this session, and a build could send it anywhere`. Two things that are each fine are not when they come in that order. It is asked once, and again when the model has changed a file since, which is something new to run, or has read another secret.
+
+A secret counts as read however it came: agreed to, let through by an `allow`, shown by a search that may, or offered by you with `/add`. It is part of the conversation, so it is saved with the session, by name, and comes back with `--resume`; `/new` leaves it behind. This is one question at the moment it is most worth asking, and not a proof: a model could be told the same secret another way.
+
+### Writing and building with nobody asked
+
+**`yes` and a build that runs are asked about together, once**, before the first prompt that has both, whether they were there from the start or `/mode build on` came later. Between them a model can write a program and run it, which neither says by itself. No is not leaving: it goes on with each write asked about. Escape sends nothing and puts the prompt back.
+
+For a project where that is what you want, say so by name in its section, and nowhere else:
+
+```
+[~/src/jlib]
+yes = on
+loop = on
+unattended = on
+```
+
+It is refused above the sections and there is no flag for it, because there it would be an answer about projects you were not thinking of. jcode does not ask: its `--yes` and `--build` are both on the one command that they are about.
 
 ### What is said
 

@@ -94,6 +94,21 @@ void rules_written() {
        set("deny", "read ~/.ssh/", o, s).find("would match none") != std::string::npos && o.rules.size() == 3);
 }
 
+void unattended() {
+    std::cout << "\nunattended (#519):\n";
+
+    juanaco::options o;
+    juanaco::state s;
+
+    ok("anywhere but in a section it is refused",
+       set("unattended", "on", o, s).find("is for a project's own section") != std::string::npos && !o.unattended);
+
+    ok("  and in one it is not",
+       juanaco::apply({ "unattended", "on", "here", true }, o, s).empty() && o.unattended);
+
+    ok("  but has to be on or off", !juanaco::apply({ "unattended", "sure", "here", true }, o, s).empty());
+}
+
 void headers() {
     std::cout << "\nheader (#521):\n";
 
@@ -178,6 +193,7 @@ void listing() {
 int main() {
     limits();
     rules_written();
+    unattended();
     headers();
     listing();
 

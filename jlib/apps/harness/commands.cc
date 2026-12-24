@@ -83,6 +83,7 @@ const char* HELP[] = {
     "/files           what the last request put in front of the model, and why",
     "/add NAME...     offer these files too, from the next request",
     "/drop NAME...    stop offering these",
+    "/rules           what the model may read, edit and run, and what was agreed to",
     "/new             start a fresh conversation: earlier prompts are not sent",
     "/sessions        this project's saved sessions, for --resume ID",
     "",
@@ -95,7 +96,8 @@ const char* HELP[] = {
     "To select text, hold fn while dragging (or Shift, or Option: it is the terminal's).",
     "Each prompt carries the ones before it; Escape stops a reply and keeps them.",
     "Anything else is sent to the model.",
-    "At a write question: y writes it, n leaves it, Escape leaves it and the rest.",
+    "At a question: y is yes, a is yes for this one until /new or you leave, n is no,",
+    "and Escape is no to it and the rest.",
     0
 };
 
@@ -175,6 +177,7 @@ void keep(const session::store* store, const options& o, state& s, transcript& t
     now.rounds = s.rounds;
     now.attempts = s.attempts;
     now.names = s.names;
+    now.secrets = s.memory.secrets;
     now.conversation = s.conversation;
 
     // The conversation only grows until /new, which starts another session,
@@ -184,7 +187,8 @@ void keep(const session::store* store, const options& o, state& s, transcript& t
     if(!was.id.empty() && now.conversation.size() == was.conversation.size() &&
        now.url == was.url && now.model == was.model && now.format == was.format &&
        now.loop == was.loop && now.rounds == was.rounds &&
-       now.attempts == was.attempts && now.names == was.names)
+       now.attempts == was.attempts && now.names == was.names &&
+       now.secrets == was.secrets)
         return;
 
     try {
@@ -539,6 +543,23 @@ bool command(const std::string& line, state& s, transcript& t,
             t.add(kind::note, "the one before is saved as " + s.session.id);
 
         s.session = session::saved();
+
+        // What was read went with it, and so does what was agreed to.
+        s.memory = rules::memory();
+
+        return true;
+    }
+
+    if(c == "rules") {
+        t.add(kind::note, "what the model may do; what is higher counts first:");
+
+        for(const std::string& l : gate_of(o).describe()) t.add(kind::note, "  " + l);
+
+        for(const std::string& g : s.memory.granted)
+            t.add(kind::note, "  agreed to until /new: " + g);
+
+        for(const std::string& f : s.memory.secrets)
+            t.add(kind::note, "  it has read " + f + ", so a build is asked about");
 
         return true;
     }

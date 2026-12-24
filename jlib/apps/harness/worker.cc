@@ -83,6 +83,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.attempts = s.attempts;
 
     j.gate = gate_of(o);
+    j.memory = s.memory;
     j.stream = o.stream;
     j.shape = s.edits;
 
@@ -142,34 +143,50 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         r.emit(e);
     };
 
-    std::vector<jcode::source> files;
-
-    for(const std::string& n : j.names) {
-        jcode::source src;
-
-        if(read_file(j.root, n, src)) files.push_back(src);
-        else say(kind::note, "cannot read " + j.root + "/" + n);
-    }
-
     // **A question from inside a tool is asked the same way as one about an
     // edit** (#519): this thread waits, and the answer is a key.
     jcode::guard may;
 
     may.gate = j.gate;
 
-    may.ask = [&](rules::act what, const std::string& target, const std::string& why) {
+    *may.memory = j.memory;
+
+    // Told at once and not at the end, which a cancelled prompt has none of.
+    may.remembered = [&]() {
+        event e;
+
+        e.n = news::recalled;
+        e.memory = *may.memory;
+
+        r.emit(e);
+    };
+
+    may.ask = [&](rules::act what, const std::string& target, const std::string& why, bool lasting) {
         event e;
 
         e.n = news::ask;
+        e.lasting = lasting;
         e.text = std::string(rules::spell(what)) + " " + target + "?" +
                  (why.empty() ? std::string() : " " + why);
 
         r.emit(e);
 
-        return confirm.wait() == jcode::consent::yes;
+        return confirm.wait();
     };
 
     may.say = [&](const std::string& line) { say(kind::note, line); };
+
+    std::vector<jcode::source> files;
+
+    for(const std::string& n : j.names) {
+        jcode::source src;
+
+        if(read_file(j.root, n, src)) {
+            files.push_back(src);
+            jcode::has_seen(may, j.root, n);
+        }
+        else say(kind::note, "cannot read " + j.root + "/" + n);
+    }
 
     const std::vector<jcode::tool> tools = jcode::toolbox(j.root, j.build, 64 * 1024, may);
 
@@ -464,6 +481,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         event e;
 
         e.n = news::ask;
+        e.lasting = true;
         // With what it touches (#464): `write openai.cc? lines 964-989
         // of 1074` says which part of the file is about to change, where
         // `write openai.cc?` alone was answered yes in front of a reply
@@ -486,7 +504,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     std::vector<std::string> written;
 
     const jcode::writer put = [&](const jcode::reply& parsed) -> bool {
-        return jcode::deliver(parsed, j.root, tell, ask, false, &written, j.gate);
+        return jcode::deliver(parsed, j.root, tell, ask, false, &written, may);
     };
 
     // **Without a build command there is nothing to iterate against**, so one

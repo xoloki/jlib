@@ -3159,15 +3159,19 @@ static void rules_held() {
     ::symlink("../a.txt", (root + "/sub/.env").c_str());
 
     std::vector<std::string> asked, told;
-    bool yes = false;
+    bool yes = false, always = false, lasting = false;
+    int remembered = 0;
 
     jcode::guard may;
 
-    may.ask = [&](rules::act what, const std::string& target, const std::string& why) {
+    may.ask = [&](rules::act what, const std::string& target, const std::string& why, bool l) {
         asked.push_back(std::string(rules::spell(what)) + " " + target + ": " + why);
+        lasting = l;
 
-        return yes;
+        return always ? jcode::consent::always : yes ? jcode::consent::yes : jcode::consent::no;
     };
+
+    may.remembered = [&]() { remembered++; };
 
     may.say = [&](const std::string& l) { told.push_back(l); };
 
@@ -3262,8 +3266,10 @@ static void rules_held() {
         ok("a name with a colon in it is a name", got == "odd:1:.env:1:TOKEN odd\n", got);
     }
 
-    // Building.
+    // Building, by something that has read no secret.
     asked.clear();
+
+    may.memory = std::make_shared<rules::memory>();
 
     ok("the build that was named runs", tool("build", "echo built").run("{}") == "exit 0\nbuilt\n" && asked.empty());
 
@@ -3347,8 +3353,12 @@ static void rules_held() {
         told.clear();
         asked.clear();
 
+        jcode::guard with;
+
+        with.gate = g;
+
         jcode::deliver(r, root, [&](const std::string& l) { told.push_back(l); },
-                       [&](const jcode::result& d) { asked.push_back(d.name + ": " + d.rule); return c; }, dry, 0, g);
+                       [&](const jcode::result& d) { asked.push_back(d.name + ": " + d.rule); return c; }, dry, 0, with);
 
         return told.empty() ? std::string() : told.back();
     };
@@ -3394,6 +3404,228 @@ static void rules_held() {
 
         ok("with nobody to ask nothing is written", get("b.txt").empty() && !lines.empty() &&
            lines.back() == "left b.txt alone", lines.empty() ? "" : lines.back());
+    }
+
+    // For the session.
+    {
+        jcode::guard g2;
+
+        int times = 0;
+        jcode::consent say = jcode::consent::always;
+
+        const auto change = [&](const std::string& name) {
+            jcode::reply r;
+            jcode::edit e;
+
+            e.name = name;
+            e.content = "change " + std::to_string(times) + "\n";
+
+            r.edits.push_back(e);
+
+            jcode::deliver(r, root, [](const std::string&) {},
+                           [&](const jcode::result&) { times++; return say; }, false, 0, g2);
+        };
+
+        change("s.txt");
+        put("s.txt", "again\n");
+        change("s.txt");
+
+        ok("yes for the session is asked once", times == 1 && get("s.txt") == "change 1\n" &&
+           g2.memory->granted.count("edit s.txt") == 1, std::to_string(times) + " " + get("s.txt"));
+
+        // Changed back between, or there is nothing to ask about.
+        put("s.txt", "again\n");
+        change("sub/../s.txt");
+
+        ok("  whatever the name for it", times == 1 && get("s.txt") == "change 1\n",
+           std::to_string(times) + " " + get("s.txt"));
+
+        say = jcode::consent::no;
+
+        change("t.txt");
+
+        ok("  and says nothing of another file", times == 2 && get("t.txt").empty());
+
+        change(".git/s.txt");
+
+        rules::rule no;
+
+        rules::parse(rules::answer::deny, "edit s.txt", "here", no);
+        g2.gate.add(no);
+
+        put("s.txt", "kept\n");
+        change("s.txt");
+
+        ok("  nor of what is denied", times == 2 && get("s.txt") == "kept\n");
+    }
+
+    {
+        may.memory = std::make_shared<rules::memory>();
+
+        always = true;
+        asked.clear();
+        remembered = 0;
+
+        tool("read_file").run(R"({"path":".env"})");
+        tool("read_file").run(R"({"path":"plain.txt"})");
+
+        ok("a read the same, and by a link to it", asked.size() == 1 && lasting && remembered == 2 &&
+           may.memory->granted.count("read .env") == 1, std::to_string(asked.size()) + ", " + std::to_string(remembered));
+
+        ok("  and a search still leaves it out",
+           tool("search").run(R"({"text":"hunter2"})") == "no matches");
+
+        always = false;
+    }
+
+    // A secret, and then a build.
+    {
+        const auto fresh = [&]() {
+            may.memory = std::make_shared<rules::memory>();
+            asked.clear();
+            yes = true;
+        };
+
+        const auto build = [&]() { return tool("build", "echo built").run("{}") == "exit 0\nbuilt\n"; };
+
+        fresh();
+
+        ok("a build is not asked about", build() && asked.empty());
+
+        tool("read_file").run(R"({"path":"a.txt"})");
+
+        ok("  nor when what was read is no secret", build() && asked.empty());
+
+        tool("read_file").run(R"({"path":".env"})");
+        asked.clear();
+        yes = false;
+
+        ok("once one was read it is, and no is no", !build() && !lasting);
+        once("run echo built: .env was read in this session, and a build could send it anywhere");
+
+        yes = true;
+
+        ok("  yes is yes", build() && asked.size() == 1);
+        ok("  and is not asked for again", build() && asked.size() == 1);
+
+        tool("read_file").run(R"({"path":".env"})");
+        asked.clear();
+
+        ok("  nor when the same one is read again", build() && asked.empty());
+
+        put("id_rsa", "KEY\n");
+        tool("read_file").run(R"({"path":"id_rsa"})");
+        asked.clear();
+
+        ok("  but it is after another", build() && asked.size() == 1);
+
+        // Written through the same guard.
+        const auto write = [&](const std::string& text) {
+            jcode::reply r;
+            jcode::edit e;
+
+            e.name = "new.txt";
+            e.content = text;
+
+            r.edits.push_back(e);
+
+            asked.clear();
+
+            jcode::deliver(r, root, [](const std::string&) {},
+                           [](const jcode::result&) { return jcode::consent::yes; }, false, 0, may);
+        };
+
+        write("one\n");
+
+        ok("  and after something was written, which it may now run", build() && asked.size() == 1);
+
+        write("one\n");
+
+        ok("  though not if that changed nothing", build() && asked.empty());
+
+        // Allowed by a rule, and asked about by one.
+        rules::rule all, each;
+
+        rules::parse(rules::answer::allow, "run echo *", "here", all);
+        rules::parse(rules::answer::ask, "run echo *", "here", each);
+
+        const auto with = [&](const rules::rule& r) {
+            jcode::guard g3 = may;
+
+            g3.gate.add(r);
+
+            return jcode::toolbox(root, "echo built", 65536, g3)[2].run("{}") == "exit 0\nbuilt\n";
+        };
+
+        write("two\n");
+
+        ok("a rule that allows it does not change that", with(all) && asked.size() == 1);
+
+        asked.clear();
+        with(each);
+        with(each);
+
+        ok("  and one that asks about it goes on asking", asked.size() == 2 && lasting &&
+           asked[1] == "run echo built: `ask = run echo *`, here", std::to_string(asked.size()));
+
+        // Agreed to for the session, before there was a secret to send.
+        fresh();
+
+        always = true;
+        with(each);
+        asked.clear();
+        with(each);
+
+        ok("  until that is agreed to for the session", asked.empty());
+
+        jcode::has_seen(may, root, ".env");
+        with(each);
+
+        ok("  which was not about a secret", asked.size() == 1 && !lasting &&
+           asked[0].find(".env was read") != std::string::npos, asked.empty() ? "nothing asked" : asked[0]);
+
+        always = false;
+
+        // The other ways to have read one.
+        fresh();
+
+        rules::rule open;
+
+        rules::parse(rules::answer::allow, "read .env", "here", open);
+
+        jcode::guard named = may;
+
+        named.gate.add(open);
+
+        ok("allowed by name it is still a secret",
+           jcode::toolbox(root, "", 65536, named)[0].run(R"({"path":".env"})") == "TOKEN=hunter2\n" &&
+               asked.empty() && build() && asked.size() == 1);
+
+        fresh();
+        named.memory = may.memory;
+        jcode::toolbox(root, "", 65536, named)[1].run(R"({"text":"hunter2"})");
+
+        ok("  and shown by a search", build() && asked.size() == 1);
+
+        fresh();
+        tool("search").run(R"({"text":"hunter2"})");
+
+        ok("  while one a search left out was not read", build() && asked.empty());
+
+        fresh();
+        jcode::has_seen(may, root, "plain.txt");
+
+        ok("  and offered by the user, by a link to it",
+           may.memory->secrets == std::vector<std::string>(1, ".env") && build() && asked.size() == 1);
+
+        fresh();
+        jcode::has_seen(may, root, "a.txt");
+        jcode::has_seen(may, root, "not there");
+        jcode::has_seen(may, root, "../outside.txt");
+
+        ok("  and nothing else is", may.memory->secrets.empty());
+
+        fresh();
     }
 
     // Links (#537).

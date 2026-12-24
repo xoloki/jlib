@@ -162,6 +162,7 @@ struct job {
     unsigned int attempts = 3;
 
     rules::gate gate;               ///< what the model may do; see gate_of()
+    rules::memory memory;           ///< and what has been agreed to so far
     bool stream = true;
 
     jcode::format shape = jcode::format::whole;

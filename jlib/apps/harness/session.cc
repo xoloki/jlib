@@ -284,6 +284,14 @@ saved store::load(const std::string& id) const {
         for(int i = 0; i < names->size(); i++)
             s.names.push_back(names->get(unsigned(i)));
 
+        // Not in one from before #519.
+        if(o->get("secrets").present()) {
+            util::json::array::ptr secrets = o->arr("secrets");
+
+            for(int i = 0; i < secrets->size(); i++)
+                s.secrets.push_back(secrets->get(unsigned(i)));
+        }
+
         util::json::array::ptr prompts = o->arr("prompts");
 
         for(int i = 0; i < prompts->size(); i++)
@@ -403,6 +411,12 @@ std::string store::save(saved& s) const {
     for(const std::string& n : s.names) names->add(n);
 
     o->add("files", names);
+
+    util::json::array::ptr secrets = util::json::array::create();
+
+    for(const std::string& n : s.secrets) secrets->add(n);
+
+    o->add("secrets", secrets);
 
     util::json::array::ptr prompts = util::json::array::create();
 

@@ -133,7 +133,8 @@ void ui::draw(const transcript& t, const state& s, const std::string& prompt,
               std::size_t caret)
 {
     const int prompt_rows = int(std::min(
-        s.question.empty() ? rows_of(prompt).size() : question_rows(s.question).size(),
+        s.question.empty() ? rows_of(prompt).size()
+                           : question_rows(s.question, s.lasting).size(),
         std::size_t(5)));
 
     // header, rule, [transcript], rule, prompt, status
@@ -199,7 +200,7 @@ void ui::draw(const transcript& t, const state& s, const std::string& prompt,
         // Whatever was being typed is still in `prompt` and comes back
         // when the question has been answered -- the dialog borrows the
         // row, it does not clear it.
-        caret_x = show_question(s.question, prow, prompt_rows);
+        caret_x = show_question(s.question, s.lasting, prow, prompt_rows);
     }
     else {
         show_prompt(prompt, caret, prow, prompt_rows, caret_y, caret_x);
@@ -483,8 +484,10 @@ std::size_t ui::column_at(const std::string& prompt, const prompt_row& row,
     return std::min(chars_in(prompt.substr(row.from), caret - row.from), prompt_width());
 }
 
-std::vector<std::string> ui::question_rows(const std::string& q) const {
-    const std::string keys = "[y] yes   [n] no   [Esc] stop asking";
+std::vector<std::string> ui::question_rows(const std::string& q, bool lasting) const {
+    const std::string keys = std::string("[y] yes   ") +
+                             (lasting ? "[a] yes, all session   " : "") +
+                             "[n] no   [Esc] stop asking";
     const std::size_t width = std::size_t(m_cols > 1 ? m_cols - 1 : 1);
 
     std::string rest = "? " + q;
@@ -520,13 +523,13 @@ std::vector<std::string> ui::question_rows(const std::string& q) const {
     return out;
 }
 
-int ui::show_question(const std::string& q, int row, int rows) {
+int ui::show_question(const std::string& q, bool lasting, int row, int rows) {
     for(int i = 0; i < rows; i++) {
         move(row + i, 0);
         clrtoeol();
     }
 
-    const std::vector<std::string> lines = question_rows(q);
+    const std::vector<std::string> lines = question_rows(q, lasting);
 
     // The keys are on the last row, by themselves when there was no room for
     // them after the question: it is no use to be asked and not told how to
