@@ -92,7 +92,7 @@ HTML is not defined by a grammar, or by an implementation either. The WHATWG's s
 
 ## page, which is what the rest is for
 
-`page::read()` takes a tree and its styles and gives a list of blocks: paragraphs, headings, code, tables, each knowing which list or quotation it is in. Two things are made of that list, because a page here has two readers. `lines()` folds it to a width for somebody at a terminal. `markdown()` is for a model, or to keep, and can be asked for a part at a time.
+`page::read()` takes a tree and its styles and gives a list of blocks: paragraphs, headings, code, tables, each knowing which list or quotation it is in. Two things are made of that list, because a page here has two readers. `lines()` folds it to a width for somebody at a terminal. `markdown()` is for a model, or to keep, and can be asked for a part at a time. It can also have a number in place of each address, `[text][12]`: on a page with many links they are half of what a model would be given.
 
 **What comes out is text and nothing else.** A page is written by a stranger, and an escape character in one would be an instruction to the terminal it is printed in. So no control character gets out, however the page wrote it, and neither do the characters that change which way a line is read, or that are never drawn and can say something to a model that a person does not see. That is done in `read()`, once, so that nothing made from it can forget to.
 

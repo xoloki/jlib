@@ -206,11 +206,22 @@ public:
 
         m_top = main ? main : root;
         m_sectioned = main != nullptr;
+        m_no_menus = main != nullptr;
     }
 
     content all() {
+        const std::size_t before = m_names.size();
+
         inside(m_top);
         flush();
+
+        // It was all of it navigation, so that is what the page is.
+        if(m_no_menus && m_out.blocks.empty()) {
+            m_no_menus = false;
+            m_names.resize(before);
+            inside(m_top);
+            flush();
+        }
 
         if(!m_names.empty() && !m_out.blocks.empty()) {
             std::vector<std::string>& last = m_out.blocks.back().names;
@@ -600,6 +611,8 @@ private:
         css::style style = style_of(n);
 
         if(style.shown == display::none) return false;
+
+        if(m_no_menus && landmark(n) == region::kind::navigation) return false;
 
         // In a row, each is one of the things in it.
         if(!m_open.empty() && m_open.back().row) m_apiece = !m_text.empty();
@@ -1665,6 +1678,7 @@ private:
 
     int m_region = -1;
     int m_box = -1;
+    bool m_no_menus = false;        ///< whether navigation is left out
     bool m_sectioned = false;       ///< in something with a header of its own
     std::map<std::string, const node*> m_ids;
     bool m_looked = false;
@@ -2371,7 +2385,7 @@ std::string marked(const piece& p, bool bold) {
     return before + s + after;
 }
 
-std::string inline_markdown(const pieces& all, const content& c, bool bold = true) {
+std::string inline_markdown(const pieces& all, const content& c, addresses links, bool bold = true) {
     std::string out;
 
     for(std::size_t i = 0; i < all.size(); ) {
@@ -2390,11 +2404,9 @@ std::string inline_markdown(const pieces& all, const content& c, bool bold = tru
         else {
             std::string to = c.links[std::size_t(all[i].link)];
 
-            const std::size_t hash = to.find('#');
+            const std::string part = part_of(c, to);
 
-            if(hash != std::string::npos && hash > 0 &&
-               to.compare(0, hash, c.where, 0, c.where.find('#')) == 0)
-                to.erase(0, hash);
+            if(!part.empty()) to = part;
 
             const std::size_t first = inside.find_first_not_of(' ');
             const std::size_t last = inside.find_last_not_of(' ') + 1;
@@ -2403,6 +2415,11 @@ std::string inline_markdown(const pieces& all, const content& c, bool bold = tru
 
             if(bare == to) {
                 out += "<" + to + ">";
+            }
+            else if(links == addresses::numbered) {
+                const std::string text = inside.substr(first, last - first);
+
+                out += part.empty() ? "[" + text + "][" + std::to_string(all[i].link + 1) + "]" : text;
             }
             else {
                 out += "[" + inside.substr(first, last - first) + "](" +
@@ -2436,7 +2453,7 @@ std::string not_a_block(const std::string& s) {
     return s;
 }
 
-std::vector<std::string> markdown_lines(const block& b, const content& c) {
+std::vector<std::string> markdown_lines(const block& b, const content& c, addresses links) {
     std::vector<std::string> out;
 
     switch(b.type) {
@@ -2467,7 +2484,7 @@ std::vector<std::string> markdown_lines(const block& b, const content& c) {
     case kind::heading: {
         std::string one;
 
-        for(const pieces& l : split_lines(b.text)) one += (one.empty() ? "" : " ") + inline_markdown(l, c, false);
+        for(const pieces& l : split_lines(b.text)) one += (one.empty() ? "" : " ") + inline_markdown(l, c, links, false);
 
         return { std::string(std::size_t(b.level), '#') + " " + one };
     }
@@ -2489,7 +2506,7 @@ std::vector<std::string> markdown_lines(const block& b, const content& c) {
                 std::string in;
 
                 for(const pieces& l : split_lines(x.text))
-                    in += (in.empty() ? "" : "<br>") + inline_markdown(l, c, !(heading && x.heading));
+                    in += (in.empty() ? "" : "<br>") + inline_markdown(l, c, links, !(heading && x.heading));
 
                 for(std::size_t at = 0; (at = in.find('|', at)) != std::string::npos; at += 2) in.insert(at, "\\");
 
@@ -2521,7 +2538,7 @@ std::vector<std::string> markdown_lines(const block& b, const content& c) {
     const std::vector<pieces> all = split_lines(b.text);
 
     for(std::size_t i = 0; i < all.size(); i++) {
-        const std::string s = inline_markdown(all[i], c);
+        const std::string s = inline_markdown(all[i], c, links);
 
         // Two spaces at the end are a new line.
         out.push_back((s.empty() ? s : not_a_block(s)) + (i + 1 < all.size() && !s.empty() ? "  " : ""));
@@ -2781,7 +2798,14 @@ std::string text(const std::vector<line>& all) {
     return out;
 }
 
-portion markdown(const content& c, std::size_t from, std::size_t most) {
+std::string part_of(const content& c, const std::string& link) {
+    const std::size_t hash = link.find('#');
+
+    return hash != std::string::npos && hash > 0 && link.compare(0, hash, c.where, 0, c.where.find('#')) == 0
+        ? link.substr(hash) : "";
+}
+
+portion markdown(const content& c, std::size_t from, std::size_t most, addresses links) {
     portion out;
 
     margin side(c, "> ", ": ", true);
@@ -2800,7 +2824,7 @@ portion markdown(const content& c, std::size_t from, std::size_t most) {
         // run into what is above it.
         if(!out.text.empty() && (b.apart || !s.begins)) one = s.gap + "\n";
 
-        const std::vector<std::string> all = markdown_lines(b, c);
+        const std::vector<std::string> all = markdown_lines(b, c, links);
 
         for(std::size_t l = 0; l < all.size(); l++) {
             std::string line = (l ? s.rest : s.first) + all[l];

@@ -55,10 +55,10 @@ With `--dump` on a terminal there is bold and underlining, and links can be clic
 
 | option | what it does |
 | --- | --- |
-| `--main` | only the main part of the page, if it says which that is |
+| `--main` | only the main part of the page, if it says which that is, and not the menus in it |
 | `--dump` | print it, even on a terminal |
 | `--markdown` | print Markdown, which is what to give a model |
-| `--links` | print it, number the links, and list where they go at the end |
+| `--links` | print it, number the links, and list where they go at the end. With `--markdown` as well, as Markdown has it: `[text][12]` |
 | `--width N` | columns to print; otherwise the terminal's, up to 100, or 80 |
 | `--no-styles` | do not fetch stylesheets: faster, and shows things the page hides |
 | `--lang LANGS` | which languages to ask for, as in `"de, en;q=0.5"` |

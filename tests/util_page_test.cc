@@ -228,6 +228,10 @@ static void only_the_main_part() {
     same("or what says it is", main("a<div role=main>b</div>"), "b\n");
     same("or the only article", main("a<article>b<article>c</article></article>"), "b\nc\n");
     same("but not one of several", main("a<article>b</article><article>c</article>"), "a\nb\nc\n");
+    same("without the menus that are in it", main("<main><nav>a</nav><h3>b</h3><div role=navigation>c</div><aside>d<nav>e</nav></aside>f</main>"),
+         "b\n\nd\nf\n");
+    same("unless they are what there is", main("a<main><nav><p>b<p>c</nav></main>"), "b\n\nc\n");
+    same("and all of them, if there is no main part", main("<nav>a</nav><p>b"), "a\n\nb\n");
     same("nor one that is empty, or hidden", main("a<main> <img></main>"), "a\n");
     same("", main("a<main hidden>b</main>"), "a\n");
 }
@@ -522,6 +526,23 @@ static void as_markdown() {
     same("a picture", markdown("<p><a href=/><img alt=x></a>"), "[[image: x]](https://x.org/)\n");
 }
 
+static void numbered_links() {
+    std::cout << "\nlinks by number:\n";
+
+    page::options o;
+    o.base = "https://x.org/d/p?q";
+
+    const page::content c = read("<h2>About <a href=/a>one</a></h2><p><a href=/b>two <b>bold</b></a>, <a href=/a>one again</a> and <a href=#n>here</a>[1]"
+                                 " <a href=https://x.org/c>https://x.org/c</a><table><tr><th>k<th>l<tr><td><a href=/b>v</a><td>w<tr><td>x<td>y<tr><td>z<td>z</table>", o);
+
+    same("the address is somewhere else, and one here is only text", page::markdown(c, 0, std::string::npos, page::addresses::numbered).text,
+         "## About [one][1]\n\n[two **bold**][2], [one again][1] and here[1] <https://x.org/c>\n\n| k | l |\n| --- | --- |\n| [v][2] | w |\n| x | y |\n| z | z |\n");
+    ok("which is what the page has in that place", c.links.at(0) == "https://x.org/a" && c.links.at(1) == "https://x.org/b");
+    ok("and is as it was if nobody asks", page::markdown(c).text.find("[one](https://x.org/a)") != std::string::npos);
+    ok("a part of the same page is known", page::part_of(c, "https://x.org/d/p?q#n") == "#n" && page::part_of(c, "https://x.org/d/p#n").empty() &&
+       page::part_of(c, "https://x.org/a").empty());
+}
+
 static void a_part_at_a_time() {
     std::cout << "\na part at a time:\n";
 
@@ -697,6 +718,7 @@ int main() {
     side_by_side();
     forms();
     as_markdown();
+    numbered_links();
     a_part_at_a_time();
     a_strangers_words();
     a_page_made_to_be_expensive();
