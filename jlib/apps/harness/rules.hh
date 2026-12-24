@@ -88,6 +88,13 @@ std::string parse(answer says, const std::string& text, const std::string& where
                   rule& into);
 
 /**
+ * Whether `path`, from the root, is one of those that `pattern` lets through:
+ * as an `allow` is read, which is no more than it says. False for a pattern
+ * that is not one; see parse().
+ */
+bool matches(const std::string& pattern, const std::string& path);
+
+/**
  * What a session has been told and has seen, which some answers turn on.
  *
  * It lasts as long as the conversation does, since what a model has read is in

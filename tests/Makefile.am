@@ -533,6 +533,7 @@ util_utf8_test_SOURCES  = util_utf8_test.cc
 # tree out (#265).  jcode.cc is compiled into the test rather than a library
 # because jcode is an app, and this is the same arrangement jserve.hh has.
 app_jcode_test_SOURCES  = app_jcode_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
+                          $(top_srcdir)/jlib/apps/harness/listing.cc \
                           $(top_srcdir)/jlib/apps/harness/rules.cc
 app_jcode_test_CPPFLAGS = $(AM_CPPFLAGS)
 # jcode::parse reads tool calls out of a reply now (#316), so it needs
