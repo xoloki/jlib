@@ -251,6 +251,12 @@ std::string parse(answer says, const std::string& text, const std::string& where
     return "";
 }
 
+bool matches(const std::string& pattern, const std::string& path) {
+    rule r;
+
+    return parse(answer::allow, "read " + pattern, "", r).empty() && covers(r, path);
+}
+
 const ruling& stricter(const ruling& a, const ruling& b) {
     return int(b.says) > int(a.says) || (b.says == a.says && a.why.empty()) ? b : a;
 }

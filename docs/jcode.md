@@ -56,13 +56,14 @@ stays lenient, because models fence source with no info string all the time.
 
 ## Tool calling, and the two loops around it
 
-`toolbox()` registers three, all bounded by `--root`, which no path may
+`toolbox()` registers four, all bounded by `--root`, which no path may
 escape:
 
 | tool | does |
 |---|---|
 | `read_file` | a file the model asked to see, or only lines `first` to `last` of it; one too long for an answer says which lines it showed and how to go on (#510) |
 | `search` | finds a string in the tree: in a git project what git does not ignore, and elsewhere everything but `.git` (#510) |
+| `list_files` | the project's files, or a directory's, or those that match a pattern. A big tree is an outline: directories with how many files are in each, the small ones opened (#544) |
 | `build` | runs the project's build and answers with its output |
 
 **`build` is not registered at all without `--build`.** A default jcode can

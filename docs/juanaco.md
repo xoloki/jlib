@@ -270,7 +270,7 @@ loop = on
 
 | | |
 | --- | --- |
-| read or search in the project | allowed |
+| read, search or list what is in the project | allowed |
 | read what usually holds a secret: `.env`, `*.pem`, `*.key`, `id_rsa` and its kind, `.netrc`, `.npmrc`, `.ssh/` and a few more | asked about |
 | edit | asked about; with `yes`, allowed |
 | edit `AGENTS.md`, `CLAUDE.md`, or the file `instructions` names | asked about, `yes` or not |
@@ -292,7 +292,7 @@ allow = edit docs/
 ask   = run make*install*
 ```
 
-A rule is `read`, `edit` or `run`, and then a pattern. A search is a read of each file it finds something in.
+A rule is `read`, `edit` or `run`, and then a pattern. A search is a read of each file it finds something in. A list of files (#544) leaves out what is denied and has what would be asked about: that there is a `.env` is not its secret.
 
 - **With no `/`, a pattern is a name, wherever it is**: `*.pem`. With one it is a path from the root: `docs/api.md`, and `./Makefile` is only the one at the top. Ending in `/` it is a directory and all that is in it.
 - **`*` and `?` stay within a name, and `**` goes through directories.** Nothing else is special, so `[id].tsx` is a file called that. For `run` the pattern is the whole command, and `*` is anything.

@@ -19,6 +19,7 @@
  */
 
 #include <jlib/apps/harness/jcode.hh>
+#include <jlib/apps/harness/listing.hh>
 
 #include <jlib/util/json.hh>
 #include <climits>
@@ -31,6 +32,7 @@
 #include <cstdint>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <unordered_map>
 
@@ -1248,6 +1250,102 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                             (k.second == 1 ? " match in " : " matches in ") + k.first);
 
             return shown.empty() ? "no matches" : matches_of(shown, cap);
+        };
+
+        out.push_back(t);
+    }
+
+    {
+        tool t;
+
+        t.name = "list_files";
+        t.description = "List the project's files, or with path those in one "
+                        "directory of it, and with match only those of a name "
+                        "or a pattern. Leaves out what git ignores. When there "
+                        "are too many, a directory is shown with how many files "
+                        "are in it.";
+        t.parameters =
+            R"({"type":"object","properties":{"path":{"type":"string",)"
+            R"("description":"a directory, relative to the project root"},)"
+            R"("match":{"type":"string","description":"*.hh is a name anywhere, )"
+            R"(src/**/*.cc a path; * stays in one directory and ** does not"}}})";
+
+        t.run = [root, cap, may](const std::string& args) -> std::string {
+            const std::string name = argument(args, "path");
+            const std::string want = argument(args, "match");
+
+            const std::string top = under(root, ".");
+            const std::string at = under(root, name.empty() ? "." : name);
+
+            struct stat st;
+
+            if(at.empty() || ::stat(at.c_str(), &st) != 0)
+                return "error: \"" + name + "\" is not under the project root";
+
+            if(!S_ISDIR(st.st_mode)) return "error: \"" + name + "\" is a file; read_file reads it";
+
+            rules::rule ignored;
+
+            if(!want.empty() && !rules::parse(rules::answer::allow, "read " + want, "", ignored).empty())
+                return "error: \"" + want + "\" is not a pattern for files in the project; "
+                       "*.hh is one, and src/*.cc";
+
+            const std::string base = at == top ? std::string() : from_root(top, at) + "/";
+
+            // Each once: git gives a file that is in conflict once for each
+            // side of it.
+            std::set<std::string> found;
+
+            // Far more than a project has, and a bound on being pointed at
+            // somebody's home directory.
+            const std::size_t most = 200000;
+
+            bool all = true;
+
+            if(kept_by_git(top)) {
+                std::string got, err;
+
+                try {
+                    if(sys::run(git_in(top, { "ls-files", "-coz", "--exclude-standard", "--",
+                                              base.empty() ? "." : ":(literal)" + base }), got, err) != 0)
+                        return "error: could not list the files: " + err;
+                }
+                catch(std::exception& e) {
+                    return std::string("error: could not list the files: ") + e.what();
+                }
+
+                std::istringstream names(got);
+
+                // Still there, which one that was deleted and not committed
+                // is not. A repository inside this one is a name with a `/`.
+                for(std::string f; std::getline(names, f, '\0'); )
+                    if(::lstat((top + "/" + f).c_str(), &st) == 0) {
+                        if(!f.empty() && f.back() == '/') f.pop_back();
+
+                        found.insert(f);
+                    }
+            }
+            else {
+                for(const std::string& f : listing::walk(at, most)) found.insert(base + f);
+
+                all = found.size() < most;
+            }
+
+            std::vector<std::string> shown;
+
+            // What is denied is not there, as in a search. That there is a
+            // `.env` is not its secret, and reading it asks.
+            for(const std::string& f : found)
+                if((want.empty() || rules::matches(want, f)) &&
+                   may.gate.judge(rules::act::read, f, top + "/" + f).says != rules::answer::deny)
+                    shown.push_back(f);
+
+            if(shown.empty()) return want.empty() ? "no files" : "no files match";
+
+            // Less than a file may be: it is asked for early, and is in the
+            // way for the rest of the conversation.
+            return listing::outline(shown, base, std::min(cap, std::size_t(8 * 1024))) +
+                   (all ? "" : "\n[there are more than could be looked at]");
         };
 
         out.push_back(t);

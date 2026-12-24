@@ -466,6 +466,8 @@ void has_seen(const guard& may, const std::string& root, const std::string& name
  * - **`search`** finds a string in the tree, and answers the same question one
  *   step earlier: which files are worth reading at all. In a git work tree
  *   that is what git does not ignore, and elsewhere everything but `.git`.
+ * - **`list_files`** says what there is (#544), which a model given a project
+ *   it has not been told about wants first. A big one is an outline of it.
  * - **`build`** runs the command named in `build`, and **is not registered at
  *   all when that is empty**. A jcode given no `--build` cannot run anything.
  *

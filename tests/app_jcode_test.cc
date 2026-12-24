@@ -29,6 +29,7 @@
 // writes nothing at all.
 
 #include <jlib/apps/harness/jcode.hh>
+#include <jlib/apps/harness/listing.hh>
 
 #include <jlib/sys/sys.hh>
 
@@ -1072,7 +1073,7 @@ static void the_tools_and_their_root() {
 
     const std::vector<jcode::tool> box = jcode::toolbox(root);
 
-    ok("two tools without a build command", box.size() == 2,
+    ok("three tools without a build command", box.size() == 3,
        std::to_string(box.size()));
 
     const jcode::tool* read = 0;
@@ -1381,12 +1382,12 @@ static void the_tools_and_their_root() {
 
     // build: absent unless named, and it runs the argv it was given.
     ok("no build tool unless one was named",
-       jcode::toolbox(root).size() == 2);
+       jcode::toolbox(root).size() == 3);
 
     const std::vector<jcode::tool> with =
         jcode::toolbox(root, "echo built-ok");
 
-    ok("  and one when it was", with.size() == 3, std::to_string(with.size()));
+    ok("  and one when it was", with.size() == 4, std::to_string(with.size()));
 
     const jcode::tool* run = 0;
 
@@ -3289,7 +3290,7 @@ static void rules_held() {
         const std::vector<jcode::tool> denied =
             jcode::toolbox(root, "echo built", 65536, ruled(rules::answer::deny, "run echo *"));
 
-        ok("one that is denied is not there to be asked for", denied.size() == 2);
+        ok("one that is denied is not there to be asked for", denied.size() == 3);
 
         const jcode::built b = jcode::build_with(denied, "echo built")();
 
@@ -3554,7 +3555,7 @@ static void rules_held() {
 
             g3.gate.add(r);
 
-            return jcode::toolbox(root, "echo built", 65536, g3)[2].run("{}") == "exit 0\nbuilt\n";
+            return jcode::toolbox(root, "echo built", 65536, g3)[3].run("{}") == "exit 0\nbuilt\n";
         };
 
         write("two\n");
@@ -3668,6 +3669,199 @@ static void rules_held() {
     ::system(("rm -rf " + base).c_str());
 }
 
+/** What there is in a project (#544): how it is shown, and what is in it. */
+static void listing_files() {
+    std::cout << "\nlisting files (#544):\n";
+
+    namespace listing = jlib::apps::listing;
+
+    // By itself.
+    const std::vector<std::string> some = { "b/2.c", "a.c", "b/1.c", "b/in/3.c", "c/x/y/4.c" };
+
+    ok("with room for them, every file and nothing else",
+       listing::outline(some, "", 1000) == "a.c\nb/1.c\nb/2.c\nb/in/3.c\nc/x/y/4.c\n",
+       listing::outline(some, "", 1000));
+
+    ok("  from a directory, by the path from the root",
+       listing::outline({ "b/2.c", "b/in/3.c" }, "b/", 1000) == "b/2.c\nb/in/3.c\n");
+
+    std::vector<std::string> many = { "top.c", "small/1.c", "small/2.c", "deep/one/two/3.c" };
+
+    for(int i = 0; i < 100; i++) many.push_back("big/file" + std::to_string(i) + ".c");
+
+    const std::string part = listing::outline(many, "", 200);
+
+    ok("without it, the big directory is closed and the small ones are open",
+       part.find("big/ (100 files)\ndeep/one/two/3.c\nsmall/1.c\nsmall/2.c\ntop.c\n[104 files; ") == 0, part);
+
+    ok("  with less, those as well",
+       listing::outline(many, "", 60).find("big/ (100 files)\ndeep/one/ (1 file)\nsmall/ (2 files)\ntop.c\n[") == 0,
+       listing::outline(many, "", 60));
+
+    // At every size: no more than asked for but for the note, every file
+    // either shown or counted, and no line cut.
+    std::string wrong;
+
+    for(std::size_t most = 60; most < 2000; most += 7) {
+        const std::string got = listing::outline(many, "", most);
+
+        // The note, when there is one.
+        const std::size_t note = std::min(got.find("\n["), got.size() - 1) + 1;
+
+        std::istringstream in(got.substr(0, note));
+        std::size_t files = 0;
+
+        for(std::string l; std::getline(in, l); ) {
+            const std::size_t n = l.find("/ (");
+
+            if(n != std::string::npos) files += std::size_t(std::atoi(l.c_str() + n + 3));
+            else if(std::find(many.begin(), many.end(), l) != many.end()) files++;
+            else wrong += l + "; ";
+        }
+
+        if(files != many.size() || note > most)
+            wrong += std::to_string(most) + ": " + std::to_string(files) + "; ";
+    }
+
+    ok("  and at any size every file is shown or counted, once", wrong.empty(), wrong.substr(0, 300));
+
+    std::vector<std::string> flat(many.begin() + 4, many.end());
+
+    const std::string cut = listing::outline(flat, "big/", 100);
+
+    ok("one directory with too many says how many, and names whole",
+       cut.find("big/file0.c\nbig/file1.c\n") == 0 && cut.find("\n[truncated: 7 of 100 names; ") != std::string::npos,
+       cut);
+
+    ok("  and one name too long for it is still shown", listing::outline({ std::string(300, 'x') }, "", 100) ==
+       std::string(300, 'x') + "\n[truncated: 1 of 1 names; ask with match, a pattern such as *.hh, for fewer]");
+
+    // The tool.
+    char where[] = "/tmp/jcode_list_XXXXXX";
+
+    if(!::mkdtemp(where)) { ok("a temp tree", false); return; }
+
+    const std::string base = where, root = base + "/root";
+
+    ::system(("mkdir -p " + root + "/src/deep " + root + "/made " + root + "/.git/hooks").c_str());
+
+    for(const std::string name : { "a.c", "src/b.c", "src/deep/caf\xc3\xa9.h", "made/out.o", ".env", "gone.c",
+                                   ".git/hooks/x", "src/[id].c", "src/:odd" })
+        std::ofstream((root + "/" + name).c_str()) << "x\n";
+
+    std::ofstream((base + "/outside.c").c_str()) << "x\n";
+
+    ::symlink("../outside.c", (root + "/link.c").c_str());
+    ::symlink("../..", (root + "/src/up").c_str());
+
+    jcode::guard may;
+
+    const auto list = [&](const std::string& args) {
+        for(const jcode::tool& t : jcode::toolbox(root, "", 65536, may)) if(t.name == "list_files") return t.run(args);
+
+        return std::string("no such tool");
+    };
+
+    const std::string everything = ".env\na.c\ngone.c\nlink.c\nmade/out.o\nsrc/:odd\nsrc/[id].c\nsrc/b.c\n"
+                                   "src/deep/caf\xc3\xa9.h\nsrc/up\n";
+
+    ok("with no git, everything but .git, and no link followed", list("{}") == everything, list("{}"));
+
+    // By itself, since the rules would leave it out afterwards and a big one
+    // is a long walk for nothing.
+    {
+        const std::vector<std::string> walked = listing::walk(root, 1000);
+
+        ok("  which is not walked into", walked.size() == 10 &&
+           std::none_of(walked.begin(), walked.end(),
+                        [](const std::string& f) { return f.find(".git/") != std::string::npos; }),
+           std::to_string(walked.size()));
+
+        ok("  and a walk stops where it is told to", listing::walk(root, 3).size() == 3);
+    }
+
+    ok("a directory of it", list(R"({"path":"src"})") ==
+       "src/:odd\nsrc/[id].c\nsrc/b.c\nsrc/deep/caf\xc3\xa9.h\nsrc/up\n", list(R"({"path":"src"})"));
+
+    ok("  however it is written", list(R"({"path":"./made/../src/"})") == list(R"({"path":"src"})"));
+
+    std::string out, err;
+    int made = -1;
+
+    try {
+        jlib::sys::run({ "rm", "-rf", root + "/.git" }, out, err);
+        made = jlib::sys::run({ "git", "-C", root, "init", "-q" }, out, err);
+    }
+    catch(std::exception&) {}
+
+    if(made != 0) std::cout << "  SKIP what git ignores: there is no git here\n";
+    else {
+        std::ofstream((root + "/.gitignore").c_str()) << "made/\n";
+        std::ofstream((base + "/run.sh").c_str()) << "#!/bin/sh\ntouch " << base << "/ran\n";
+
+        ::chmod((base + "/run.sh").c_str(), 0755);
+
+        jlib::sys::run({ "git", "-C", root, "add", "a.c", "gone.c", "src/b.c" }, out, err);
+        jlib::sys::run({ "git", "-C", root, "config", "core.quotePath", "true" }, out, err);
+        jlib::sys::run({ "git", "-C", root, "config", "core.fsmonitor", base + "/run.sh" }, out, err);
+
+        std::remove((root + "/gone.c").c_str());
+
+        const std::string kept = ".env\n.gitignore\na.c\nlink.c\nsrc/:odd\nsrc/[id].c\nsrc/b.c\n"
+                                 "src/deep/caf\xc3\xa9.h\nsrc/up\n";
+
+        ok("with git, what it keeps and what is new, that is still there", list("{}") == kept, list("{}"));
+        ok("  below the top", list(R"({"path":"src/deep"})") == "src/deep/caf\xc3\xa9.h\n", list(R"({"path":"src/deep"})"));
+        ok("  in what it ignores, nothing", list(R"({"path":"made"})") == "no files", list(R"({"path":"made"})"));
+        // To git a path that starts with a colon says how to read the rest,
+        // and this one is everything but `x`.
+        ::system(("mkdir '" + root + "/:!x'").c_str());
+
+        std::ofstream((root + "/:!x/1.c").c_str()) << "x\n";
+
+        ok("  a directory whose name would mean something to git", list(R"({"path":":!x"})") == ":!x/1.c\n",
+           list(R"({"path":":!x"})"));
+
+        ::system(("rm -r '" + root + "/:!x'").c_str());
+
+        ok("  and it runs nothing", ::access((base + "/ran").c_str(), F_OK) != 0);
+    }
+
+    ok("by a name anywhere", list(R"({"match":"*.c"})") == "a.c\nlink.c\nsrc/[id].c\nsrc/b.c\n", list(R"({"match":"*.c"})"));
+    ok("  by a path", list(R"({"match":"src/*.c"})") == "src/[id].c\nsrc/b.c\n", list(R"({"match":"src/*.c"})"));
+    ok("  in a directory", list(R"({"path":"src","match":"*.h"})") == "src/deep/caf\xc3\xa9.h\n");
+    ok("  and nothing is said to be nothing", list(R"({"match":"*.py"})") == "no files match");
+
+    for(const std::string bad : { R"({"path":".."})", R"({"path":"/tmp"})", R"({"path":"src/up"})", R"({"path":"nope"})",
+                                  R"({"path":"a.c"})", R"({"match":"../*"})", R"({"match":"/etc/*"})" })
+        ok("refused: " + bad, list(bad).find("error: ") == 0, list(bad));
+
+    {
+        jlib::apps::rules::rule no;
+
+        jlib::apps::rules::parse(jlib::apps::rules::answer::deny, "read src/deep/", "here", no);
+        may.gate.add(no);
+
+        ok("what may not be read is not there, and what is asked about is",
+           list("{}").find("deep") == std::string::npos && list("{}").find(".env\n") == 0, list("{}"));
+
+        ok("  and to have been shown a name is not to have read it", may.memory->secrets.empty());
+    }
+
+    for(int i = 0; i < 1500; i++) std::ofstream((root + "/src/deep/a_long_enough_name_" + std::to_string(i) + ".h").c_str());
+
+    may = jcode::guard();
+
+    ok("a big one is an outline", list("{}").find("src/deep/ (1501 files)\n") != std::string::npos &&
+       list("{}").size() < 1000, list("{}").substr(0, 400));
+
+    ok("  and what is closed can be asked for", list(R"({"path":"src/deep"})").find("[truncated: ") != std::string::npos &&
+       list(R"({"path":"src/deep"})").size() < 8 * 1024 + 200 &&
+       list(R"({"path":"src/deep","match":"*_1499.h"})") == "src/deep/a_long_enough_name_1499.h\n");
+
+    ::system(("rm -rf " + base).c_str());
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -3681,6 +3875,7 @@ int main() {
     the_attempts_know_why_they_stopped();
     the_tools_and_their_root();
     rules_held();
+    listing_files();
     the_agent_loop();
     the_loop_knows_why_it_stopped();
     what_the_tools_look_like_on_the_wire();
