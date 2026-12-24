@@ -1,0 +1,336 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ */
+
+#include <jlib/apps/harness/rules.hh>
+
+#include <cstdlib>
+
+#include <limits.h>
+#include <stdlib.h>
+
+namespace jlib {
+namespace apps {
+namespace rules {
+
+namespace {
+
+const std::string::size_type NONE = std::string::npos;
+
+/** ASCII only: a name in another alphabet is matched as it is written. */
+char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; }
+
+/**
+ * Whether `pattern` matches all of `text`.
+ *
+ * By rows, one for each character of the pattern, and not by trying and going
+ * back: the text may be a name that a model made up, and a pattern with a few
+ * stars in it takes for ever on the wrong one the other way.
+ *
+ * @param path `*` and `?` stop at a `/`, and only `**` does not
+ */
+bool match(const std::string& pattern, const std::string& text, bool path, bool nocase) {
+    std::vector<char> now(text.size() + 1, 0);
+
+    now[0] = 1;
+
+    for(std::size_t i = 0; i < pattern.size(); i++) {
+        std::vector<char> next(text.size() + 1, 0);
+
+        if(pattern[i] == '*') {
+            const bool any = !path || (i + 1 < pattern.size() && pattern[i + 1] == '*');
+
+            if(any && path) {
+                i++;
+
+                // `**/` is any number of directories, and none is a number:
+                // `src/**/a.c` is `src/a.c` too.
+                if(i + 1 < pattern.size() && pattern[i + 1] == '/' &&
+                   (i < 2 || pattern[i - 2] == '/'))
+                {
+                    i++;
+
+                    for(std::size_t k = 0; k <= text.size(); k++) {
+                        next[k] = now[k];
+
+                        for(std::size_t j = 0; j < k && !next[k]; j++)
+                            if(now[j] && text[k - 1] == '/') next[k] = 1;
+                    }
+
+                    now = next;
+
+                    continue;
+                }
+            }
+
+            for(std::size_t k = 0; k <= text.size(); k++)
+                next[k] = now[k] || (k && next[k - 1] && (any || text[k - 1] != '/'));
+        }
+        else
+            for(std::size_t k = 1; k <= text.size(); k++) {
+                const char p = pattern[i], c = text[k - 1];
+
+                next[k] = now[k - 1] &&
+                          (p == c || (nocase && lower(p) == lower(c)) ||
+                           (p == '?' && (!path || c != '/')));
+            }
+
+        now = next;
+    }
+
+    return now[text.size()];
+}
+
+/** Whether `r` is about `target`, a path from the root. */
+bool covers(const rule& r, const std::string& target) {
+    std::string p = r.pattern;
+
+    // See gate, on what is read widely and what is not.
+    const bool careful = r.says != answer::allow;
+    const bool directory = p.back() == '/';
+
+    if(directory) p.pop_back();
+
+    const bool anchored = p.find('/') != NONE;
+
+    if(p.compare(0, 2, "./") == 0) p = p.substr(2);
+
+    // The target and each directory it is in, from the root down.
+    for(std::size_t end = 0; end != NONE && end <= target.size(); ) {
+        end = target.find('/', end);
+
+        const bool whole = end == NONE;
+
+        if(!whole || !directory) {
+            const std::string upto = target.substr(0, end);
+            const std::size_t slash = upto.rfind('/');
+
+            if((whole || careful || directory) &&
+               match(p, anchored || slash == NONE ? upto : upto.substr(slash + 1), true, careful))
+                return true;
+        }
+
+        if(!whole) end++;
+    }
+
+    // `deny = edit out/` is about a file called `out` as well: it may be one
+    // that is to be made, and that is the careful way to read it.
+    if(directory && careful) {
+        const std::size_t slash = target.rfind('/');
+
+        return match(p, anchored || slash == NONE ? target : target.substr(slash + 1), true, true);
+    }
+
+    return false;
+}
+
+std::string in_words(const rule& r) {
+    return std::string("`") + spell(r.says) + " = " + spell(r.what) + " " + r.pattern + "`" +
+           (r.where.empty() ? std::string() : ", " + r.where);
+}
+
+/** Whether an `allow` was written with what `held` is about in mind. */
+bool names(const rule& allow, const rule& held) {
+    return allow.pattern == held.pattern ||
+           (allow.pattern.find_first_of("*?") == NONE && allow.pattern.back() != '/');
+}
+
+/** `$variable/juanaco`, or under `~/home` without it. */
+void add_private(std::vector<std::string>& into, const char* variable, const char* home) {
+    const char* const x = std::getenv(variable);
+    const char* const h = std::getenv("HOME");
+
+    std::string dir;
+
+    if(x && x[0] == '/') dir = x;
+    else if(h && *h) dir = std::string(h) + home;
+    else return;
+
+    dir += "/juanaco";
+
+    into.push_back(dir);
+
+    char real[PATH_MAX];
+
+    if(::realpath(dir.c_str(), real) && dir != real) into.push_back(real);
+}
+
+}
+
+const char* spell(act a) {
+    switch(a) {
+    case act::read: return "read";
+    case act::edit: return "edit";
+    case act::run:  return "run";
+    }
+
+    return "?";
+}
+
+const char* spell(answer a) {
+    switch(a) {
+    case answer::allow: return "allow";
+    case answer::ask:   return "ask";
+    case answer::deny:  return "deny";
+    }
+
+    return "?";
+}
+
+std::string parse(answer says, const std::string& text, const std::string& where,
+                  rule& into)
+{
+    const std::string name = spell(says);
+
+    const std::size_t space = text.find_first_of(" \t");
+    const std::string what = text.substr(0, space);
+
+    const std::size_t from = space == NONE ? NONE : text.find_first_not_of(" \t", space);
+
+    if((what != "read" && what != "edit" && what != "run") || from == NONE)
+        return name + " is read, edit or run and then a pattern, not '" + text + "'";
+
+    into.says = says;
+    into.what = what == "read" ? act::read : what == "edit" ? act::edit : act::run;
+    into.pattern = text.substr(from, text.find_last_not_of(" \t") - from + 1);
+    into.where = where;
+
+    if(into.what == act::run) return "";
+
+    const std::string& p = into.pattern;
+
+    if(p[0] == '/' || p[0] == '~')
+        return name + " is about files in the project, so " + p + " would match none: a "
+               "pattern is a name, or a path from the project's root";
+
+    for(std::size_t at = 0; at != NONE; ) {
+        const std::size_t end = p.find('/', at);
+
+        if(p.substr(at, end == NONE ? NONE : end - at) == "..")
+            return name + " is about files in the project, so " + p + " would match none: "
+                   "it has a .. in it";
+
+        // A path has one slash between names, and a lone `.` only in front.
+        if((end == at) || (at && p.substr(at, end == NONE ? NONE : end - at) == "."))
+            return name + " would match nothing: " + p + " is not how a path is written";
+
+        at = end == NONE || end + 1 == p.size() ? NONE : end + 1;
+    }
+
+    if(p == "." || p == "./")
+        return name + " " + what + " " + p + ": for everything, use **";
+
+    return "";
+}
+
+const ruling& stricter(const ruling& a, const ruling& b) {
+    return int(b.says) > int(a.says) || (b.says == a.says && a.why.empty()) ? b : a;
+}
+
+gate::gate() {
+    add_private(m_private, "XDG_CONFIG_HOME", "/.config");
+    add_private(m_private, "XDG_DATA_HOME", "/.local/share");
+
+    // Not `id_*`, which is half of anybody's id_map.cc.
+    for(const char* const secret : { ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx",
+                                     "*.jks", "*.keystore", "id_rsa*", "id_dsa*", "id_ecdsa*",
+                                     "id_ed25519*", ".netrc", ".npmrc", ".pypirc",
+                                     ".git-credentials", ".ssh/", ".aws/", ".gnupg/" })
+        hold(act::read, secret, "it may hold a secret");
+
+    for(const char* const instructions : { "AGENTS.md", "CLAUDE.md" })
+        hold(act::edit, instructions, "it is instructions to every later session");
+}
+
+void gate::hold(act what, const std::string& pattern, const std::string& why) {
+    rule r;
+
+    r.says = answer::ask;
+    r.what = what;
+    r.pattern = pattern;
+    r.where = why;
+
+    m_held.push_back(r);
+}
+
+ruling gate::judge(act what, const std::string& target, const std::string& full) const {
+    const bool file = what != act::run;
+
+    if(file) {
+        rule git;
+
+        git.says = answer::deny;
+        git.pattern = ".git";
+
+        if(covers(git, target))
+            return { answer::deny, "nothing in .git is a model's to touch" };
+
+        for(const std::string& dir : m_private)
+            if(full == dir || full.compare(0, dir.size() + 1, dir + "/") == 0)
+                return { answer::deny, "it is juanaco's own" };
+    }
+
+    // The user's, the strictest that matches.
+    const rule* said = 0;
+    std::vector<const rule*> allowed;
+
+    for(const rule& r : m_rules) {
+        if(r.what != what) continue;
+
+        if(!(file ? covers(r, target) : match(r.pattern, target, false, r.says != answer::allow)))
+            continue;
+
+        if(r.says == answer::allow) allowed.push_back(&r);
+
+        if(!said || int(r.says) > int(said->says)) said = &r;
+    }
+
+    if(said && said->says != answer::allow) return { said->says, in_words(*said) };
+
+    for(const rule& held : m_held) {
+        if(held.what != what || !covers(held, target)) continue;
+
+        // What a project shows people so that they can make their own, and the
+        // half of a key that is given out.
+        const std::string name = target.substr(target.rfind('/') + 1);
+
+        bool harmless = false;
+
+        if(what == act::read)
+            for(const char* const shown : { ".env.example", ".env.sample", ".env.template",
+                                            ".env.dist", "*.pub" })
+                if(match(shown, name, true, false)) harmless = true;
+
+        for(const rule* a : allowed) if(names(*a, held)) harmless = true;
+
+        if(!harmless) return { answer::ask, held.where };
+    }
+
+    if(said) return { answer::allow, in_words(*said) };
+
+    if(what == act::read || (what == act::edit && m_edits) ||
+       (what == act::run && !m_build.empty() && target == m_build))
+        return { answer::allow, "" };
+
+    return { answer::ask, "" };
+}
+
+}
+}
+}

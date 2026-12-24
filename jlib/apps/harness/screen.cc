@@ -132,7 +132,9 @@ void ui::layout() {
 void ui::draw(const transcript& t, const state& s, const std::string& prompt,
               std::size_t caret)
 {
-    const int prompt_rows = int(std::min(rows_of(prompt).size(), std::size_t(5)));
+    const int prompt_rows = int(std::min(
+        s.question.empty() ? rows_of(prompt).size() : question_rows(s.question).size(),
+        std::size_t(5)));
 
     // header, rule, [transcript], rule, prompt, status
     int view = m_rows - 4 - prompt_rows;
@@ -481,27 +483,69 @@ std::size_t ui::column_at(const std::string& prompt, const prompt_row& row,
     return std::min(chars_in(prompt.substr(row.from), caret - row.from), prompt_width());
 }
 
+std::vector<std::string> ui::question_rows(const std::string& q) const {
+    const std::string keys = "[y] yes   [n] no   [Esc] stop asking";
+    const std::size_t width = std::size_t(m_cols > 1 ? m_cols - 1 : 1);
+
+    std::string rest = "? " + q;
+
+    if(chars_in(rest, rest.size()) + 3 + keys.size() <= width)
+        return { rest + "   " + keys };
+
+    std::vector<std::string> out;
+
+    while(!rest.empty()) {
+        // Four rows of it, and that there is more: part of it is a name, and
+        // that is as long as whoever made it up likes.
+        if(out.size() == 3 && chars_in(rest, rest.size()) > width) {
+            out.push_back(head(rest, width > 3 ? width - 3 : width) + "...");
+
+            break;
+        }
+
+        std::string row = head(rest, width);
+
+        if(row.size() < rest.size()) {
+            const std::size_t space = row.rfind(' ');
+
+            if(space != std::string::npos && space > row.size() / 2) row = row.substr(0, space + 1);
+        }
+
+        out.push_back(row);
+        rest = rest.substr(row.size());
+    }
+
+    out.push_back(head(keys, width));
+
+    return out;
+}
+
 int ui::show_question(const std::string& q, int row, int rows) {
     for(int i = 0; i < rows; i++) {
         move(row + i, 0);
         clrtoeol();
     }
 
-    const std::string keys = "   [y] yes   [n] no   [Esc] stop asking";
-    const std::string line = "? " + q;
+    const std::vector<std::string> lines = question_rows(q);
 
-    // The one line that waits for somebody.
-    attrset(A_BOLD | (m_colour ? COLOR_PAIR(ask_tone) : 0));
+    // The keys are on the last row, by themselves when there was no room for
+    // them after the question: it is no use to be asked and not told how to
+    // answer.
+    for(int i = 0; i < rows && std::size_t(i) < lines.size(); i++) {
+        const std::string& l = lines[std::size_t(i)];
+        const std::size_t keys = std::size_t(i) + 1 == lines.size() ? l.rfind("[y] yes") : std::string::npos;
 
-    mvaddstr(row, 0, head(line, std::size_t(m_cols > 1 ? m_cols - 1 : 1)).c_str());
+        // The one line that waits for somebody.
+        attrset(A_BOLD | (m_colour ? COLOR_PAIR(ask_tone) : 0));
+        mvaddstr(row + i, 0, l.substr(0, keys).c_str());
+        attrset(A_NORMAL);
 
-    attrset(A_NORMAL);
+        if(keys != std::string::npos) addstr(l.substr(keys).c_str());
+    }
 
-    const int at = int(chars_in(line, line.size()));
+    const int at = int(chars_in("? " + q, q.size() + 2));
 
-    if(at + int(keys.size()) < m_cols) mvaddstr(row, at, keys.c_str());
-
-    return at < m_cols ? at : m_cols - 1;
+    return lines.size() == 1 && at < m_cols ? at : 0;
 }
 
 void ui::show_prompt(const std::string& prompt, std::size_t caret,

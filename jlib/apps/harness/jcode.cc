@@ -30,6 +30,7 @@
 #include <cctype>
 #include <cstdint>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <unordered_map>
 
@@ -809,6 +810,39 @@ bool kept_by_git(const std::string& root) {
     catch(std::exception&) { return false; }
 }
 
+/** `path`, which is in `root`, from there. */
+std::string from_root(const std::string& root, const std::string& path) {
+    return path.size() > root.size() + 1 ? path.substr(root.size() + 1) : std::string();
+}
+
+/**
+ * Whether `may` lets `what` be done, a person being asked if that is what it
+ * takes: empty, or what to tell the model. **Something it can act on**: that
+ * it was refused and by whom, so that it goes on without and does not try the
+ * same thing another way.
+ */
+std::string refused(const guard& may, rules::act what, const std::string& target,
+                    const rules::ruling& r)
+{
+    if(r.says == rules::answer::allow) return std::string();
+
+    const std::string doing = std::string(what == rules::act::read ? "reading " :
+                                          what == rules::act::edit ? "editing " : "running ") +
+                              "\"" + target + "\"";
+
+    if(r.says == rules::answer::deny)
+        return "error: " + doing + " is not allowed here (" + r.why + "). Go on without it.";
+
+    if(!may.ask)
+        return "error: " + doing + " needs somebody's permission, and there is nobody to ask. "
+               "Go on without it.";
+
+    if(may.ask(what, target, r.why)) return std::string();
+
+    return "error: the user was asked, and said no to " + doing + ". Go on without it, or say "
+           "what you need it for.";
+}
+
 /** `text`, cut to `cap` and saying so when it was. */
 std::string capped(const std::string& text, std::size_t cap) {
     if(text.size() <= cap) return text;
@@ -831,6 +865,7 @@ const char* spell(settled s) {
     case settled::bounded: return "out of attempts";
     case settled::stalled: return "the model stopped changing anything";
     case settled::nothing: return "nothing was written";
+    case settled::unbuilt: return "written, and not built";
     case settled::failed:  return "the conversation failed";
     }
 
@@ -916,6 +951,14 @@ attempts until_built(std::vector<ai::message> turns,
 
         if(check.passed) { out.why = settled::built; return out; }
 
+        if(!check.ran) {
+            out.why = settled::unbuilt;
+            out.detail = check.output;
+            out.last.clear();
+
+            return out;
+        }
+
         // **The compiler's answer, back to the model.**  A user turn rather
         // than a tool result: the model did not ask for this, and a `tool`
         // turn with no call before it is the orphan #336 is about.
@@ -944,10 +987,42 @@ attempts until_built(std::vector<ai::message> turns,
     return out;
 }
 
+builder build_with(const std::vector<tool>& tools, const std::string& build) {
+    return [tools, build]() -> built {
+        built b;
+
+        // With no command there is nothing that could fail.
+        if(build.empty()) { b.passed = true; return b; }
+
+        b.ran = false;
+        b.output = "the rules do not allow `" + build + "`";
+
+        for(const tool& t : tools) {
+            if(t.name != "build") continue;
+
+            b.output = t.run("{}");
+            b.ran = b.output.compare(0, 5, "exit ") == 0;
+            b.passed = b.output.compare(0, 7, "exit 0\n") == 0;
+        }
+
+        return b;
+    };
+}
+
 std::vector<tool> toolbox(const std::string& root, const std::string& build,
                           std::size_t cap)
 {
+    return toolbox(root, build, cap, guard());
+}
+
+std::vector<tool> toolbox(const std::string& root, const std::string& build,
+                          std::size_t cap, const guard& given)
+{
     std::vector<tool> out;
+
+    guard may = given;
+
+    may.gate.name_build(build);
 
     {
         tool t;
@@ -964,7 +1039,7 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
             R"("last":{"type":"integer","description":"last line to read"}},)"
             R"("required":["path"]})";
 
-        t.run = [root, cap](const std::string& args) -> std::string {
+        t.run = [root, cap, may](const std::string& args) -> std::string {
             const std::string name = argument(args, "path");
 
             if(name.empty()) return "error: no path given";
@@ -985,6 +1060,16 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                 return "error: \"" + name + "\" is not a readable file under "
                        "the project root";
 
+            // By the name it was asked for and by what that is: either may
+            // be a symlink to the other.
+            const std::string real = from_root(under(root, "."), at);
+
+            const std::string no = refused(may, rules::act::read, real,
+                rules::stricter(may.gate.judge(rules::act::read, real, at),
+                                may.gate.judge(rules::act::read, name, at)));
+
+            if(!no.empty()) return no;
+
             std::ifstream in(at.c_str(), std::ios::binary);
 
             if(!in) return "error: cannot read \"" + name + "\"";
@@ -1004,13 +1089,18 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
         tool t;
 
         t.name = "search";
+        // **That some are left out is said here, always, and not in a
+        // result.** Said there it would answer the question: a model could ask
+        // whether a secret has an `a` in it, and then an `ab`.
         t.description = "Find a string in the project's files, leaving out what "
-                        "git ignores. Answers with path:line:text for each match.";
+                        "git ignores and files that may hold secrets, which "
+                        "are not mentioned. Answers with path:line:text for "
+                        "each match.";
         t.parameters =
             R"({"type":"object","properties":{"text":{"type":"string",)"
             R"("description":"the string to look for"}},"required":["text"]})";
 
-        t.run = [root, cap](const std::string& args) -> std::string {
+        t.run = [root, cap, may](const std::string& args) -> std::string {
             const std::string want = argument(args, "text");
 
             if(want.empty()) return "error: nothing to search for";
@@ -1031,7 +1121,7 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
             //
             // `--` as well, so a pattern starting with a dash is a pattern
             // rather than a flag, and through sys::run rather than a shell.
-            std::vector<std::string> argv{ "grep", "-rnIF", "--exclude-dir=.git",
+            std::vector<std::string> argv{ "grep", "-rnIF", "--null", "--exclude-dir=.git",
                                            "--", want, std::string(rootbuf) };
 
             // **git's own grep where there is git** (#510), because the
@@ -1045,7 +1135,7 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
             if(kept_by_git(rootbuf))
                 argv = git_in(rootbuf, { "-c", "core.quotePath=false",
                                          "-c", "grep.fullName=false",
-                                         "grep", "-nIF", "--untracked", "--no-color",
+                                         "grep", "-nIFz", "--untracked", "--no-color",
                                          "--no-column", "--no-recurse-submodules",
                                          "-e", want, "--", "." });
 
@@ -1071,6 +1161,12 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
 
             std::string shown;
 
+            // Asked for with a NUL after the name, which cannot be in one, as
+            // a colon can: which file a line is from decides whether it is
+            // shown.
+            std::map<std::string, bool> open;
+            std::map<std::string, std::size_t> kept_back;
+
             std::istringstream lines(got);
             std::string line;
 
@@ -1078,10 +1174,31 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                 if(line.compare(0, prefix.size(), prefix) == 0)
                     line = line.substr(prefix.size());
 
+                const std::size_t nul = line.find('\0');
+
+                if(nul == std::string::npos) continue;
+
+                const std::string file = line.substr(0, nul);
+
+                if(!open.count(file))
+                    open[file] = may.gate.judge(rules::act::read, file, prefix + file).says ==
+                                 rules::answer::allow;
+
+                if(!open[file]) { kept_back[file]++; continue; }
+
+                // git has one after the number as well.
+                std::replace(line.begin(), line.end(), '\0', ':');
+
                 shown += line + "\n";
             }
 
-            return matches_of(shown, cap);
+            // To the person and not to the model; see the description.
+            if(may.say)
+                for(const auto& k : kept_back)
+                    may.say("a search left out " + std::to_string(k.second) +
+                            (k.second == 1 ? " match in " : " matches in ") + k.first);
+
+            return shown.empty() ? "no matches" : matches_of(shown, cap);
         };
 
         out.push_back(t);
@@ -1100,7 +1217,8 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
             while(words >> one) argv.push_back(one);
         }
 
-        if(!argv.empty()) {
+        if(!argv.empty() &&
+           may.gate.judge(rules::act::run, build).says != rules::answer::deny) {
             tool t;
 
             t.name = "build";
@@ -1108,7 +1226,12 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                             ") and answer with its output.";
             t.parameters = R"({"type":"object","properties":{}})";
 
-            t.run = [argv, cap](const std::string&) -> std::string {
+            t.run = [argv, build, cap, may](const std::string&) -> std::string {
+                const std::string no = refused(may, rules::act::run, build,
+                                               may.gate.judge(rules::act::run, build));
+
+                if(!no.empty()) return no;
+
                 std::string got, err;
 
                 try {
@@ -2509,7 +2632,36 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
             continue;
         }
 
-        const std::string full = resolved_root + "/" + e.name;
+        // **And the file, which the directory says nothing about** (#537):
+        // one that is a symlink is written where it points.
+        std::string full = dir + "/" + e.name.substr(e.name.rfind('/') + 1);
+
+        struct stat link;
+
+        if(::lstat(full.c_str(), &link) == 0 && S_ISLNK(link.st_mode)) {
+            char real[PATH_MAX];
+
+            if(!::realpath(full.c_str(), real)) {
+                one.why = "\"" + e.name + "\" is a symlink to something that is not there";
+
+                out.push_back(one);
+
+                continue;
+            }
+
+            if(!inside_root(resolved_root, real)) {
+                one.why = "\"" + e.name + "\" is a symlink to " + real +
+                          ", which is outside " + resolved_root;
+
+                out.push_back(one);
+
+                continue;
+            }
+
+            full = real;
+        }
+
+        one.full = full;
 
         bool found = false;
 
@@ -2696,8 +2848,11 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
 }
 
 bool deliver(const reply& r, const std::string& root, const teller& say,
-             const asker& ask, bool dry_run, std::vector<std::string>* written)
+             const asker& ask, bool dry_run, std::vector<std::string>* written,
+             const rules::gate& gate)
 {
+    const std::string top = under(root, ".");
+
     for(const std::string& g : r.guesses()) say("guessed: " + g);
 
     // Decided first, written second: a person is asked about an edit that is
@@ -2730,7 +2885,7 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
 
     bool stopped = false;
 
-    for(const result& d : dry) {
+    for(result d : dry) {
         if(d.what == outcome::refused) {
             // A block can be refused *because* it had no usable name, and
             // "refused : why" reads like a formatting accident.
@@ -2739,6 +2894,18 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
 
             continue;
         }
+
+        const rules::ruling may =
+            rules::stricter(gate.judge(rules::act::edit, from_root(top, d.full), d.full),
+                            gate.judge(rules::act::edit, d.name, d.full));
+
+        if(may.says == rules::answer::deny) {
+            say("refused " + d.name + ": " + may.why);
+
+            continue;
+        }
+
+        d.rule = may.why;
 
         if(d.what == outcome::unchanged) {
             say(d.name + " is already what the model sent");
@@ -2762,8 +2929,14 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
         // leaves this one and every one after it, and asks nothing more --
         // which is what Escape at a dialog means, and why a person who has
         // seen enough is not made to refuse each remaining file in turn.
-        if(!stopped && ask) {
-            const consent c = ask(d);
+        if(stopped) {
+            say("left " + d.name + " alone");
+
+            continue;
+        }
+
+        if(may.says == rules::answer::ask) {
+            const consent c = ask ? ask(d) : consent::no;
 
             if(c == consent::stop) stopped = true;
 
@@ -2772,11 +2945,6 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
 
                 continue;
             }
-        }
-        else if(stopped) {
-            say("left " + d.name + " alone");
-
-            continue;
         }
 
         for(const edit& e : r.edits)

@@ -1,0 +1,166 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ */
+
+#ifndef JLIB_APPS_HARNESS_RULES_HH
+#define JLIB_APPS_HARNESS_RULES_HH
+
+/**
+ * @file rules.hh
+ *
+ * What a model may do (#519): allow, ask or deny, for every read, edit and
+ * command, in one place that all of them go through.
+ *
+ * ## No model is trusted more than another
+ *
+ * Nothing here knows which model is asking, or whether it runs on this
+ * machine. A local one's words stay here and its tools do not: a build runs
+ * what it wrote.
+ *
+ * ## It is not a sandbox
+ *
+ * It decides what jcode does for a model. A build is allowed or not, and what
+ * the build then does is not seen from here: that is #520.
+ */
+
+#include <string>
+#include <vector>
+
+namespace jlib {
+namespace apps {
+namespace rules {
+
+/** What is to be done. A search is a read of every file it shows. */
+enum class act { read, edit, run };
+
+enum class answer { allow, ask, deny };
+
+const char* spell(act a);
+const char* spell(answer a);
+
+/** One rule, as `deny = read secrets/` has it. */
+struct rule {
+    answer says = answer::ask;
+    act what = act::read;
+    std::string pattern;
+
+    /** Where it was written, or for one of our own why it is there. */
+    std::string where;
+};
+
+/**
+ * Read a rule: `read`, `edit` or `run`, and then a pattern.
+ *
+ * ## Patterns for files
+ *
+ * - `*` and `?` stay within a name and `**` goes through directories. Nothing
+ *   else is special, so `[id].tsx` is a file called that.
+ * - **With no `/` it is a name, wherever it is**: `*.pem`.
+ * - **With one it is a path from the root**: `src/main.cc`. `./Makefile` is
+ *   the one at the top.
+ * - **Ending in `/` it is a directory** and everything in it.
+ *
+ * One that could never match, being absolute or having a `..` in it, is an
+ * error: it would look like a file kept back, and not be one.
+ *
+ * For `run` it is the whole command, and `*` is anything.
+ *
+ * @return what is wrong with it, or empty
+ */
+std::string parse(answer says, const std::string& text, const std::string& where,
+                  rule& into);
+
+/** What was decided, and because of what. */
+struct ruling {
+    answer says = answer::ask;
+
+    /** The rule that said so, in words; empty when none did, and it is what is
+     *  done when none does. */
+    std::string why;
+};
+
+/**
+ * The rules in force.
+ *
+ * ## Which one counts
+ *
+ * **Deny beats ask, and ask beats allow**, whatever order they were written
+ * in, so that adding a rule can only be read one way. When none matches, a
+ * read is allowed and an edit or a command is asked about.
+ *
+ * **A rule that holds back is read widely and one that lets through is
+ * not.** `deny` and `ask` take no notice of case, a filesystem often taking
+ * none, and cover all of a directory that they match. `allow` means the files
+ * that it says.
+ *
+ * ## The ones that are always there
+ *
+ * - **Denied**: `.git`, where a hook is a program that git runs, and juanaco's
+ *   own config and sessions, where these rules are. No rule changes that.
+ * - **Asked about**: reading what usually holds a secret, and editing
+ *   `AGENTS.md` and `CLAUDE.md`, which are instructions to every later
+ *   session. An `allow` changes that only by naming the file, or by being the
+ *   same pattern: `allow = read **` was not written with `.env` in mind.
+ */
+class gate {
+public:
+    gate();
+
+    void add(const rule& r) { m_rules.push_back(r); }
+
+    /** One of our own: asked about, unless an `allow` names it. */
+    void hold(act what, const std::string& pattern, const std::string& why);
+
+    /**
+     * What `yes` means: an edit that no rule matches is not asked about.
+     */
+    void allow_edits(bool yes) { m_edits = yes; }
+
+    /** The build the user named, which is allowed when no rule matches. */
+    void name_build(const std::string& command) { m_build = command; }
+
+    /**
+     * May `what` be done to `target`?
+     *
+     * @param target a path from the root, or a command
+     * @param full   the same path as the filesystem has it, for the
+     *               directories that are denied wherever the root is
+     */
+    ruling judge(act what, const std::string& target,
+                 const std::string& full = std::string()) const;
+
+    const std::vector<rule>& written() const { return m_rules; }
+
+private:
+    std::vector<rule> m_rules;      ///< the user's
+    std::vector<rule> m_held;       ///< our own that ask
+    std::vector<std::string> m_private;
+
+    bool m_edits = false;
+    std::string m_build;
+};
+
+/** The one of the two that lets less through. */
+const ruling& stricter(const ruling& a, const ruling& b);
+
+}
+}
+}
+
+#endif // JLIB_APPS_HARNESS_RULES_HH

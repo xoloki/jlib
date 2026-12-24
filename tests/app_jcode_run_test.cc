@@ -199,6 +199,52 @@ int main() {
     }
 
     {
+        std::cout << "\nwhat has to be asked about is, even with --yes (#519):\n";
+
+        tests::tree t;
+
+        t.put(".env", "TOKEN=hunter2\n");
+
+        sc.calls = { { "c1", "read_file", R"({"path":".env"})" } };
+        sc.content = "AGENTS.md\n```\nnew\n```\n";
+
+        // The answers to the two questions, in order, down a pipe.
+        const auto answering = [&](const std::string& answers) {
+            run_result r;
+
+            try {
+                r.status = sys::run({ "sh", "-c", "printf '" + answers + "' | \"$@\"", "sh", jcode, "--url", url,
+                                      "--root", t.path, "--yes", "do it" }, r.out, r.err);
+            }
+            catch(std::exception& e) { r.err = e.what(); r.status = -1; }
+
+            return r;
+        };
+
+        run_result r = answering("n\\nn\\n");
+
+        ok("a secret, with why", r.err.find("jcode: read .env? it may hold a secret [y/N]") != std::string::npos, r.err);
+        ok("  and no is what the model is told", sc.last_body.find("said no to reading") != std::string::npos &&
+           sc.last_body.find("hunter2") == std::string::npos, sc.last_body.substr(0, 300));
+        ok("the instructions, with why",
+           r.err.find("create AGENTS.md? 1 lines -- it is instructions to every later session [y/N]") !=
+               std::string::npos, r.err);
+        ok("  and no leaves them alone", t.get("AGENTS.md").empty() &&
+           r.err.find("left AGENTS.md alone") != std::string::npos, r.err);
+
+        r = answering("y\\ny\\n");
+
+        ok("  and yes to each does it", sc.last_body.find("hunter2") != std::string::npos &&
+           t.get("AGENTS.md") == "new\n", r.err);
+
+        r = answering("");
+
+        ok("  and nobody there is no", sc.last_body.find("hunter2") == std::string::npos, r.err);
+
+        sc.calls.clear();
+    }
+
+    {
         std::cout << "\na reply that stopped mid-file:\n";
 
         tests::tree t;

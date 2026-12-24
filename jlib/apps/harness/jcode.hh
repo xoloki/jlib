@@ -50,6 +50,8 @@
  * the contract and grows only with a failure to point at.
  */
 
+#include <jlib/apps/harness/rules.hh>
+
 #include <jlib/ai/openai.hh>
 
 #include <functional>
@@ -410,6 +412,23 @@ conversation converse(std::vector<ai::message> turns,
                       unsigned int max_rounds = 8);
 
 /**
+ * What stands between a model and what its tools do (#519).
+ *
+ * One of these made with nothing said has the rules that are always there and
+ * nobody to ask, and no is the answer to a question that nobody is asked.
+ */
+struct guard {
+    rules::gate gate;
+
+    /** Asks a person whether `what` may be done to `target`; `why` is the
+     *  rule that has it asked, or empty. */
+    std::function<bool(rules::act what, const std::string& target, const std::string& why)> ask;
+
+    /** Tells a person what a model is not told. */
+    std::function<void(const std::string&)> say;
+};
+
+/**
  * The tools jcode offers, bounded by `root`.
  *
  * ## What each one may do
@@ -455,10 +474,14 @@ conversation converse(std::vector<ai::message> turns,
  * @param root  what every path is relative to, and cannot escape
  * @param build the build command, split on whitespace; empty for none
  * @param cap   the most bytes any one result may carry
+ * @param may   the rules (#519), which every one of them is held to. A build
+ *              that they deny is not registered, as one not named is not
  */
 std::vector<tool> toolbox(const std::string& root,
                           const std::string& build = std::string(),
                           std::size_t cap = 64 * 1024);
+std::vector<tool> toolbox(const std::string& root, const std::string& build,
+                          std::size_t cap, const guard& may);
 
 /**
  * A path under `root`, resolved -- or empty if it is not under `root`, or
@@ -476,6 +499,10 @@ std::string under(const std::string& root, const std::string& name);
 struct built {
     bool passed = false;
     std::string output;
+
+    /** Whether there was one. A model told that a build it cannot have did
+     *  not pass would go on trying to make it. */
+    bool ran = true;
 };
 
 /**
@@ -483,6 +510,10 @@ struct built {
  * below can be tested with no compiler, no model and no disk.
  */
 typedef std::function<built()> builder;
+
+/** The builder that runs the build in `tools`, held to the same rules as when
+ *  a model asks for it; `build` empty is one that has nothing to do. */
+builder build_with(const std::vector<tool>& tools, const std::string& build);
 
 /**
  * Puts a reply's edits on disk.
@@ -501,6 +532,7 @@ enum class settled {
     bounded,    ///< the attempts ran out with it still failing
     stalled,    ///< an attempt changed nothing, so the next would not either
     nothing,    ///< the model offered no edits, or none were taken
+    unbuilt,    ///< written, and the build was not allowed or could not start
     failed      ///< the conversation itself ended badly; see detail
 };
 
@@ -616,6 +648,16 @@ struct result {
     /** The edit's in_reply and of_replies; see origin(). */
     unsigned int in_reply = 0;
     unsigned int of_replies = 0;
+
+    /**
+     * The file that is written, as the filesystem has it (#537): what the
+     * name comes to when it is a symlink, and what the rules are asked about.
+     */
+    std::string full;
+
+    /** The rule that has this one asked about, when it is not merely that
+     *  every edit is (#519). */
+    std::string rule;
 };
 
 /**
@@ -709,7 +751,13 @@ typedef std::function<void(const std::string&)> teller;
  * Then the edits that were agreed to are written together, and each outcome
  * said.
  *
- * @param ask     empty means yes to everything, which is `--yes`
+ * **What the rules deny is refused with the rest, before any question**
+ * (#519), and what they allow is not asked about. They are asked about the
+ * file that would be written and about the name it was given, and the stricter
+ * answer is the one: either may be a symlink's.
+ *
+ * @param ask     empty means that nobody is there: what the rules would have
+ *                asked about is left alone
  * @param dry_run decide and say, ask nothing, write nothing
  * @return        whether anything reached the disk -- `writer`'s contract
  *
@@ -718,7 +766,8 @@ typedef std::function<void(const std::string&)> teller;
  */
 bool deliver(const reply& r, const std::string& root, const teller& say,
              const asker& ask = asker(), bool dry_run = false,
-             std::vector<std::string>* written = 0);
+             std::vector<std::string>* written = 0,
+             const rules::gate& gate = rules::gate());
 
 /**
  * One prompt's conversation, as the next prompt should see it (#461).

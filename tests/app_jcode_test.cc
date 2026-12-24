@@ -3119,6 +3119,323 @@ static void the_estimate_reports_its_own_error() {
        jcode::estimate_drift(500, 0).empty());
 }
 
+/**
+ * That everything goes through the rules (#519). Which answer they give is
+ * app_rules_test's; this is that it is asked for, about the right file, and
+ * kept to.
+ */
+static void rules_held() {
+    std::cout << "\nthe rules, and what is asked (#519):\n";
+
+    namespace rules = jlib::apps::rules;
+
+    char where[] = "/tmp/jcode_rules_XXXXXX";
+
+    if(!::mkdtemp(where)) { ok("a temp tree", false); return; }
+
+    const std::string base = where, root = base + "/root";
+
+    ::system(("mkdir -p " + root + "/.git/hooks " + root + "/sub").c_str());
+
+    const auto put = [&](const std::string& name, const std::string& text) {
+        std::ofstream((name[0] == '/' ? name : root + "/" + name).c_str()) << text;
+    };
+
+    const auto get = [&](const std::string& name) {
+        std::ifstream in((name[0] == '/' ? name : root + "/" + name).c_str());
+        std::ostringstream all;
+
+        all << in.rdbuf();
+
+        return all.str();
+    };
+
+    put(".env", "TOKEN=hunter2\n");
+    put("a.txt", "TOKEN is in the environment\n");
+    put(".git/config", "TOKEN of git\n");
+    put(base + "/outside.txt", "outside\n");
+
+    ::symlink(".env", (root + "/plain.txt").c_str());
+    ::symlink("../a.txt", (root + "/sub/.env").c_str());
+
+    std::vector<std::string> asked, told;
+    bool yes = false;
+
+    jcode::guard may;
+
+    may.ask = [&](rules::act what, const std::string& target, const std::string& why) {
+        asked.push_back(std::string(rules::spell(what)) + " " + target + ": " + why);
+
+        return yes;
+    };
+
+    may.say = [&](const std::string& l) { told.push_back(l); };
+
+    const auto tool = [&](const std::string& name, const std::string& build = "") {
+        for(const jcode::tool& t : jcode::toolbox(root, build, 65536, may)) if(t.name == name) return t;
+
+        return jcode::tool();
+    };
+
+    const auto once = [&](const std::string& want) {
+        const bool good = asked.size() == 1 && asked[0] == want;
+        const std::string was = asked.empty() ? "nothing asked" : asked[0];
+
+        ok("  asked: " + want, good, was + ", " + std::to_string(asked.size()));
+
+        asked.clear();
+    };
+
+    // Reading.
+    ok("a file is read and nobody is asked",
+       tool("read_file").run(R"({"path":"a.txt"})") == "TOKEN is in the environment\n" && asked.empty());
+
+    std::string got = tool("read_file").run(R"({"path":".env"})");
+
+    ok("a secret is not, when the answer is no", got.find("error: the user was asked, and said no to "
+       "reading \".env\"") == 0 && got.find("hunter2") == std::string::npos, got);
+    once("read .env: it may hold a secret");
+
+    yes = true;
+
+    ok("  and is when it is yes", tool("read_file").run(R"({"path":".env"})") == "TOKEN=hunter2\n");
+    once("read .env: it may hold a secret");
+
+    ok("by the name of a link to it, it is the same file",
+       tool("read_file").run(R"({"path":"plain.txt"})") == "TOKEN=hunter2\n");
+    once("read .env: it may hold a secret");
+
+    tool("read_file").run(R"({"path":"sub/.env"})");
+    ok("  and a link called one is asked about too", asked.size() == 1);
+    asked.clear();
+
+    got = tool("read_file").run(R"({"path":".git/config"})");
+
+    ok("what is denied is not read, nor asked about",
+       got.find("error: reading \".git/config\" is not allowed here") == 0 && asked.empty(), got);
+
+    {
+        jcode::guard nobody;
+
+        got = jcode::toolbox(root, "", 65536, nobody)[0].run(R"({"path":".env"})");
+
+        ok("with nobody to ask it is no", got.find("there is nobody to ask") != std::string::npos &&
+           got.find("hunter2") == std::string::npos, got);
+
+        got = jcode::toolbox(root)[0].run(R"({"path":".env"})");
+
+        ok("  which is what a toolbox made with no rules has", got.find("nobody to ask") != std::string::npos, got);
+    }
+
+    // Searching.
+    told.clear();
+
+    got = tool("search").run(R"({"text":"TOKEN"})");
+
+    ok("a search shows what may be read", got == "a.txt:1:TOKEN is in the environment\n", got);
+    ok("  asks nothing, and says to the person what it left out",
+       asked.empty() && told.size() == 1 && told[0] == "a search left out 1 match in .env",
+       told.empty() ? "nothing" : told[0]);
+
+    // Or a model could find a secret by asking for longer and longer ones.
+    ok("  and to the model nothing that depends on it",
+       tool("search").run(R"({"text":"hunter2"})") == tool("search").run(R"({"text":"hunter3"})") &&
+           tool("search").run(R"({"text":"hunter2"})") == "no matches");
+
+    {
+        rules::rule all;
+
+        rules::parse(rules::answer::allow, "read .env", "here", all);
+
+        jcode::guard open = may;
+
+        open.gate.add(all);
+
+        ok("  until it may be read",
+           jcode::toolbox(root, "", 65536, open)[1].run(R"({"text":"hunter2"})") == ".env:1:TOKEN=hunter2\n",
+           jcode::toolbox(root, "", 65536, open)[1].run(R"({"text":"hunter2"})"));
+
+        put("odd:1:.env", "TOKEN odd\n");
+
+        got = tool("search").run(R"({"text":"TOKEN odd"})");
+
+        ok("a name with a colon in it is a name", got == "odd:1:.env:1:TOKEN odd\n", got);
+    }
+
+    // Building.
+    asked.clear();
+
+    ok("the build that was named runs", tool("build", "echo built").run("{}") == "exit 0\nbuilt\n" && asked.empty());
+
+    const auto ruled = [&](rules::answer says, const std::string& text) {
+        rules::rule r;
+
+        rules::parse(says, text, "here", r);
+
+        jcode::guard g = may;
+
+        g.gate.add(r);
+
+        return g;
+    };
+
+    {
+        const std::vector<jcode::tool> denied =
+            jcode::toolbox(root, "echo built", 65536, ruled(rules::answer::deny, "run echo *"));
+
+        ok("one that is denied is not there to be asked for", denied.size() == 2);
+
+        const jcode::built b = jcode::build_with(denied, "echo built")();
+
+        ok("  and did not run, which is not that it failed", !b.ran && !b.passed, b.output);
+
+        yes = false;
+
+        const std::vector<jcode::tool> held =
+            jcode::toolbox(root, "echo built", 65536, ruled(rules::answer::ask, "run echo *"));
+
+        const jcode::built c = jcode::build_with(held, "echo built")();
+
+        ok("one that is asked about, and no", !c.ran && c.output.find("said no to running \"echo built\"") !=
+           std::string::npos, c.output);
+        once("run echo built: `ask = run echo *`, here");
+
+        yes = true;
+
+        const jcode::built d = jcode::build_with(held, "echo built")();
+
+        ok("  and yes", d.ran && d.passed && d.output == "exit 0\nbuilt\n", d.output);
+        once("run echo built: `ask = run echo *`, here");
+
+        ok("  while no build at all has nothing to fail",
+           jcode::build_with(held, "")().passed && jcode::build_with(held, "")().ran);
+    }
+
+    {
+        // It is not sent to the model as a build that failed, to be tried
+        // again until the attempts run out.
+        int sent = 0;
+
+        const jcode::attempts a = jcode::until_built(
+            { { "user", "x" } }, {},
+            [&](const std::vector<jlib::ai::message>&, const std::string&) {
+                jlib::ai::openai::answer r;
+
+                r.content = "a.txt\n```\nnew\n```\n";
+                sent++;
+
+                return r;
+            },
+            [](const jcode::reply&) { return true; },
+            []() { jcode::built b; b.ran = false; b.output = "error: no"; return b; }, { "a.txt" }, 3, 8);
+
+        ok("a build that could not run ends it, written and not built",
+           sent == 1 && a.why == jcode::settled::unbuilt && a.detail == "error: no",
+           std::to_string(sent) + " " + jcode::spell(a.why) + " " + a.detail);
+    }
+
+    // Editing.
+    const auto edit = [&](const std::string& name, const rules::gate& g, jcode::consent c, bool dry = false) {
+        jcode::reply r;
+        jcode::edit e;
+
+        e.name = name;
+        e.content = "by a model\n";
+
+        r.edits.push_back(e);
+
+        told.clear();
+        asked.clear();
+
+        jcode::deliver(r, root, [&](const std::string& l) { told.push_back(l); },
+                       [&](const jcode::result& d) { asked.push_back(d.name + ": " + d.rule); return c; }, dry, 0, g);
+
+        return told.empty() ? std::string() : told.back();
+    };
+
+    rules::gate g, unasked;
+
+    unasked.allow_edits(true);
+
+    ok("an edit is asked about", edit("a.txt", g, jcode::consent::no) == "left a.txt alone" &&
+       asked.size() == 1 && asked[0] == "a.txt: ", told.back());
+
+    edit("a.txt", unasked, jcode::consent::no);
+
+    ok("  and with yes it is not", asked.empty() && get("a.txt") == "by a model\n");
+
+    ok("  but AGENTS.md is, and says why",
+       edit("AGENTS.md", unasked, jcode::consent::no) == "left AGENTS.md alone" && asked.size() == 1 &&
+           asked[0] == "AGENTS.md: it is instructions to every later session", told.back());
+
+    for(const rules::gate& x : { g, unasked }) {
+        const std::string said = edit(".git/hooks/pre-commit", x, jcode::consent::yes);
+
+        ok("one in .git is refused, and nobody is asked",
+           said.find("refused .git/hooks/pre-commit: ") == 0 && asked.empty() &&
+               get(".git/hooks/pre-commit").empty(), said);
+    }
+
+    ok("  as it would be when nothing is written",
+       edit(".git/config", unasked, jcode::consent::yes, true).find("refused .git/config") == 0, told.back());
+
+    {
+        std::vector<std::string> lines;
+
+        jcode::reply r;
+        jcode::edit e;
+
+        e.name = "b.txt";
+        e.content = "x\n";
+
+        r.edits.push_back(e);
+
+        jcode::deliver(r, root, [&](const std::string& l) { lines.push_back(l); });
+
+        ok("with nobody to ask nothing is written", get("b.txt").empty() && !lines.empty() &&
+           lines.back() == "left b.txt alone", lines.empty() ? "" : lines.back());
+    }
+
+    // Links (#537).
+    ::symlink("../outside.txt", (root + "/out.txt").c_str());
+    ::symlink("../nothing.txt", (root + "/gone.txt").c_str());
+    ::symlink("a.txt", (root + "/in.txt").c_str());
+    ::symlink(".git/config", (root + "/conf.txt").c_str());
+    ::symlink("AGENTS.md", (root + "/notes.md").c_str());
+
+    put("AGENTS.md", "ours\n");
+
+    ok("an edit to a link that points out is refused (#537)",
+       edit("out.txt", unasked, jcode::consent::yes).find("refused out.txt: \"out.txt\" is a symlink to ") == 0 &&
+           get(base + "/outside.txt") == "outside\n", told.back());
+
+    ok("  and to one that points nowhere, which would make a file there",
+       edit("gone.txt", unasked, jcode::consent::yes).find("refused gone.txt") == 0 &&
+           ::access((base + "/nothing.txt").c_str(), F_OK) != 0, told.back());
+
+    put("a.txt", "before\n");
+    edit("in.txt", unasked, jcode::consent::yes);
+
+    struct stat st;
+
+    ok("  while one that stays inside is written where it points",
+       get("a.txt") == "by a model\n" && ::lstat((root + "/in.txt").c_str(), &st) == 0 && S_ISLNK(st.st_mode));
+
+    ok("a link to what is denied is denied",
+       edit("conf.txt", unasked, jcode::consent::yes).find("refused conf.txt") == 0 &&
+           get(".git/config") == "TOKEN of git\n", told.back());
+
+    edit("notes.md", unasked, jcode::consent::no);
+
+    ok("  and to what is asked about, asked about", asked.size() == 1 && get("AGENTS.md") == "ours\n");
+
+    edit("sub/../.git/hooks/x", unasked, jcode::consent::yes);
+
+    ok("  and a way round through .. is the same", told.back().find("refused") == 0, told.back());
+
+    ::system(("rm -rf " + base).c_str());
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -3131,6 +3448,7 @@ int main() {
     until_the_build_passes();
     the_attempts_know_why_they_stopped();
     the_tools_and_their_root();
+    rules_held();
     the_agent_loop();
     the_loop_knows_why_it_stopped();
     what_the_tools_look_like_on_the_wire();

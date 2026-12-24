@@ -1,0 +1,264 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ */
+
+/**
+ * @file app_rules_test.cc
+ *
+ * What a model may do (#519), as a table: rules, what is asked for, and the
+ * answer. By itself, because every mistake in it is a quiet one. That a read,
+ * an edit and a build each go through it is app_jcode_test's.
+ */
+
+#include <jlib/apps/harness/rules.hh>
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace jlib::apps;
+
+namespace {
+
+int failures = 0;
+
+void ok(const std::string& what, bool good, const std::string& detail = "") {
+    std::cout << (good ? "  ok   " : "  FAIL ") << what;
+
+    if(!good) { std::cout << ": " << detail; failures++; }
+
+    std::cout << "\n";
+}
+
+/** `allow = read docs/`, as the config has it. */
+rules::rule rule(const std::string& line) {
+    const std::size_t eq = line.find(" = ");
+    const std::string says = line.substr(0, eq);
+
+    rules::rule r;
+
+    const std::string wrong = rules::parse(
+        says == "allow" ? rules::answer::allow : says == "ask" ? rules::answer::ask : rules::answer::deny,
+        line.substr(eq + 3), "here", r);
+
+    ok("a rule: " + line, wrong.empty(), wrong);
+
+    return r;
+}
+
+struct question { const char* what; const char* target; const char* want; };
+
+void table(const std::string& name, const std::vector<std::string>& written, bool yes,
+           const std::vector<question>& asked)
+{
+    std::cout << "\n" << name << ":\n";
+
+    rules::gate g;
+
+    for(const std::string& w : written) g.add(rule(w));
+
+    g.allow_edits(yes);
+    g.name_build("make -C build -j8");
+
+    for(const question& q : asked) {
+        const std::string what = q.what;
+
+        const rules::ruling r = g.judge(what == "read"   ? rules::act::read
+                                        : what == "edit" ? rules::act::edit : rules::act::run,
+                                        q.target);
+
+        ok(what + " " + q.target + ": " + q.want, rules::spell(r.says) == std::string(q.want),
+           std::string(rules::spell(r.says)) + ", " + r.why);
+    }
+}
+
+void defaults() {
+    table("with no rules", {}, false, {
+        { "read", "src/main.cc", "allow" }, { "read", ".gitignore", "allow" },
+        { "read", ".github/workflows/ci.yml", "allow" },
+        { "read", "AGENTS.md", "allow" },
+        { "edit", "src/main.cc", "ask" }, { "edit", "AGENTS.md", "ask" },
+        { "run", "make -C build -j8", "allow" }, { "run", "make -C build -j8 install", "ask" },
+        { "run", "curl example.com", "ask" },
+
+        { "read", ".env", "ask" }, { "read", "deploy/.env", "ask" }, { "read", ".env.production", "ask" },
+        { "read", ".ENV", "ask" }, { "read", "certs/server.pem", "ask" }, { "read", "server.KEY", "ask" },
+        { "read", "id_rsa", "ask" }, { "read", "home/.ssh/config", "ask" },
+        { "read", ".env/inner", "ask" }, { "read", ".netrc", "ask" },
+
+        { "read", ".env.example", "allow" }, { "read", "id_ed25519.pub", "allow" },
+        { "read", "id_map.cc", "allow" }, { "read", "environment", "allow" }, { "read", ".envrc.md", "allow" },
+        { "read", "keys.cc", "allow" }, { "read", "monkey", "allow" }, { "read", "a.pem.md", "allow" },
+
+        { "read", ".git/config", "deny" }, { "edit", ".git/hooks/pre-commit", "deny" },
+        { "edit", ".git", "deny" }, { "edit", "third/party/.git/hooks/x", "deny" },
+        { "edit", ".GIT/hooks/pre-commit", "deny" },
+    });
+
+    table("with yes", {}, true, {
+        { "edit", "src/main.cc", "allow" }, { "edit", "AGENTS.md", "ask" },
+        { "edit", "docs/CLAUDE.md", "ask" }, { "edit", "agents.md", "ask" },
+        { "edit", ".git/hooks/pre-commit", "deny" }, { "read", ".env", "ask" },
+        { "run", "curl example.com", "ask" },
+    });
+}
+
+void written() {
+    table("deny beats ask and ask beats allow, whatever the order",
+          { "allow = read **", "deny = read private/", "ask = read private/notes.txt", "ask = read notes.txt",
+            "allow = read notes.txt" }, false, {
+        { "read", "a.cc", "allow" }, { "read", "private/notes.txt", "deny" }, { "read", "private/a/b", "deny" },
+        { "read", "docs/notes.txt", "ask" },
+    });
+
+    table("an edit is allowed where one says so, and asked about elsewhere",
+          { "allow = edit docs/**", "allow = edit ./README.md", "ask = edit docs/api/" }, false, {
+        { "edit", "docs/a.md", "allow" }, { "edit", "docs/x/y.md", "allow" }, { "edit", "docs/api/z.md", "ask" },
+        { "edit", "src/docs/a.md", "ask" }, { "edit", "README.md", "allow" },
+        { "edit", "src/README.md", "ask" }, { "edit", "docs", "ask" }, { "edit", "Docs/a.md", "ask" },
+        { "edit", "docs/CLAUDE.md", "ask" }, { "edit", "docs/.git/config", "deny" },
+        { "read", "docs/a.md", "allow" },
+    });
+
+    table("yes does not take an exception away",
+          { "ask = edit configure.ac", "deny = edit vendor/" }, true, {
+        { "edit", "a.cc", "allow" }, { "edit", "configure.ac", "ask" }, { "edit", "sub/configure.ac", "ask" },
+        { "edit", "Configure.AC", "ask" }, { "edit", "vendor/a.c", "deny" }, { "edit", "third/vendor/b.c", "deny" },
+        { "edit", "vendor", "deny" }, { "edit", "vendors/a.c", "allow" },
+    });
+
+    table("a secret is let through by name, and not by everything",
+          { "allow = read **", "allow = read .env", "allow = read *.pem", "allow = read test/*.key",
+            "allow = edit **" }, false, {
+        { "read", ".env", "allow" }, { "read", "a/.env", "allow" }, { "read", "x.pem", "allow" },
+        { "read", ".env.production", "ask" }, { "read", "test/server.key", "ask" },
+        { "read", "id_rsa", "ask" }, { "edit", "AGENTS.md", "ask" }, { "edit", "a.cc", "allow" },
+        { "read", ".git/config", "deny" },
+    });
+
+    table("and one that names .git changes nothing", { "allow = edit .git/config", "allow = read .git/" }, true, {
+        { "edit", ".git/config", "deny" }, { "read", ".git/HEAD", "deny" },
+    });
+}
+
+void patterns() {
+    table("stars",
+          { "allow = edit a/*.cc", "allow = edit b/**/x.cc", "allow = edit c/**", "allow = edit ?.md",
+            "allow = edit app/[id].tsx", "allow = edit f/x?y", "allow = edit d/*", "deny = edit e/*" }, false, {
+        { "edit", "a/1.cc", "allow" }, { "edit", "a/b/1.cc", "ask" }, { "edit", "a/.cc", "allow" },
+        { "edit", "b/x.cc", "allow" }, { "edit", "b/1/x.cc", "allow" }, { "edit", "b/1/2/x.cc", "allow" },
+        { "edit", "b/1x.cc", "ask" }, { "edit", "bb/x.cc", "ask" },
+        { "edit", "c/1/2/3", "allow" }, { "edit", "c", "ask" }, { "edit", "cc/1", "ask" },
+        { "edit", "a.md", "allow" }, { "edit", "ab.md", "ask" }, { "edit", "z/a.md", "allow" },
+        { "edit", "f/x1y", "allow" }, { "edit", "f/x/y", "ask" },
+        { "edit", "app/[id].tsx", "allow" }, { "edit", "app/i.tsx", "ask" },
+        // One star is one level to let through, and all of it to hold back.
+        { "edit", "d/1", "allow" }, { "edit", "d/1/2", "ask" }, { "edit", "e/1/2", "deny" },
+    });
+
+    table("commands", { "allow = run make *", "deny = run * install*", "ask = run make -C build -j8" }, false, {
+        { "run", "make check", "allow" }, { "run", "make -C /a/b x", "allow" }, { "run", "make", "ask" },
+        { "run", "make install", "deny" }, { "run", "MAKE install", "deny" }, { "run", "cmake x", "ask" },
+        { "run", "make -C build -j8", "ask" }, { "run", ".git/hooks/x", "ask" },
+    });
+
+    // One star after another, on a name that is nearly right: tried one way
+    // after another this does not come back.
+    rules::gate g;
+
+    g.add(rule("deny = edit " + []() { std::string s; for(int i = 0; i < 40; i++) s += "*a"; return s; }() + "b"));
+
+    ok("a pattern of forty stars comes back",
+       g.judge(rules::act::edit, std::string(4000, 'a')).says == rules::answer::ask);
+}
+
+void wrong() {
+    std::cout << "\nrules that are not:\n";
+
+    for(const std::string bad : { "", "read", "read ", "write a.c", "docs/**", "Read a", "read /etc/passwd",
+                                  "read ~/.ssh/id_rsa", "edit ../x", "edit a/../../x", "edit a/..", "read a//b",
+                                  "read a/./b", "read .", "read ./" })
+    {
+        rules::rule r;
+
+        const std::string why = rules::parse(rules::answer::deny, bad, "here", r);
+
+        ok("[" + bad + "]", !why.empty() && why.find("deny ") == 0, why);
+    }
+
+    rules::rule r;
+
+    ok("but what a name may have in it is not one of them",
+       rules::parse(rules::answer::allow, "edit  ..a/b..c/ d ", "", r).empty() && r.pattern == "..a/b..c/ d",
+       r.pattern);
+    ok("nor what a command may", rules::parse(rules::answer::allow, "run /usr/bin/make ../x", "", r).empty());
+}
+
+/** What is said, and what is denied wherever the root is. */
+void rest() {
+    std::cout << "\nreasons, and juanaco's own files:\n";
+
+    ::setenv("XDG_CONFIG_HOME", "/nowhere/config", 1);
+    ::unsetenv("XDG_DATA_HOME");
+    ::setenv("HOME", "/nowhere/home", 1);
+
+    rules::gate g;
+
+    g.add(rule("ask = edit a.cc"));
+
+    ok("a rule is named, and where it was written",
+       g.judge(rules::act::edit, "a.cc").why == "`ask = edit a.cc`, here", g.judge(rules::act::edit, "a.cc").why);
+    ok("one of ours says why", g.judge(rules::act::read, ".env").why == "it may hold a secret");
+    ok("and none is not a reason", g.judge(rules::act::edit, "b.cc").why.empty());
+
+    const auto says = [&g](const std::string& full) {
+        return std::string(rules::spell(g.judge(rules::act::read, "some/name", full).says));
+    };
+
+    ok("the config is denied", says("/nowhere/config/juanaco/config") == "deny");
+    ok("  and the sessions", says("/nowhere/home/.local/share/juanaco/p/1.json") == "deny");
+    ok("  and the directory itself", says("/nowhere/config/juanaco") == "deny");
+    ok("  and not one that begins like it", says("/nowhere/config/juanaco2/config") == "allow");
+
+    g.hold(rules::act::edit, "docs/rules.md", "it is instructions");
+
+    ok("one that was added asks", g.judge(rules::act::edit, "docs/rules.md").why == "it is instructions");
+
+    const rules::ruling allow{ rules::answer::allow, "a" }, ask{ rules::answer::ask, "b" },
+                        plain{ rules::answer::ask, "" };
+
+    ok("the stricter of two", rules::stricter(allow, ask).why == "b" && rules::stricter(ask, allow).why == "b" &&
+       rules::stricter(plain, ask).why == "b" && rules::stricter(ask, plain).why == "b");
+}
+
+}
+
+int main() {
+    defaults();
+    written();
+    patterns();
+    wrong();
+    rest();
+
+    std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": "
+              << failures << " failure(s)\n";
+
+    return failures ? 1 : 0;
+}
