@@ -222,6 +222,7 @@ private:
         int link = -1;
         int within = -1;
         int region = -1;
+        int box = -1;
         bool sectioned = false;
         int heading = 0;
         char script = 0;
@@ -245,10 +246,40 @@ private:
         char type = 0;              ///< 0 for bullets
     };
 
+    /** As if nothing floated, which it does not until enter() says so. */
     css::style style_of(const node* n) const {
         const auto i = m_styles.find(n);
 
-        return i == m_styles.end() ? css::style() : i->second;
+        css::style s = i == m_styles.end() ? css::style() : i->second;
+        s.shown = s.otherwise;
+
+        return s;
+    }
+
+    /**
+     * Whether something that floats is to be a box. There has to be something
+     * to it: a first letter, or a number at the end of a line, floats as well.
+     */
+    bool boxed(const node* n, const css::style& s) const {
+        if(s.floats == css::style::side::none || m_box >= 0 || flat() || m_row || m_within >= 0 ||
+           m_heading || n->in != html::space::html || !n->first)
+            return false;
+
+        const display around = n->parent->type == node::kind::element ? style_of(n->parent).shown : display::block;
+
+        if(one_of(around, { display::flex, display::inline_flex, display::grid, display::inline_grid })) return false;
+
+        std::size_t length = 0, looked_at = 0;
+
+        for(const node* m = n->first; m && ++looked_at <= 2000; ) {
+            if(m->type == node::kind::element && !shown(m)) { m = m->past(n); continue; }
+            if(m->type == node::kind::text && !blank(m->data)) length += clean(m->data).size() + 1;
+            if(length > 80) return true;
+
+            m = m->after(n);
+        }
+
+        return false;
     }
 
     bool shown(const node* n) const {
@@ -443,6 +474,7 @@ private:
     void emit(block b) {
         b.within = m_within;
         b.region = m_region;
+        b.box = m_box;
         b.apart = m_apart && !m_out.blocks.empty();
         b.names.swap(m_names);
 
@@ -555,7 +587,7 @@ private:
 
         if(n->type != node::kind::element) return false;
 
-        const css::style style = style_of(n);
+        css::style style = style_of(n);
 
         if(style.shown == display::none) return false;
 
@@ -573,11 +605,25 @@ private:
             return false;
         }
 
-        if(n->in == html::space::html && instead(n, style)) return false;
+        const int outside = m_box;
+
+        if(boxed(n, style)) {
+            flush();
+            m_out.boxes.push_back({ style.floats == css::style::side::left });
+            m_box = int(m_out.boxes.size()) - 1;
+            style.shown = m_styles.at(n).shown;
+        }
+
+        if(n->in == html::space::html && instead(n, style)) {
+            if(m_box != outside) flush();
+            m_box = outside;
+            return false;
+        }
 
         frame f;
 
         f.n = n;
+        f.box = outside;
         f.looks = m_looks;
         f.link = m_link;
         f.within = m_within;
@@ -634,6 +680,7 @@ private:
         m_link = f.link;
         m_within = f.within;
         m_region = f.region;
+        m_box = f.box;
         m_sectioned = f.sectioned;
         m_heading = f.heading;
         m_script = f.script;
@@ -1417,6 +1464,7 @@ private:
     std::size_t m_inline_end = 0;
 
     int m_region = -1;
+    int m_box = -1;
     bool m_sectioned = false;       ///< in something with a header of its own
     std::map<std::string, const node*> m_ids;
     bool m_looked = false;
@@ -1573,7 +1621,7 @@ public:
      * @param dashes   whether every bullet is a dash, as Markdown has them
      */
     margin(const content& c, const std::string& quote, const std::string& indented, bool dashes)
-        : m_c(c), m_quote(quote), m_indented(indented), m_dashes(dashes),
+        : m_c(&c), m_quote(quote), m_indented(indented), m_dashes(dashes),
           m_shown(c.containers.size())
     {}
 
@@ -1588,12 +1636,12 @@ public:
     sides of(int within, std::size_t most) {
         std::vector<int> chain;
 
-        for(int i = within; i >= 0; i = m_c.containers[std::size_t(i)].within) chain.push_back(i);
+        for(int i = within; i >= 0; i = m_c->containers[std::size_t(i)].within) chain.push_back(i);
 
         std::size_t wide = 0, keep = 0;
 
         for(; keep < chain.size(); keep++) {
-            wide += utf8_columns(mark(m_c.containers[std::size_t(chain[keep])]));
+            wide += utf8_columns(mark(m_c->containers[std::size_t(chain[keep])]));
             if(wide > most) break;
         }
 
@@ -1601,7 +1649,7 @@ public:
 
         for(std::size_t k = chain.size(); k-- > 0; ) {
             const std::size_t i = std::size_t(chain[k]);
-            const container& c = m_c.containers[i];
+            const container& c = m_c->containers[i];
             const bool seen = m_shown[i];
 
             m_shown[i] = true;
@@ -1640,9 +1688,9 @@ private:
         return (m_dashes && c.marker.back() != '.' ? "-" : c.marker) + " ";
     }
 
-    const content& m_c;
-    const std::string m_quote, m_indented;
-    const bool m_dashes;
+    const content* m_c;
+    std::string m_quote, m_indented;
+    bool m_dashes;
     std::vector<bool> m_shown;
 };
 
@@ -1832,6 +1880,242 @@ std::vector<pieces> table_lines(const block& b, std::size_t width) {
 }
 
 // ---------------------------------------------------------------------------
+// Lines, with a box beside them
+
+/** The lines the page asked for, each a list of pieces of its own. */
+std::vector<pieces> split_lines(const pieces& all) {
+    std::vector<pieces> out(1);
+
+    for(const piece& p : all) {
+        std::size_t at = 0;
+
+        for(;;) {
+            const std::size_t end = p.text.find('\n', at);
+
+            add(out.back(), p.text.substr(at, end == std::string::npos ? end : end - at), p.looks, p.link);
+
+            if(end == std::string::npos) break;
+
+            out.emplace_back();
+            at = end + 1;
+        }
+    }
+
+    return out;
+}
+
+/** How wide a box may be, and what text there has to be room for next to it. */
+const std::size_t WIDEST_BOX = 44;
+const std::size_t LEAST_TEXT = 40;
+
+/** What is hardly there is not worth a column. */
+const std::size_t LEAST_BOX = 5;
+
+/** Between a box and the text: a space, its edge, and another. */
+const std::size_t EDGE = 3;
+
+std::size_t widest(const std::vector<line>& all, std::size_t from = 0) {
+    std::size_t most = 0;
+
+    for(std::size_t i = from; i < all.size(); i++) most = std::max(most, columns_of(all[i].text));
+
+    return most;
+}
+
+class layout {
+public:
+    layout(const content& c, std::size_t width, std::size_t room)
+        : m_c(c), m_width(width), m_room(room), m_side(c, "│ ", "    ", false) {}
+
+    std::vector<line> all() {
+        bool gap = false;
+
+        for(std::size_t i = 0; i < m_c.blocks.size(); ) {
+            if(m_c.blocks[i].box >= 0 && (i == 0 || m_c.blocks[i].box != m_c.blocks[i - 1].box)) {
+                if(const std::size_t next = beside(i)) {
+                    i = next;
+                    gap = true;
+                    continue;
+                }
+            }
+
+            lay(i++, m_width, m_side, m_out, gap);
+            gap = false;
+        }
+
+        return std::move(m_out);
+    }
+
+private:
+    /**
+     * Put the box that begins at a block beside what comes after it.
+     *
+     * @return the block to go on from, or 0 if it cannot be
+     */
+    std::size_t beside(std::size_t first) {
+        const std::vector<block>& b = m_c.blocks;
+
+        std::size_t text = first;
+
+        while(text < b.size() && b[text].box == b[first].box) text++;
+
+        // Not with two in a row.
+        if(text == b.size() || b[text].box >= 0 || m_room < LEAST_TEXT + EDGE + 8) return 0;
+
+        // Tried on copies, since it may come to nothing.
+        margin side = m_side;
+        std::vector<line> box, rest;
+
+        const std::size_t most = std::min(WIDEST_BOX, m_room * 2 / 5);
+
+        for(std::size_t i = first; i < text; i++) lay(i, most, side, box);
+
+        const std::size_t wide = widest(box);
+
+        if(box.size() < LEAST_BOX || wide > most || m_room - wide - EDGE < LEAST_TEXT) return 0;
+
+        const std::size_t width = std::min(m_width, m_room - wide - EDGE);
+
+        std::size_t i = text;
+
+        // Until the next would begin below the box, where there is all the room.
+        while(i < b.size() && rest.size() + (b[i].apart && !rest.empty()) < box.size()) {
+            const std::size_t before = rest.size();
+
+            lay(i++, width, side, rest);
+
+            // Code, which is not folded and would be under the box.
+            if(widest(rest, before) > width) return 0;
+        }
+
+        // If next to nothing follows, it is the box that is the page.
+        if(rest.size() * 2 < box.size()) return 0;
+
+        if((b[first].apart || b[text].apart) && !m_out.empty()) {
+            m_out.emplace_back();
+            m_out.back().from = text;
+        }
+
+        const bool left = m_c.boxes[std::size_t(b[first].box)].left;
+
+        for(std::size_t r = 0; r < std::max(box.size(), rest.size()); r++) {
+            line one;
+
+            if(r < rest.size()) one = std::move(rest[r]);
+            else one.from = i - 1;
+
+            one.text_at = left ? wide + EDGE : 0;
+
+            if(r < box.size()) {
+                one.boxed = true;
+                one.beside = std::move(box[r].text);
+                one.beside_from = box[r].from;
+                one.beside_at = left ? 0 : width + EDGE;
+            }
+
+            m_out.push_back(std::move(one));
+        }
+
+        m_side = side;
+
+        return i;
+    }
+
+    /** The lines of one block, after those there are. */
+    void lay(std::size_t i, std::size_t width, margin& side, std::vector<line>& out, bool gapped = false) const {
+        const block& b = m_c.blocks[i];
+        const margin::sides s = side.of(b.within, width / 2);
+        const std::size_t room = width - std::max(utf8_columns(s.first), utf8_columns(s.rest));
+
+        if((b.apart || gapped) && !out.empty()) {
+            line gap;
+            add(gap.text, s.gap);
+            gap.from = i;
+            out.push_back(std::move(gap));
+        }
+
+        std::vector<pieces> all;
+
+        switch(b.type) {
+        case kind::paragraph:
+            all = wrapped(b.text, room);
+            break;
+
+        case kind::heading: {
+            pieces text = b.text;
+
+            for(piece& p : text) p.looks |= BOLD;
+
+            all = wrapped(text, room);
+
+            if(b.level <= 2) {
+                std::size_t wide = 0;
+
+                for(const pieces& l : all) wide = std::max(wide, columns_of(l));
+
+                all.push_back({ { repeated(b.level == 1 ? "═" : "─", wide), PLAIN, -1 } });
+            }
+            break;
+        }
+
+        case kind::code:
+            for(const pieces& l : split_lines(b.text)) {
+                pieces one;
+                std::size_t at = 0;
+
+                for(const piece& p : l) {
+                    std::string s2;
+
+                    // A tab goes to the next eighth column, as it did where it
+                    // was typed.
+                    for(std::size_t k = 0; k < p.text.size(); ) {
+                        const char32_t ch = utf8_decode(p.text, k);
+
+                        if(ch == '\t') {
+                            const std::size_t n = 8 - at % 8;
+                            s2.append(n, ' ');
+                            at += n;
+                        }
+                        else {
+                            utf8_append(s2, ch);
+                            at += std::size_t(utf8_columns(ch));
+                        }
+                    }
+
+                    add(one, plain_spaces(s2), p.looks | CODE, p.link);
+                }
+
+                all.push_back(std::move(one));
+            }
+            break;
+
+        case kind::table:
+            all = table_lines(b, room);
+            break;
+
+        case kind::rule:
+            all.push_back({ { repeated("─", room), PLAIN, -1 } });
+            break;
+        }
+
+        for(std::size_t l = 0; l < all.size(); l++) {
+            line one;
+
+            one.from = i;
+            add(one.text, l ? s.rest : s.first);
+            for(const piece& p : all[l]) add(one.text, p.text, p.looks, p.link);
+
+            out.push_back(std::move(one));
+        }
+    }
+
+    const content& m_c;
+    const std::size_t m_width, m_room;
+    margin m_side;
+    std::vector<line> m_out;
+};
+
+// ---------------------------------------------------------------------------
 // Markdown
 
 std::size_t longest_run(const std::string& s, char c) {
@@ -1928,28 +2212,6 @@ std::string inline_markdown(const pieces& all, const content& c, bool bold = tru
         }
 
         i = end;
-    }
-
-    return out;
-}
-
-/** The lines the page asked for, each a list of pieces of its own. */
-std::vector<pieces> split_lines(const pieces& all) {
-    std::vector<pieces> out(1);
-
-    for(const piece& p : all) {
-        std::size_t at = 0;
-
-        for(;;) {
-            const std::size_t end = p.text.find('\n', at);
-
-            add(out.back(), p.text.substr(at, end == std::string::npos ? end : end - at), p.looks, p.link);
-
-            if(end == std::string::npos) break;
-
-            out.emplace_back();
-            at = end + 1;
-        }
     }
 
     return out;
@@ -2100,101 +2362,50 @@ content plain(const std::string& text, const std::string& language) {
     return all;
 }
 
-std::vector<line> lines(const content& c, std::size_t width) {
-    std::vector<line> out;
-
+std::vector<line> lines(const content& c, std::size_t width, std::size_t room) {
     width = std::max<std::size_t>(width, 8);
 
-    margin side(c, "│ ", "    ", false);
+    return layout(c, width, std::max(width, room)).all();
+}
 
-    for(std::size_t i = 0; i < c.blocks.size(); i++) {
-        const block& b = c.blocks[i];
-        const margin::sides s = side.of(b.within, width / 2);
-        const std::size_t room = width - std::max(utf8_columns(s.first), utf8_columns(s.rest));
+joined join(const line& l) {
+    joined j;
 
-        if(b.apart && !out.empty()) {
-            line gap;
-            add(gap.text, s.gap);
-            gap.from = i;
-            out.push_back(std::move(gap));
-        }
+    const auto text = [&] {
+        j.text = j.all.size();
+        j.all.insert(j.all.end(), l.text.begin(), l.text.end());
+        j.text_end = j.all.size();
+    };
 
-        std::vector<pieces> all;
+    const auto box = [&] {
+        j.beside = j.all.size();
+        j.all.insert(j.all.end(), l.beside.begin(), l.beside.end());
+        j.beside_end = j.all.size();
+    };
 
-        switch(b.type) {
-        case kind::paragraph:
-            all = wrapped(b.text, room);
-            break;
+    // By themselves, so that neither runs into what is on either side.
+    const auto space = [&](std::size_t to, std::size_t have, const char* edge) {
+        const std::string s = std::string(to > have ? to - have : 0, ' ') + edge;
 
-        case kind::heading: {
-            pieces text = b.text;
+        if(!s.empty()) j.all.push_back({ s, PLAIN, -1 });
+    };
 
-            for(piece& p : text) p.looks |= BOLD;
-
-            all = wrapped(text, room);
-
-            if(b.level <= 2) {
-                std::size_t wide = 0;
-
-                for(const pieces& l : all) wide = std::max(wide, columns_of(l));
-
-                all.push_back({ { repeated(b.level == 1 ? "═" : "─", wide), PLAIN, -1 } });
-            }
-            break;
-        }
-
-        case kind::code:
-            for(const pieces& l : split_lines(b.text)) {
-                pieces one;
-                std::size_t at = 0;
-
-                for(const piece& p : l) {
-                    std::string s2;
-
-                    // A tab goes to the next eighth column, as it did where it
-                    // was typed.
-                    for(std::size_t k = 0; k < p.text.size(); ) {
-                        const char32_t ch = utf8_decode(p.text, k);
-
-                        if(ch == '\t') {
-                            const std::size_t n = 8 - at % 8;
-                            s2.append(n, ' ');
-                            at += n;
-                        }
-                        else {
-                            utf8_append(s2, ch);
-                            at += std::size_t(utf8_columns(ch));
-                        }
-                    }
-
-                    add(one, plain_spaces(s2), p.looks | CODE, p.link);
-                }
-
-                all.push_back(std::move(one));
-            }
-            break;
-
-        case kind::table:
-            all = table_lines(b, room);
-            break;
-
-        case kind::rule:
-            all.push_back({ { repeated("─", room), PLAIN, -1 } });
-            break;
-        }
-
-        for(std::size_t l = 0; l < all.size(); l++) {
-            line one;
-
-            one.from = i;
-            add(one.text, l ? s.rest : s.first);
-            for(const piece& p : all[l]) add(one.text, p.text, p.looks, p.link);
-
-            out.push_back(std::move(one));
-        }
+    if(!l.boxed) {
+        space(l.text_at, 0, "");
+        text();
+    }
+    else if(l.beside_at > l.text_at) {
+        text();
+        space(l.beside_at - 2, columns_of(l.text), "│ ");
+        box();
+    }
+    else {
+        box();
+        space(l.text_at - 2, columns_of(l.beside), "│ ");
+        text();
     }
 
-    return out;
+    return j;
 }
 
 std::string text(const std::vector<line>& all) {
@@ -2203,7 +2414,7 @@ std::string text(const std::vector<line>& all) {
     for(const line& l : all) {
         std::string one;
 
-        for(const piece& p : l.text) one += p.text;
+        for(const piece& p : join(l).all) one += p.text;
 
         while(!one.empty() && one.back() == ' ') one.pop_back();
 

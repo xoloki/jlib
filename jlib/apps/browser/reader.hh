@@ -54,7 +54,8 @@ public:
     /**
      * What there is to show it in. Where somebody was, they still are.
      * @param width  to fold lines to
-     * @param room   for a line that is not folded, of code
+     * @param room   for a line that is not folded, of code, and for what the
+     *               page has to one side
      */
     void size(std::size_t width, std::size_t height, std::size_t room);
 
@@ -119,7 +120,8 @@ public:
 
     /**
      * Choose the next, or the one before: from the one that is chosen, or if
-     * it is not to be seen, the first or the last there is on the screen.
+     * it is not to be seen, the first or the last there is on the screen. Text
+     * with a box beside it comes before what is in the box.
      * @return false if there is none that way
      */
     bool next();
@@ -177,22 +179,53 @@ private:
         std::size_t block = 0;
         int fold = -1;                  ///< a region this row is the fold of
         std::size_t columns = 0;
+
+        // Which pieces of it are the page's text, and which a box's beside it.
+        bool boxed = false;
+        std::size_t first = 0, last = 0;
+        std::size_t box_first = 0, box_last = 0, box_block = 0;
+        int box_fold = -1;
     };
+
+    /** The text of a row, or what is in the box beside it. */
+    struct part {
+        std::size_t row;
+        bool box;
+    };
+
+    std::size_t first_of(const part& p) const { return p.box ? m_rows[p.row].box_first : m_rows[p.row].first; }
+    std::size_t last_of(const part& p) const { return p.box ? m_rows[p.row].box_last : m_rows[p.row].last; }
+    int fold_of(const part& p) const { return p.box ? m_rows[p.row].box_fold : m_rows[p.row].fold; }
+    std::size_t block_of(const part& p) const { return p.box ? m_rows[p.row].box_block : m_rows[p.row].block; }
 
     /** A link or a fold, which may go on for several rows. */
     struct spot {
         int link = -1;
         int fold = -1;
-        std::size_t row, piece;         ///< where it begins
-        std::size_t last_row, last_piece;
+        bool box = false;
+        std::size_t block = 0;
+        std::size_t row = 0, piece = 0; ///< where it begins
+        std::size_t last_row = 0, last_piece = 0;
     };
 
+    /** Something found, where it begins: a row, and a byte in its text. */
     struct hit {
-        std::size_t row, from;          ///< a byte in the row's text
-        std::size_t last_row, to;
+        std::size_t row, from;
+    };
+
+    /** Some of a row that is some of a hit. */
+    struct mark {
+        std::size_t row, from, to;
+
+        bool operator<(const mark& o) const { return row != o.row ? row < o.row : from < o.from; }
     };
 
     void which_fold();
+
+    /** The page with a line in place of each fold that is closed, and before
+     *  each that is open. */
+    util::page::content folded();
+
     void lay_out();
     void find_spots();
     void look();
@@ -207,6 +240,8 @@ private:
 
     std::size_t row_of_block(std::size_t block) const;
     bool in_sight(const spot& s) const;
+    bool in(const spot& s, std::size_t row, std::size_t piece) const;
+    bool gap(const row_of& row) const;
     void show_row(std::size_t row);
     void show_column(const row_of& row, std::size_t column);
     void show_hit();
@@ -217,13 +252,17 @@ private:
     template<typename F> void keeping_place(F change);
 
     std::shared_ptr<const util::page::content> m_page;
-    std::vector<util::page::line> m_lines;      ///< all of them, folded or not
+
+    // Of what folded() gave, which block of the page each is, and which fold.
+    std::vector<std::size_t> m_which;
+    std::vector<int> m_which_fold;
 
     std::vector<char> m_folds;                  ///< by region: whether it can be
     std::vector<char> m_open;                   ///< and whether it is open
     std::vector<std::size_t> m_inside;          ///< and how many links it has
 
     std::vector<row_of> m_rows;
+    std::vector<part> m_order;                  ///< as they are read
     std::vector<spot> m_spots;
     std::vector<heading> m_headings;
     std::map<std::string, std::size_t> m_names;
@@ -242,6 +281,7 @@ private:
 
     std::string m_words;
     std::vector<hit> m_hits;
+    std::vector<mark> m_marks;                  ///< in order of rows
     std::size_t m_hit = 0;
 };
 

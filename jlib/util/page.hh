@@ -63,9 +63,10 @@ namespace util {
  * ## What it does not know
  *
  * Where anything is. Whether two blocks are side by side is a matter of layout,
- * and here they are one after the other, in the order the page has them. It
- * guesses once: a few short things in a row that a page says are a row, a menu
- * that is, are put on one line.
+ * and here they are one after the other, in the order the page has them. But for
+ * two things. A few short ones that a page says are a row, a menu that is, are
+ * put on one line. And what a page says is to one side of what comes after it,
+ * lines() puts there if it can: see box.
  */
 namespace page {
 
@@ -117,6 +118,17 @@ struct region {
     int within = -1;            ///< the region this one is in, or -1
 };
 
+/**
+ * Some blocks that are to one side of what comes after them: what floats, in
+ * CSS. The box of facts beside an encyclopedia's article.
+ *
+ * One at a time, and only of the page itself: not one in another, nor in a list
+ * or a quotation, nor one with so little in it that it is part of a sentence.
+ */
+struct box {
+    bool left = false;          ///< and otherwise on the right
+};
+
 struct cell {
     pieces text;
     int columns = 1;
@@ -143,6 +155,7 @@ struct block {
 
     int within = -1;            ///< in content::containers, or -1
     int region = -1;            ///< in content::regions, or -1
+    int box = -1;               ///< in content::boxes, or -1
     bool apart = false;         ///< whether there is a gap above it
 
     /** What a link to a part of this page may call this one. */
@@ -157,6 +170,7 @@ struct content {
     std::vector<block> blocks;
     std::vector<container> containers;
     std::vector<region> regions;
+    std::vector<box> boxes;
     std::vector<std::string> links;     ///< whole ones, each once
 };
 
@@ -184,6 +198,16 @@ content plain(const std::string& text, const std::string& language = "");
 struct line {
     pieces text;
     std::size_t from = 0;       ///< which block
+
+    /**
+     * What a box has beside it, if it is that high up. Not in `text`, since a
+     * line of the one does not go on from a line of the other.
+     */
+    pieces beside;
+    bool boxed = false;         ///< whether there is a box here at all
+    std::size_t beside_from = 0;
+    std::size_t text_at = 0;    ///< the columns that they start at
+    std::size_t beside_at = 0;
 };
 
 /**
@@ -191,10 +215,30 @@ struct line {
  *
  * Code is not folded: a line of it broken in two is two lines of code. Nor is
  * a table squeezed to where its words do not fit, and is a list instead.
+ *
+ * A box is beside the text that comes after it if both can be read there, there
+ * is text enough to go beside, and nothing in it is too wide. If not, it comes
+ * before the text, as it does in the page.
+ *
+ * @param width how wide text is to be
+ * @param room  how wide there is room for, if that is more: a box may use it
  */
-std::vector<line> lines(const content& c, std::size_t width);
+std::vector<line> lines(const content& c, std::size_t width, std::size_t room = 0);
 
-/** The characters alone. */
+/** A line with what is beside it where it belongs, and a box's edge between. */
+struct joined {
+    pieces all;
+
+    /** Which of them are the line's own, from the first to past the last. */
+    std::size_t text = 0, text_end = 0;
+
+    /** And which the box's. */
+    std::size_t beside = 0, beside_end = 0;
+};
+
+joined join(const line& l);
+
+/** The characters alone, and what is beside them. */
 std::string text(const std::vector<line>& all);
 
 struct portion {

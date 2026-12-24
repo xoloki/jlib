@@ -82,6 +82,12 @@ int main() {
                                      "<p>Some <b>bold</b> <a href=/a>one</a>, <a href=/b>two</a> and "
                                      "<a href=/a>one</a> again.<p hidden>not this</main>", html);
 
+        if(r.head.find("GET /box ") == 0)
+            return httpserver::reply(200, "OK", "<table style=float:right><tr><th>Made by<td><a href=/who>Somebody or other</a>"
+                                     "<tr><th>In<td>1992<tr><th>Written in<td>C<tr><th>Kind<td>Browser<tr><th>Licence"
+                                     "<td>One of several there are</table><p>It is one two three four five six seven "
+                                     "eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen.", html);
+
         if(r.head.find("GET /no ") == 0) return httpserver::reply(403, "Forbidden", "<p>go away", html);
 
         if(r.head.find("GET /app ") == 0)
@@ -112,6 +118,11 @@ int main() {
     r = run({ "--width", "10", "--main", at });
 
     ok("as wide as it is told", r.out.find("Some bold\none, two\n") != std::string::npos, r.out);
+
+    r = run({ s.url("/box") });
+
+    ok("what is beside the text is beside it", r.out.find("It is one two three four five six seven eight │ Made by     Somebody or other\n") == 0,
+       r.out);
 
     std::cout << "\nwhen there is something to say:\n";
 
@@ -169,6 +180,13 @@ int main() {
         ok("bold is, and a link can be clicked",
            t.expect("\x1b[1mbold\x1b[0m") && t.expect("\x1b]8;;" + s.url("/b") + "\x1b\\\x1b[4mtwo\x1b[0m\x1b]8;;\x1b\\"), t.seen());
         ok("and it is as wide as the terminal", t.expect("two\x1b[0m\x1b]8;;\x1b\\\r\nand "), t.seen());
+        t.wait_for_exit();
+    }
+
+    {
+        jlib::tests::pty t({ find_jynx(), "--dump", s.url("/box") }, 24, 80);
+
+        ok("and what is beside the text is there too", t.expect("│ \x1b[1mMade by\x1b[0m") && t.expect("\x1b[4mSomebody or other"), t.seen());
         t.wait_for_exit();
     }
 

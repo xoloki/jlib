@@ -36,6 +36,8 @@ The title is at the top, and the bottom line says where the page is from, or whe
 
 **Back is where you were**, and asks the site for nothing. The last twenty pages either way are kept.
 
+**What a page has beside its text is beside it**, Wikipedia's box of facts say, in a terminal that is wide enough: about 80 columns, and more with the contents open. Tab goes through the links of the text and then those of the box.
+
 The wheel scrolls. To select text, hold Shift, or Option on a Mac, or start it with `--no-mouse`.
 
 ## Why not lynx
@@ -90,4 +92,4 @@ Of forty well-known sites tried in December 2026, thirty-two could be read, four
 
 ## What it does not do yet
 
-There are no cookies, so a site that needs them does not work. There are no forms: a search box is shown and cannot be typed in. Everything is in one column, whatever the page had side by side. There are no pictures; a picture's description is printed in its place. Stylesheets are fetched one after another, which on a page with forty takes a few seconds, and `--no-styles` is the way round that.
+There are no cookies, so a site that needs them does not work. There are no forms: a search box is shown and cannot be typed in. A box beside the text is as far as layout goes: a page in columns is read one column after another. There are no pictures; a picture's description is printed in its place. Stylesheets are fetched one after another, which on a page with forty takes a few seconds, and `--no-styles` is the way round that.

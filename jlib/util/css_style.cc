@@ -1408,7 +1408,7 @@ bool media(const tokens& all, part p, const medium& m) {
 // Declarations
 
 /** The properties there are. */
-enum property : std::size_t { DISPLAY, VISIBILITY, COLLAPSE, WRAP, MARKER, PROPERTIES };
+enum property : std::size_t { DISPLAY, VISIBILITY, COLLAPSE, WRAP, MARKER, FLOAT, PROPERTIES };
 
 /** A value that is not the property's own, kept beside those that are. */
 enum special : int { INHERIT = -1, INITIAL = -2, UNSET = -3, REVERT = -4 };
@@ -1478,7 +1478,7 @@ std::vector<setting> settings(const tokens& all, const construct& c) {
     const std::string name = lower(c.name);
 
     if(!one_of(name, { "display", "visibility", "white-space", "white-space-collapse",
-                       "text-wrap", "text-wrap-mode", "list-style", "list-style-type", "all" }))
+                       "text-wrap", "text-wrap-mode", "list-style", "list-style-type", "float", "all" }))
         return {};
 
     std::vector<std::string> words;
@@ -1508,8 +1508,9 @@ std::vector<setting> settings(const tokens& all, const construct& c) {
     else if(name == "visibility") which = { VISIBILITY };
     else if(name == "white-space") which = { COLLAPSE, WRAP };
     else if(name == "white-space-collapse") which = { COLLAPSE };
-    else if(name == "all") which = { DISPLAY, VISIBILITY, COLLAPSE, WRAP, MARKER };
+    else if(name == "all") which = { DISPLAY, VISIBILITY, COLLAPSE, WRAP, MARKER, FLOAT };
     else if(name.compare(0, 10, "list-style") == 0) which = { MARKER };
+    else if(name == "float") which = { FLOAT };
     else which = { WRAP };
 
     if(words.size() == 1) {
@@ -1556,6 +1557,19 @@ std::vector<setting> settings(const tokens& all, const construct& c) {
         if(type > 1 || image > 1 || place > 1 || none + type + image > 2) return {};
 
         return { { MARKER, image > 0 || type > 0 || none == 0 } };
+    }
+
+    if(name == "float") {
+        static const std::map<std::string, style::side> SIDES = {
+            { "none", style::side::none }, { "left", style::side::left }, { "right", style::side::right },
+            // jlib: as if everything were written from left to right.
+            { "inline-start", style::side::left }, { "inline-end", style::side::right }
+        };
+
+        const auto s = SIDES.find(words[0]);
+
+        return words.size() == 1 && s != SIDES.end() ? std::vector<setting>{ { FLOAT, int(s->second) } }
+            : std::vector<setting>();
     }
 
     if(name == "visibility") {
@@ -2076,7 +2090,7 @@ void styles::add(std::string_view css) {
     sheet_reader(all, m_rules->m, m_rules->theirs, m_rules->layers, m_rules->order).read();
 }
 
-/** What an item of a flex or a grid comes to, which is never inline: CSS Display 2.7. */
+/** What an item of a flex or a grid comes to, and what floats, which is never inline: CSS Display 2.7. */
 static display blockified(display d) {
     switch(d) {
     case display::inline_:
@@ -2168,8 +2182,8 @@ computed styles::of(const html::document& page) const {
 
             if(v == REVERT) v = ours[what].any ? ours[what].value : int(UNSET);
 
-            // Display is the one of them that is not handed down.
-            if(v == UNSET || v == REVERT) v = what == DISPLAY ? INITIAL : INHERIT;
+            // The two of them that are not handed down.
+            if(v == UNSET || v == REVERT) v = what == DISPLAY || what == FLOAT ? INITIAL : INHERIT;
 
             if(v >= 0) return v;
 
@@ -2181,6 +2195,7 @@ computed styles::of(const html::document& page) const {
             case COLLAPSE:   return (s.keep_spaces ? SPACES : 0) | (s.keep_newlines ? NEWLINES : 0);
             case WRAP:       return int(s.wrap);
             case MARKER:     return int(s.marker);
+            case FLOAT:      return int(s.floats);
             case PROPERTIES: break;
             }
 
@@ -2218,6 +2233,11 @@ computed styles::of(const html::document& page) const {
                 (around == display::flex || around == display::inline_flex ||
                  around == display::grid || around == display::inline_grid))
             s.shown = blockified(s.shown);
+
+        s.otherwise = s.shown;
+        s.floats = style::side(value(FLOAT));
+
+        if(s.floats != style::side::none && s.shown != display::contents) s.shown = blockified(s.shown);
 
         s.visible = value(VISIBILITY) != 0;
         s.keep_spaces = value(COLLAPSE) & SPACES;

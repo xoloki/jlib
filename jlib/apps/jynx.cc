@@ -79,6 +79,7 @@ struct options {
 
     std::string what;
     std::size_t width = 0;      ///< 0 for the terminal's, or 80
+    std::size_t room = 0;       ///< the same, and as much as there is
 
     bool dump = false;
     bool markdown = false;
@@ -196,11 +197,7 @@ int parse(int argc, char** argv, options& o) {
 std::size_t terminal_width() {
     struct winsize w;
 
-    // A line as long as a wide window is hard to come back from.
-    if(::ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == 0 && w.ws_col > 0)
-        return std::min<std::size_t>(w.ws_col, 100);
-
-    return 80;
+    return ::ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == 0 && w.ws_col > 0 ? w.ws_col : 80;
 }
 
 /** Bytes from stdin, as a page. */
@@ -274,7 +271,7 @@ std::vector<int> number_links(page::content& c) {
 /** Lines, as a terminal draws them. */
 void draw(const std::vector<page::line>& all, const page::content& c, std::ostream& to) {
     for(const page::line& l : all) {
-        for(const page::piece& p : l.text) {
+        for(const page::piece& p : page::join(l).all) {
             std::string sgr;
 
             const auto add = [&sgr](const char* s) { sgr += (sgr.empty() ? "" : ";") + std::string(s); };
@@ -309,7 +306,11 @@ int main(int argc, char** argv) {
 
     if(stop >= 0) return stop;
 
-    if(o.width == 0) o.width = terminal_width();
+    o.room = o.width ? o.width : terminal_width();
+
+    // A line as long as a wide window is hard to come back from the end of. A
+    // box beside the text may have what is left.
+    if(o.width == 0) o.width = std::min<std::size_t>(o.room, 100);
 
     // As many pixels as a browser would make of so many letters, but never so
     // few that a page takes this for a telephone and puts its menu away.
@@ -342,7 +343,7 @@ int main(int argc, char** argv) {
         std::cout << page::markdown(p.content).text;
     }
     else {
-        const std::vector<page::line> lines = page::lines(p.content, o.width);
+        const std::vector<page::line> lines = page::lines(p.content, o.width, o.room);
 
         if(!coloured(o) || !::isatty(STDOUT_FILENO))
             std::cout << page::text(lines);

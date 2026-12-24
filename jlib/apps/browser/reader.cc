@@ -168,16 +168,17 @@ void reader::size(std::size_t width, std::size_t height, std::size_t room) {
     height = std::max<std::size_t>(height, 1);
     width = std::max<std::size_t>(width, 8);
 
-    const bool wider = width != m_width;
+    room = std::max(room, width);
+
+    const bool wider = width != m_width || room != m_room;
     const place was = where();
 
     m_height = height;
-    m_room = std::max(room, width);
+    m_room = room;
 
     if(wider) {
         keeping_place([&] {
             m_width = width;
-            m_lines = page::lines(*m_page, m_width);
             lay_out();
         });
     }
@@ -198,9 +199,10 @@ template<typename F> void reader::keeping_place(F change) {
 
         link = s.link;
         fold = s.fold;
-        block = m_rows[s.row].block;
+        block = s.block;
 
-        for(int i = m_chosen; i-- > 0 && m_rows[m_spots[std::size_t(i)].row].block == block; ) nth++;
+        for(int i = m_chosen; i-- > 0 && m_spots[std::size_t(i)].block == block; )
+            nth += m_spots[std::size_t(i)].fold < 0;
     }
 
     m_chosen = -1;
@@ -210,7 +212,7 @@ template<typename F> void reader::keeping_place(F change) {
     for(std::size_t i = 0; i < m_spots.size() && (link >= 0 || fold >= 0); i++) {
         const spot& s = m_spots[i];
 
-        if(s.fold != fold || (fold < 0 && m_rows[s.row].block != block)) continue;
+        if(s.fold != fold || (fold < 0 && s.block != block)) continue;
         if(fold < 0 && nth-- > 0) continue;
 
         if(s.link == link) m_chosen = int(i);
@@ -220,7 +222,7 @@ template<typename F> void reader::keeping_place(F change) {
     go(was);
 }
 
-void reader::lay_out() {
+page::content reader::folded() {
     const std::vector<page::region>& all = m_page->regions;
 
     // The outermost that is closed, of what each region is in and itself.
@@ -235,30 +237,41 @@ void reader::lay_out() {
 
     std::vector<char> said(all.size(), 0);
 
-    m_rows.clear();
+    page::content out;
 
-    const auto add_fold = [&](int r, std::size_t block) {
-        row_of row;
-        const std::size_t links = m_inside[std::size_t(r)];
+    out.containers = m_page->containers;
+    out.links = m_page->links;
+    out.boxes = m_page->boxes;
 
-        row.block = block;
-        row.fold = r;
-        row.text.push_back({ (m_open[std::size_t(r)] ? "▾ " : "▸ ") + name_of(all[std::size_t(r)]), page::PLAIN, -1 });
+    m_which.clear();
+    m_which_fold.clear();
 
-        if(links && !m_open[std::size_t(r)])
-            row.text.back().text += " (" + std::to_string(links) + (links == 1 ? " link)" : " links)");
-
+    const auto add = [&](page::block b, std::size_t which, int fold) {
         // Folds are together, and apart from what is not one.
-        if(!m_rows.empty() && m_rows.back().fold < 0 && !blank(m_rows.back().text)) {
-            m_rows.push_back(row_of());
-            m_rows.back().block = block;
-        }
+        if(!m_which.empty() && (fold >= 0 || m_which_fold.back() >= 0))
+            b.apart = fold < 0 || m_which_fold.back() < 0;
 
-        m_rows.push_back(std::move(row));
+        out.blocks.push_back(std::move(b));
+        m_which.push_back(which);
+        m_which_fold.push_back(fold);
     };
 
-    for(const page::line& l : m_lines) {
-        const int r = m_page->blocks[l.from].region;
+    const auto add_fold = [&](int r, std::size_t which) {
+        const std::size_t links = m_inside[std::size_t(r)];
+        const bool is_open = m_open[std::size_t(r)];
+
+        page::block b;
+
+        b.text.push_back({ (is_open ? "▾ " : "▸ ") + name_of(all[std::size_t(r)]), page::PLAIN, -1 });
+        b.box = m_page->blocks[which].box;
+
+        if(links && !is_open) b.text.back().text += " (" + std::to_string(links) + (links == 1 ? " link)" : " links)");
+
+        add(std::move(b), which, r);
+    };
+
+    for(std::size_t i = 0; i < m_page->blocks.size(); i++) {
+        const int r = m_page->blocks[i].region;
 
         if(r >= 0) {
             const int closed = shut[std::size_t(r)];
@@ -266,34 +279,76 @@ void reader::lay_out() {
             // Those that are open and have not been said to be, outermost first.
             std::vector<int> opened;
 
-            for(int i = r; i >= 0 && !said[std::size_t(i)]; i = all[std::size_t(i)].within) {
-                said[std::size_t(i)] = 1;
+            for(int k = r; k >= 0 && !said[std::size_t(k)]; k = all[std::size_t(k)].within) {
+                said[std::size_t(k)] = 1;
 
-                if(m_folds[std::size_t(i)] && (closed < 0 || i <= closed)) opened.push_back(i);
+                if(m_folds[std::size_t(k)] && (closed < 0 || k <= closed)) opened.push_back(k);
             }
 
-            for(std::size_t i = opened.size(); i-- > 0; ) add_fold(opened[i], l.from);
+            for(std::size_t k = opened.size(); k-- > 0; ) add_fold(opened[k], i);
 
             if(closed >= 0) continue;
         }
 
-        // A gap is of the block after it, and so is the first there is.
-        if(blank(l.text) && (m_rows.empty() || blank(m_rows.back().text))) continue;
+        add(m_page->blocks[i], i, -1);
+    }
 
-        if(!m_rows.empty() && m_rows.back().fold >= 0 && !blank(l.text)) {
-            m_rows.push_back(row_of());
-            m_rows.back().block = l.from;
-        }
+    return out;
+}
+
+void reader::lay_out() {
+    // Folded before it is laid out and not after, so that what is folded is a
+    // row like another: beside a box, say, with the text going on below it.
+    const page::content shown = folded();
+
+    m_rows.clear();
+
+    for(const page::line& l : page::lines(shown, m_width, m_room)) {
+        page::joined j = page::join(l);
 
         row_of row;
 
-        row.text = l.text;
-        row.block = l.from;
+        row.text = std::move(j.all);
+        row.block = m_which[l.from];
+        row.fold = blank(l.text) ? -1 : m_which_fold[l.from];
+        row.first = j.text;
+        row.last = j.text_end;
+
+        if(l.boxed) {
+            row.boxed = true;
+            row.box_first = j.beside;
+            row.box_last = j.beside_end;
+            row.box_block = m_which[l.beside_from];
+            row.box_fold = blank(l.beside) ? -1 : m_which_fold[l.beside_from];
+        }
+
         m_rows.push_back(std::move(row));
     }
 
     for(row_of& row : m_rows)
         for(const page::piece& p : row.text) row.columns += utf8_columns(p.text);
+
+    // Beside a box, all of the text and then all of the box. The text for as
+    // long as it is the same paragraph, or a phrase in it would be in two.
+    m_order.clear();
+
+    for(std::size_t r = 0; r < m_rows.size(); ) {
+        if(!m_rows[r].boxed) {
+            m_order.push_back({ r++, false });
+            continue;
+        }
+
+        const std::size_t top = r;
+
+        while(r < m_rows.size() && m_rows[r].boxed) m_order.push_back({ r++, false });
+
+        const std::size_t end = r;
+
+        while(r < m_rows.size() && !m_rows[r].boxed && m_rows[r].fold < 0 && m_rows[r].block == m_rows[end - 1].block)
+            m_order.push_back({ r++, false });
+
+        for(std::size_t i = top; i < end; i++) m_order.push_back({ i, true });
+    }
 
     find_spots();
     look();
@@ -306,44 +361,52 @@ void reader::find_spots() {
     // on in the next.
     bool open = false;
 
-    for(std::size_t r = 0; r < m_rows.size(); r++) {
-        const row_of& row = m_rows[r];
+    for(std::size_t o = 0; o < m_order.size(); o++) {
+        const part& at = m_order[o];
+        const row_of& row = m_rows[at.row];
+        const std::size_t first = first_of(at), last = last_of(at);
 
-        if(row.fold >= 0) {
-            spot s;
-            s.fold = row.fold;
-            s.row = s.last_row = r;
-            s.piece = 0;
-            s.last_piece = row.text.size() - 1;
+        spot s;
+
+        s.row = s.last_row = at.row;
+        s.block = block_of(at);
+        s.box = at.box;
+
+        if(fold_of(at) >= 0) {
+            // One with a long name is several rows of the same.
+            if(o > 0 && m_order[o - 1].box == at.box && fold_of(m_order[o - 1]) == fold_of(at)) {
+                m_spots.back().last_row = at.row;
+                continue;
+            }
+
+            s.fold = fold_of(at);
             m_spots.push_back(s);
             open = false;
             continue;
         }
 
-        if(open && m_rows[r - 1].block != row.block) open = false;
+        if(open && (m_order[o - 1].box != at.box || block_of(m_order[o - 1]) != s.block)) open = false;
 
         // A table's next row, unless it begins with the blank that is where the
         // cells before this one have ended.
-        if(open && m_page->blocks[row.block].type == page::block::kind::table && !row.text.empty() &&
-           row.text[0].link >= 0)
+        if(open && m_page->blocks[s.block].type == page::block::kind::table && first < last &&
+           row.text[first].link >= 0)
             open = false;
 
-        for(std::size_t i = 0; i < row.text.size(); i++) {
+        for(std::size_t i = first; i < last; i++) {
             const page::piece& p = row.text[i];
 
             if(p.link < 0) {
-                open = open && i == 0 && margin(p.text);
+                open = open && i == first && margin(p.text);
                 continue;
             }
 
             if(open && m_spots.back().link == p.link) {
-                m_spots.back().last_row = r;
+                m_spots.back().last_row = at.row;
                 m_spots.back().last_piece = i;
             }
             else {
-                spot s;
                 s.link = p.link;
-                s.row = s.last_row = r;
                 s.piece = s.last_piece = i;
                 m_spots.push_back(s);
             }
@@ -351,6 +414,22 @@ void reader::find_spots() {
             open = true;
         }
     }
+}
+
+/** Whether there is no text on a row, whatever is beside it. */
+bool reader::gap(const row_of& row) const {
+    return std::all_of(row.text.begin() + long(row.first), row.text.begin() + long(row.last),
+                       [](const page::piece& p) { return p.text.find_first_not_of(' ') == std::string::npos; });
+}
+
+bool reader::in(const spot& s, std::size_t row, std::size_t piece) const {
+    const part p = { row, s.box };
+
+    if(piece < first_of(p) || piece >= last_of(p) || fold_of(p) != s.fold) return false;
+
+    return s.fold >= 0 ||
+        (m_rows[row].text[piece].link >= 0 && std::make_pair(row, piece) >= std::make_pair(s.row, s.piece) &&
+         std::make_pair(row, piece) <= std::make_pair(s.last_row, s.last_piece));
 }
 
 std::size_t reader::below() const {
@@ -369,8 +448,8 @@ std::vector<reader::span> reader::row(std::size_t at, bool* cut) const {
 
     const std::size_t from = start_of(row);
 
-    auto hit = std::lower_bound(m_hits.begin(), m_hits.end(), at,
-                                [](const struct hit& h, std::size_t r) { return h.last_row < r; });
+    auto mark = std::lower_bound(m_marks.begin(), m_marks.end(), at,
+                                 [](const struct mark& m, std::size_t r) { return m.row < r; });
 
     std::size_t column = 0, byte = 0;
 
@@ -381,14 +460,10 @@ std::vector<reader::span> reader::row(std::size_t at, bool* cut) const {
 
         like.looks = p.looks;
         like.link = p.link >= 0;
-        like.fold = row.fold >= 0;
+        like.fold = (row.fold >= 0 && i >= row.first && i < row.last) ||
+            (row.box_fold >= 0 && i >= row.box_first && i < row.box_last);
 
-        if(m_chosen >= 0) {
-            const spot& s = m_spots[std::size_t(m_chosen)];
-
-            like.chosen = (p.link >= 0 || like.fold) && std::make_pair(at, i) >= std::make_pair(s.row, s.piece) &&
-                std::make_pair(at, i) <= std::make_pair(s.last_row, s.last_piece);
-        }
+        like.chosen = m_chosen >= 0 && in(m_spots[std::size_t(m_chosen)], at, i);
 
         for(std::size_t b = 0; b < p.text.size(); ) {
             const std::size_t start = b;
@@ -396,10 +471,9 @@ std::vector<reader::span> reader::row(std::size_t at, bool* cut) const {
 
             const std::size_t here = byte + start;
 
-            while(hit != m_hits.end() && hit->last_row == at && here >= hit->to) ++hit;
+            while(mark != m_marks.end() && mark->row == at && here >= mark->to) ++mark;
 
-            like.found = hit != m_hits.end() && hit->row <= at && (hit->row < at || here >= hit->from) &&
-                (hit->last_row > at || here < hit->to);
+            like.found = mark != m_marks.end() && mark->row == at && here >= mark->from;
 
             const std::size_t left = column;
             column += wide;
@@ -508,7 +582,7 @@ bool reader::go_to(const std::string& name) {
     open(i->second);
     m_top = row_of_block(i->second);
 
-    if(m_top + 1 < m_rows.size() && blank(m_rows[m_top].text)) m_top++;
+    if(m_top + 1 < m_rows.size() && gap(m_rows[m_top])) m_top++;
 
     settle();
     m_chosen = -1;
@@ -561,20 +635,31 @@ bool reader::next() {
     if(m_chosen >= 0 && in_sight(m_spots[std::size_t(m_chosen)]))
         return std::size_t(m_chosen) + 1 < m_spots.size() && choose(std::size_t(m_chosen) + 1);
 
-    const auto i = std::lower_bound(m_spots.begin(), m_spots.end(), m_top,
-                                    [](const spot& s, std::size_t r) { return s.row < r; });
+    // The first there is on the screen, or if there is none, of all below it.
+    std::size_t best = m_spots.size();
 
-    return i != m_spots.end() && choose(std::size_t(i - m_spots.begin()));
+    for(std::size_t i = 0; i < m_spots.size(); i++) {
+        if(m_spots[i].row < m_top) continue;
+        if(m_spots[i].row < m_top + m_height) return choose(i);
+        if(best == m_spots.size() || m_spots[i].row < m_spots[best].row) best = i;
+    }
+
+    return best < m_spots.size() && choose(best);
 }
 
 bool reader::previous() {
     if(m_chosen >= 0 && in_sight(m_spots[std::size_t(m_chosen)]))
         return m_chosen > 0 && choose(std::size_t(m_chosen) - 1);
 
-    const auto i = std::lower_bound(m_spots.begin(), m_spots.end(), m_top + m_height,
-                                    [](const spot& s, std::size_t r) { return s.row < r; });
+    std::size_t best = m_spots.size();
 
-    return i != m_spots.begin() && choose(std::size_t(i - m_spots.begin()) - 1);
+    for(std::size_t i = m_spots.size(); i-- > 0; ) {
+        if(m_spots[i].row >= m_top + m_height) continue;
+        if(m_spots[i].row >= m_top) return choose(i);
+        if(best == m_spots.size() || m_spots[i].row > m_spots[best].row) best = i;
+    }
+
+    return best < m_spots.size() && choose(best);
 }
 
 bool reader::choose(std::size_t screen_row, std::size_t column) {
@@ -596,16 +681,10 @@ bool reader::choose(std::size_t screen_row, std::size_t column) {
     if(piece == row.text.size()) return false;
 
     for(std::size_t i = 0; i < m_spots.size(); i++) {
-        const spot& s = m_spots[i];
+        if(!in(m_spots[i], at, piece)) continue;
 
-        if(s.row > at) break;
-
-        if((row.fold >= 0 || row.text[piece].link >= 0) &&
-           std::make_pair(at, piece) >= std::make_pair(s.row, s.piece) &&
-           std::make_pair(at, piece) <= std::make_pair(s.last_row, s.last_piece)) {
-            m_chosen = int(i);
-            return true;
-        }
+        m_chosen = int(i);
+        return true;
     }
 
     return false;
@@ -653,13 +732,18 @@ int reader::under() const {
     const auto i = std::upper_bound(m_headings.begin(), m_headings.end(), block,
                                     [](std::size_t b, const heading& h) { return b < h.block; });
 
-    return int(i - m_headings.begin()) - 1;
+    int at = int(i - m_headings.begin()) - 1;
+
+    // What is beside this comes before it, and it is not under that.
+    if(m_page->blocks[block].box < 0) while(at >= 0 && m_page->blocks[m_headings[std::size_t(at)].block].box >= 0) at--;
+
+    return at;
 }
 
 void reader::go_to_heading(std::size_t which) {
     m_top = row_of_block(m_headings.at(which).block);
 
-    if(m_top + 1 < m_rows.size() && blank(m_rows[m_top].text)) m_top++;
+    if(m_top + 1 < m_rows.size() && gap(m_rows[m_top])) m_top++;
 
     settle();
     m_chosen = -1;
@@ -669,6 +753,7 @@ void reader::go_to_heading(std::size_t which) {
 
 void reader::look() {
     m_hits.clear();
+    m_marks.clear();
 
     if(m_words.empty()) return;
 
@@ -684,31 +769,50 @@ void reader::look() {
         from.push_back({ std::uint32_t(r), std::uint32_t(b) });
     };
 
-    for(std::size_t r = 0; r < m_rows.size(); r++) {
-        const std::string text = text_of(m_rows[r].text);
+    for(const part& at : m_order) {
+        const row_of& row = m_rows[at.row];
+        const std::size_t first = first_of(at), last = last_of(at);
 
-        for(std::size_t b = 0; b < text.size(); ) {
-            // The line down the side of a quotation is not in it.
-            if(text[b] == ' ' || text.compare(b, 3, "│") == 0) {
-                space(r, b);
-                b += text[b] == ' ' ? 1 : 3;
-                continue;
+        std::size_t before = 0;
+
+        for(std::size_t i = 0; i < first; i++) before += row.text[i].text.size();
+
+        for(std::size_t i = first; i < last; i++) {
+            const std::string& text = row.text[i].text;
+
+            for(std::size_t b = 0; b < text.size(); ) {
+                // The line down the side of a quotation is not in it.
+                if(text[b] == ' ' || text.compare(b, 3, "│") == 0) {
+                    space(at.row, before + b);
+                    b += text[b] == ' ' ? 1 : 3;
+                    continue;
+                }
+
+                all += lower(text[b]);
+                from.push_back({ std::uint32_t(at.row), std::uint32_t(before + b++) });
             }
 
-            all += lower(text[b]);
-            from.push_back({ std::uint32_t(r), std::uint32_t(b++) });
+            before += text.size();
         }
 
-        space(r, text.size());
+        space(at.row, before);
     }
 
     for(std::size_t at = 0; m_hits.size() < MOST_HITS && (at = all.find(m_words, at)) != std::string::npos; ) {
-        const std::size_t end = at + m_words.size() - 1;
+        const std::size_t end = at + m_words.size();
 
-        m_hits.push_back({ from[at].first, from[at].second, from[end].first, from[end].second + 1 });
+        m_hits.push_back({ from[at].first, from[at].second });
 
-        at = end + 1;
+        // As much of it as is on each row.
+        for(bool begun = false; at < end; at++, begun = true) {
+            const std::size_t row = from[at].first, byte = from[at].second;
+
+            if(begun && m_marks.back().row == row && byte >= m_marks.back().to) m_marks.back().to = byte + 1;
+            else m_marks.push_back({ row, byte, byte + 1 });
+        }
     }
+
+    std::sort(m_marks.begin(), m_marks.end());
 
     if(m_hit >= m_hits.size()) m_hit = 0;
 }
@@ -727,8 +831,7 @@ std::size_t reader::find(const std::string& words) {
 
     if(m_hits.empty()) return 0;
 
-    const auto i = std::lower_bound(m_hits.begin(), m_hits.end(), m_top,
-                                    [](const hit& h, std::size_t r) { return h.row < r; });
+    const auto i = std::find_if(m_hits.begin(), m_hits.end(), [this](const hit& h) { return h.row >= m_top; });
 
     m_hit = i == m_hits.end() ? 0 : std::size_t(i - m_hits.begin());
     show_hit();

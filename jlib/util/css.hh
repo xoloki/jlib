@@ -37,10 +37,10 @@ namespace util {
  * As much CSS as it takes to know what a page says (#398).
  *
  * Which text is shown, what begins a line, where white space counts, and
- * whether an item has a bullet: `display`, `visibility`, `white-space` and
- * `list-style`. Those four and no others, which is what keeps this small enough
- * to be right. Every rule about anything else is read, as it has to be, and
- * thrown away.
+ * whether an item has a bullet, and what is to one side of the rest: `display`,
+ * `visibility`, `white-space`, `list-style` and `float`. Those five and no
+ * others, which is what keeps this small enough to be right. Every rule about
+ * anything else is read, as it has to be, and thrown away.
  *
  *     css::styles s;
  *
@@ -170,6 +170,21 @@ enum class display {
 /** What the four properties come to, for one element. */
 struct style {
     display shown = display::inline_;
+
+    /**
+     * `float`: which side of what comes after it this is on.
+     *
+     * jlib: also of what is positioned, which in a browser does not float, and
+     * of the items of a flex or a grid, where it says so and means nothing.
+     */
+    enum class side { none, left, right } floats = side::none;
+
+    /**
+     * What `shown` would be if it did not float. What floats is a block,
+     * whatever it was, and for a letter or a number at the end of a line it
+     * matters what it was.
+     */
+    display otherwise = display::inline_;
 
     /** `visibility`. Something invisible still takes up its place. */
     bool visible = true;
