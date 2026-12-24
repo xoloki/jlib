@@ -20,6 +20,7 @@
 #ifndef JLIB_NET_WEB_HH
 #define JLIB_NET_WEB_HH
 
+#include <jlib/net/cookies.hh>
 #include <jlib/net/http.hh>
 #include <jlib/sys/address.hh>
 #include <jlib/util/css.hh>
@@ -27,6 +28,7 @@
 
 #include <cstddef>
 #include <exception>
+#include <memory>
 #include <string>
 
 namespace jlib {
@@ -60,8 +62,8 @@ namespace net {
  * ## What it does not do
  *
  * No scripts, so a page that is made by one comes back with nothing in it:
- * page::scripts says that is what has happened. No cookies, so a site that will
- * not answer without them will not. No cache.
+ * page::scripts says that is what has happened. No cookies, unless it is given
+ * somewhere to keep them: options::jar. No cache.
  */
 namespace web {
 
@@ -106,6 +108,19 @@ struct options {
 
     /** "en, de;q=0.5", if a page is to be had in more than one language. */
     std::string languages;
+
+    /**
+     * Where to keep cookies, and to have them from. None are kept if there is
+     * nothing here, and none are sent. A page's stylesheets never have any.
+     */
+    std::shared_ptr<cookies> jar;
+
+    /**
+     * The page whose link or form this is, for the sake of cookies that are not
+     * for requests from another site, and for a site to be told where a form it
+     * is sent was. Empty if somebody typed it.
+     */
+    std::string from;
 
     /** What the page will be shown on. */
     util::css::medium medium = util::css::medium();

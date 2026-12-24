@@ -73,6 +73,7 @@ const char* const HELP =
     "  /                words in this page       n, N           the next, the one before\n"
     "  s                the whole site, if it has a search box of its own\n"
     "\n"
+    "  K                forget all cookies, and so whoever one has logged in as\n"
     "  ?                this                     q              leave\n"
     "\n"
     "A menu, a header or a footer is one row until it is opened. Holding Shift, or\n"
@@ -208,10 +209,10 @@ private:
 
     visit made(const std::string& url, web::page p);
 
-    void fetch(const std::string& url, want w, std::size_t which = 0,
+    void fetch(const std::string& url, want w, std::size_t which = 0, const std::string& from = "",
                std::shared_ptr<const std::string> body = nullptr);
     void arrived();
-    void go(const std::string& url);
+    void go(const std::string& url, const std::string& from = "");
     void push(visit v);
     void forget();
     void to(std::size_t which);
@@ -291,8 +292,13 @@ browser::visit browser::made(const std::string& url, web::page p) {
 
 // -- Going to places
 
-void browser::fetch(const std::string& url, want w, std::size_t which, std::shared_ptr<const std::string> body) {
-    m_errand = send(url, m_o, std::move(body));
+void browser::fetch(const std::string& url, want w, std::size_t which, const std::string& from,
+                    std::shared_ptr<const std::string> body)
+{
+    web::options o = m_o;
+
+    o.from = from;
+    m_errand = send(url, o, std::move(body));
     m_want = w;
     m_which = which;
     m_since = std::chrono::steady_clock::now();
@@ -376,7 +382,7 @@ void browser::arrived() {
     }
 }
 
-void browser::go(const std::string& url) {
+void browser::go(const std::string& url, const std::string& from) {
     if(url.empty()) return;
 
     const std::string scheme = url.substr(0, url.find(':'));
@@ -399,7 +405,7 @@ void browser::go(const std::string& url) {
         return;
     }
 
-    fetch(url, want::go);
+    fetch(url, want::go, 0, from);
 }
 
 void browser::to(std::size_t which) {
@@ -504,7 +510,7 @@ void browser::submit(int form, int pressed) {
     if(s.url.compare(0, 7, "http://") != 0 && s.url.compare(0, 8, "https://") != 0)
         return say("This cannot be sent to " + (s.url.empty() ? "nowhere" : s.url), true);
 
-    fetch(s.url, want::go, 0, s.post ? std::make_shared<const std::string>(s.body) : nullptr);
+    fetch(s.url, want::go, 0, v.url, s.post ? std::make_shared<const std::string>(s.body) : nullptr);
 }
 
 /** What was typed into a field; and if that is all there is to the form, off it goes. */
@@ -571,7 +577,7 @@ void browser::follow() {
         return;
     }
 
-    go(to);
+    go(to, m_visits[m_at].url);
 }
 
 void browser::anyway() {
@@ -815,6 +821,12 @@ void browser::key(int c) {
             p.content.title = "jynx";
             push(made(HELP_URL, std::move(p)));
         }
+        break;
+
+    case 'K':
+        if(!m_o.jar) say("No cookies are kept");
+        else if(const std::size_t n = m_o.jar->clear()) say(std::to_string(n) + (n == 1 ? " cookie" : " cookies") + " forgotten");
+        else say("There are no cookies");
         break;
 
     case 'q': m_leave = true; break;

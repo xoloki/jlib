@@ -103,6 +103,7 @@ TESTS = \
 	net_imap_sasl_test \
 	net_http_test \
 	net_web_test \
+	net_cookies_test \
 	sys_address_test \
 	net_websocket_test \
 	net_http_server_test \
@@ -453,6 +454,9 @@ util_css_test_LDADD   = $(JUTIL_LA) $(JSYS_LA) $(JSONC_LIBS)
 
 util_page_test_SOURCES = util_page_test.cc
 util_page_test_LDADD   = $(JUTIL_LA)
+
+net_cookies_test_SOURCES = net_cookies_test.cc
+net_cookies_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_web_test_SOURCES = net_web_test.cc httpserver.hh
 net_web_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)

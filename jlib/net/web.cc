@@ -70,13 +70,13 @@ public:
     };
 
     /** Follow a URL to where it leads, with something to send to it or not. */
-    answer get(const std::string& given, const std::string& accept, std::size_t most,
+    answer get(const std::string& given, const std::string& accept, std::size_t most, bool page,
                const std::string* body = nullptr)
     {
         std::string at = given;
 
         for(unsigned int hop = 0; ; hop++) {
-            http::Response r = once(at, accept, most, body);
+            http::Response r = once(at, accept, most, page, body);
 
             const std::string to = r.fields().get("Location");
 
@@ -136,9 +136,31 @@ private:
         return url.get_protocol() + "://" + url.get_host() + ":" + url.get_port();
     }
 
+    /** As it is written in a request: without a port that goes without saying. */
+    static std::string as_origin(const util::URL& url) {
+        const std::string port = url.get_port(), scheme = url.get_protocol();
+
+        return scheme + "://" + url.get_host() +
+            (port.empty() || port == (scheme == "https" ? "443" : "80") ? "" : ":" + port);
+    }
+
     static std::string origin_of(const std::string& at) { return origin_of(parsed(at)); }
 
-    http::Response once(const std::string& at, const std::string& accept, std::size_t most, const std::string* body) {
+    http::Response once(const std::string& at, const std::string& accept, std::size_t most, bool page,
+                        const std::string* body)
+    {
+        http::Response r = exchange(at, accept, most, page, body);
+
+        // From each on the way as well: the one that says who somebody is comes
+        // with a redirect, as a rule.
+        if(page && m_o.jar) m_o.jar->take(at, r.fields());
+
+        return r;
+    }
+
+    http::Response exchange(const std::string& at, const std::string& accept, std::size_t most, bool page,
+                            const std::string* body)
+    {
         const util::URL url = parsed(at);
 
         const std::string scheme = url.get_protocol();
@@ -153,6 +175,12 @@ private:
         send.add("Accept", accept);
         if(!m_o.languages.empty()) send.add("Accept-Language", m_o.languages);
 
+        if(page && m_o.jar) {
+            const std::string all = m_o.jar->give(at, { body != nullptr, m_o.from });
+
+            if(!all.empty()) send.add("Cookie", all);
+        }
+
         // One connection for a site's stylesheets, however many there are.
         std::unique_ptr<http::connection>& c = m_open[origin];
 
@@ -164,6 +192,10 @@ private:
         // long, and it could not be tried again to find out.
         if(body) {
             send.add("Content-Type", "application/x-www-form-urlencoded");
+
+            // Which is how a site knows that a form was its own.
+            if(m_o.from.compare(0, 4, "http") == 0) send.add("Origin", as_origin(parsed(m_o.from)));
+
             c = connect(url, origin, most);
 
             return c->request("POST", url, send, *body);
@@ -259,7 +291,7 @@ private:
         // Without a stylesheet the page has more in it than it means to, and
         // that is better than not having the page.
         try {
-            session::answer a = m_s.get(url, "text/css,*/*;q=0.1", m_left);
+            session::answer a = m_s.get(url, "text/css,*/*;q=0.1", m_left, false);
 
             if(!a.response.ok()) return false;
 
@@ -479,7 +511,7 @@ static page fetched(const std::string& url, const std::string* body, const optio
         session::answer a;
 
         try {
-            a = s.get(at, "text/html,application/xhtml+xml,text/*;q=0.8,*/*;q=0.5", o.most, hop ? nullptr : body);
+            a = s.get(at, "text/html,application/xhtml+xml,text/*;q=0.8,*/*;q=0.5", o.most, true, hop ? nullptr : body);
         }
         catch(error&) {
             throw;

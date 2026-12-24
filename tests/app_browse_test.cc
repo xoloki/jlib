@@ -167,6 +167,15 @@ static std::string site(const httpserver::request& r) {
 
     if(path.compare(0, 6, "/find?") == 0) return page("<title>Found</title><p>asked " + path);
 
+    if(path == "/secret") {
+        if(r.head.find("Cookie: in=yes") != std::string::npos) return page("<title>Secret</title><p>for members <a href=/secret?2>more</a>");
+        return page("<title>Who is it</title><form action=/door method=post><input type=password name=p></form>");
+    }
+
+    if(path == "/door")
+        return httpserver::reply(303, "In", "", r.body == "p=melange" ? "Location: /secret\r\nSet-Cookie: in=yes; Path=/; HttpOnly; SameSite=Strict\r\n"
+                                 : "Location: /secret\r\n");
+
     if(path == "/enter") return page("<title>In</title><p>got " + r.body);
 
     if(path == "/no") return page("<title>Just a moment...</title><p>prove your humanity", 403);
@@ -439,6 +448,35 @@ static void filling_in(const httpserver::server& s) {
     j.ended();
 }
 
+static void logging_in(const httpserver::server& s) {
+    std::cout << "\nlogging in:\n";
+
+    jynx j({ s.url("/secret") });
+
+    j.shows("[____]");
+    j.keys("\t\rwrong\r");
+    j.shows("[*****]");
+    ok("not with that", j.until([](const tests::vt& v) { return v.shows("[____]"); }), j.dump());
+    j.keys("\t\rmelange\r");
+    ok("but with this", j.shows("for members"), j.dump());
+    j.keys("r");
+    ok("and it stays so", j.shows("for members") && !j.screen().shows("Who is it"), j.dump());
+    j.keys("K");
+    ok("until it is forgotten", j.says("1 cookie forgotten"), j.dump());
+    j.keys("r");
+    ok("and is nobody again", j.shows("Who is it"), j.dump());
+    j.keys("q");
+    j.ended();
+
+    jynx n({ "--no-cookies", s.url("/secret") });
+    n.shows("[____]");
+    n.keys("\t\rmelange\r");
+    n.terminal().settle(0.5);
+    ok("without cookies nobody is let in", n.shows("Who is it") && !n.screen().shows("for members"), n.dump());
+    n.keys("q");
+    n.ended();
+}
+
 static void contents(const httpserver::server& s) {
     std::cout << "\ncontents:\n";
 
@@ -552,6 +590,7 @@ int main() {
     waiting(s);
     typing(s);
     filling_in(s);
+    logging_in(s);
     contents(s);
     the_mouse(s);
     other_ways_in_and_out(s);

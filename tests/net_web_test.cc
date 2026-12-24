@@ -423,6 +423,43 @@ static void sending_a_form() {
     running.join();
 }
 
+static void keeping_cookies() {
+    std::cout << "\nkeeping cookies:\n";
+
+    const std::string html = "Content-Type: text/html\r\n";
+
+    httpserver::server s([&](const httpserver::request& r) {
+        const std::string path = path_of(r);
+
+        // As a login goes: a cookie with a redirect, that is looked for next.
+        if(path == "/login") return httpserver::reply(303, "In", "", "Location: /home\r\nSet-Cookie: who=joey; Path=/\r\nSet-Cookie: odd=\xe9; Path=/\r\n");
+        if(path == "/x.css") return httpserver::reply(200, "OK", "", "Content-Type: text/css\r\nSet-Cookie: sheet=1; Path=/\r\n");
+
+        const std::size_t at = r.head.find("Cookie: ");
+        return httpserver::reply(200, "OK", "<link rel=stylesheet href=/x.css><p>[" +
+                                 (at == std::string::npos ? "" : r.head.substr(at + 8, r.head.find("\r\n", at) - at - 8)) + "]", html);
+    });
+
+    web::options o;
+
+    ok("none, unless there is somewhere to", text(web::read(s.url("/login"), o)) == "[]\n");
+
+    o.jar = std::make_shared<jlib::net::cookies>();
+
+    ok("one that comes with a redirect is there where it leads", text(web::send(s.url("/login"), "a=1", o)).find("[who=joey; odd=") == 0,
+       text(web::send(s.url("/login"), "a=1", o)));
+    ok("and after that", text(web::read(s.url("/"), o)).find("[who=joey") == 0);
+
+    bool sheet = false;
+    for(const httpserver::request& r : s.requests()) sheet = sheet || (path_of(r) == "/x.css" && r.head.find("Cookie: ") != std::string::npos);
+    ok("a stylesheet has none, and leaves none", !sheet && asked_for(s, "/x.css") > 0 && o.jar->size() == 2, std::to_string(o.jar->size()));
+
+    o.from = "https://evil.org/form?x=1";
+    ok("nor has a form from somewhere else", text(web::send(s.url("/"), "pay=1", o)) == "[]\n");
+    ok("which the site is told of", s.requests()[s.requests().size() - 2].head.find("Origin: https://evil.org\r\n") != std::string::npos,
+       s.requests()[s.requests().size() - 2].head);
+}
+
 static void one_that_is_here_already() {
     std::cout << "\none that is here already:\n";
 
@@ -446,6 +483,7 @@ int main() {
     how_much();
     being_refused();
     sending_a_form();
+    keeping_cookies();
     one_that_is_here_already();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
