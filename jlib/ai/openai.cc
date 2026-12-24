@@ -1063,7 +1063,11 @@ std::vector<listing> listing::parse(const std::string& body) {
 
         if(l.id.empty()) continue;
 
-        l.context = unsigned(m->get("context_length").int_or(0));
+        // Anthropic's name for it, which it may also leave null (#521).
+        const std::int64_t context =
+            m->get("context_length").int_or(m->get("max_input_tokens").int_or(0));
+
+        if(context > 0 && context <= 0xffffffffLL) l.context = unsigned(context);
 
         out.push_back(l);
     }

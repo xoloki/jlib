@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
@@ -658,6 +659,156 @@ std::string argument(const std::string& json, const std::string& key) {
     catch(std::exception&) { return std::string(); }
 }
 
+/** How much of `s` to keep for at most `n` bytes without cutting through a
+ *  character, which would not be UTF-8 and so not be JSON either. */
+std::size_t whole_characters(const std::string& s, std::size_t n) {
+    if(n >= s.size()) return s.size();
+
+    while(n && ((unsigned char)s[n] & 0xc0) == 0x80) n--;
+
+    return n;
+}
+
+/**
+ * The line a call asked for under `key`: false if there is something there
+ * that is not a line number, and `n` untouched if there is nothing.
+ */
+bool line_asked(const std::string& json, const std::string& key, std::size_t& n) {
+    try {
+        util::json::object::ptr o = util::json::object::create(json);
+
+        if(!o->get(key).present()) return true;
+
+        const std::int64_t v = o->get(key).int_or(0);
+
+        if(v < 1) return false;
+
+        n = std::size_t(v);
+
+        return true;
+    }
+    catch(std::exception&) { return true; }
+}
+
+/**
+ * Lines `first` to `last` of a file, as many as `cap` holds, and which they
+ * were (#510). The whole of a file that fits, asked for whole, is the file
+ * and nothing else.
+ */
+std::string lines_of(const std::string& text, std::size_t first, std::size_t last,
+                     bool ranged, std::size_t cap)
+{
+    if(!ranged && text.size() <= cap) return text;
+
+    std::vector<std::size_t> starts;
+
+    for(std::size_t at = 0; at < text.size(); ) {
+        starts.push_back(at);
+
+        const std::size_t nl = text.find('\n', at);
+
+        at = nl == std::string::npos ? text.size() : nl + 1;
+    }
+
+    const std::size_t total = starts.size();
+
+    starts.push_back(text.size());
+
+    if(last < first)
+        return "error: the last line asked for, " + std::to_string(last) +
+               ", is before the first, " + std::to_string(first);
+
+    if(first > total)
+        return "error: line " + std::to_string(first) + " was asked for and the "
+               "file has " + std::to_string(total);
+
+    last = std::min(last, total);
+
+    const std::size_t from = starts[first - 1];
+
+    std::size_t to = first - 1;    // how many lines are shown up to
+
+    while(to < last && starts[to + 1] - from <= cap) to++;
+
+    const std::string of = " of " + std::to_string(total);
+    const std::string next = "; to go on, ask again with first = ";
+
+    // Not one of them fits.
+    if(to < first) {
+        const std::string line = text.substr(from, starts[first] - from);
+
+        const std::size_t keep = whole_characters(line, cap);
+
+        return line.substr(0, keep) + "\n[truncated: line " +
+               std::to_string(first) + of + " is " + std::to_string(line.size()) +
+               " bytes, showing " + std::to_string(keep) +
+               (first < last ? next + std::to_string(first + 1) : std::string()) + "]";
+    }
+
+    std::string out = text.substr(from, starts[to] - from);
+
+    if(out.back() != '\n') out += "\n";
+
+    const std::string shown = "lines " + std::to_string(first) + " to " +
+                              std::to_string(to) + of;
+
+    return out + (to < last ? "[truncated: " + shown + next + std::to_string(to + 1)
+                            : "[" + shown) + "]";
+}
+
+/** What a search found, as many whole matches as `cap` holds. */
+std::string matches_of(const std::string& found, std::size_t cap) {
+    if(found.size() <= cap) return found;
+
+    const std::size_t nl = found.rfind('\n', cap - 1);
+
+    const std::string shown =
+        nl == std::string::npos ? found.substr(0, whole_characters(found, cap)) + "\n"
+                                : found.substr(0, nl + 1);
+
+    return shown + "[truncated: " +
+           std::to_string(std::count(shown.begin(), shown.end(), '\n')) + " of " +
+           std::to_string(std::count(found.begin(), found.end(), '\n')) +
+           " matches; a longer string finds fewer]";
+}
+
+/**
+ * git, run in `root` with `args`.
+ *
+ * **With `core.fsmonitor` off, every time.** It names a program that git runs
+ * whenever it reads the index, which `check-ignore` does as much as `grep`,
+ * and it is read from the project's own config: somebody else's choice of
+ * program, if somebody else's hands made the directory.
+ */
+std::vector<std::string> git_in(const std::string& root,
+                                const std::vector<std::string>& args)
+{
+    std::vector<std::string> out{ "git", "--no-pager", "--no-optional-locks",
+                                  "-c", "core.fsmonitor=false", "-C", root };
+
+    out.insert(out.end(), args.begin(), args.end());
+
+    return out;
+}
+
+/**
+ * Whether `root` is part of a project git keeps, so that git knows which of
+ * its files are the project's (#510). Not when git ignores `root` itself:
+ * it would then say that nothing in it matches, whatever was there.
+ */
+bool kept_by_git(const std::string& root) {
+    std::string out, err;
+
+    try {
+        if(sys::run(git_in(root, { "rev-parse", "--is-inside-work-tree" }), out, err) != 0 ||
+           out.compare(0, 4, "true") != 0)
+            return false;
+
+        return sys::run(git_in(root, { "check-ignore", "-q", root }), out, err) == 1;
+    }
+    catch(std::exception&) { return false; }
+}
+
 /** `text`, cut to `cap` and saying so when it was. */
 std::string capped(const std::string& text, std::size_t cap) {
     if(text.size() <= cap) return text;
@@ -665,9 +816,11 @@ std::string capped(const std::string& text, std::size_t cap) {
     // Said in the result rather than left to be noticed. A model shown a
     // silently shortened file believes it read the whole thing, which is a
     // worse answer than a refusal.
-    return text.substr(0, cap) + "\n[truncated: " +
+    const std::size_t keep = whole_characters(text, cap);
+
+    return text.substr(0, keep) + "\n[truncated: " +
            std::to_string(text.size()) + " bytes, showing " +
-           std::to_string(cap) + "]";
+           std::to_string(keep) + "]";
 }
 
 }
@@ -801,16 +954,27 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
 
         t.name = "read_file";
         t.description = "Read a file from the project, by a path relative to "
-                        "the project root.";
+                        "the project root. The whole of it, or with first and "
+                        "last only those lines; a file too long for one answer "
+                        "says which lines it showed.";
         t.parameters =
             R"({"type":"object","properties":{"path":{"type":"string",)"
-            R"("description":"path relative to the project root"}},)"
+            R"("description":"path relative to the project root"},)"
+            R"("first":{"type":"integer","description":"first line to read, from 1"},)"
+            R"("last":{"type":"integer","description":"last line to read"}},)"
             R"("required":["path"]})";
 
         t.run = [root, cap](const std::string& args) -> std::string {
             const std::string name = argument(args, "path");
 
             if(name.empty()) return "error: no path given";
+
+            const std::size_t none = std::string::npos;
+
+            std::size_t first = none, last = none;
+
+            if(!line_asked(args, "first", first) || !line_asked(args, "last", last))
+                return "error: first and last are line numbers, from 1";
 
             const std::string at = under(root, name);
 
@@ -829,7 +993,8 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
 
             buf << in.rdbuf();
 
-            return capped(buf.str(), cap);
+            return lines_of(buf.str(), first == none ? 1 : first, last,
+                            first != none || last != none, cap);
         };
 
         out.push_back(t);
@@ -839,8 +1004,8 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
         tool t;
 
         t.name = "search";
-        t.description = "Find a string in the project's files. Answers with "
-                        "path:line:text for each match.";
+        t.description = "Find a string in the project's files, leaving out what "
+                        "git ignores. Answers with path:line:text for each match.";
         t.parameters =
             R"({"type":"object","properties":{"text":{"type":"string",)"
             R"("description":"the string to look for"}},"required":["text"]})";
@@ -866,8 +1031,23 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
             //
             // `--` as well, so a pattern starting with a dash is a pattern
             // rather than a flag, and through sys::run rather than a shell.
-            std::vector<std::string> argv{ "grep", "-rnIF", "--", want,
-                                           std::string(rootbuf) };
+            std::vector<std::string> argv{ "grep", "-rnIF", "--exclude-dir=.git",
+                                           "--", want, std::string(rootbuf) };
+
+            // **git's own grep where there is git** (#510), because the
+            // other reads .git and every build directory, and what they hold
+            // crowded the source out of the result: of 39K found for one
+            // word, none was from the source. `--untracked` is the file made
+            // a minute ago. Like the other it does not follow a symlink.
+            //
+            // The settings are the ones that would change what it prints,
+            // since those are the user's and may be anything.
+            if(kept_by_git(rootbuf))
+                argv = git_in(rootbuf, { "-c", "core.quotePath=false",
+                                         "-c", "grep.fullName=false",
+                                         "grep", "-nIF", "--untracked", "--no-color",
+                                         "--no-column", "--no-recurse-submodules",
+                                         "-e", want, "--", "." });
 
             std::string got, err;
 
@@ -901,7 +1081,7 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                 shown += line + "\n";
             }
 
-            return capped(shown, cap);
+            return matches_of(shown, cap);
         };
 
         out.push_back(t);

@@ -416,9 +416,12 @@ conversation converse(std::vector<ai::message> turns,
  *
  * - **`read_file`** returns a file's contents. #269 answered which files fit;
  *   this answers which are *relevant*, which it could not ask before -- a
- *   model needing a header it was not handed had no way to say so.
+ *   model needing a header it was not handed had no way to say so. With
+ *   `first` and `last`, only those lines, which is how a file longer than
+ *   `cap` is read to its end (#510).
  * - **`search`** finds a string in the tree, and answers the same question one
- *   step earlier: which files are worth reading at all.
+ *   step earlier: which files are worth reading at all. In a git work tree
+ *   that is what git does not ignore, and elsewhere everything but `.git`.
  * - **`build`** runs the command named in `build`, and **is not registered at
  *   all when that is empty**. A jcode given no `--build` cannot run anything.
  *

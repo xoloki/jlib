@@ -47,6 +47,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.instructions = o.instructions;
     j.instructions_named = o.instructions_named;
     j.key = o.key;
+    j.headers = o.headers;
 
     // **`/mode build on` with no --build has nothing to turn on.** The build
     // tool is registered only when a command was named (see jcode::toolbox),
@@ -234,11 +235,9 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
         if(!conn) conn.reset(new http::connection(base, net));
 
-        util::http::fields send;
+        util::http::fields send = sent_with(j.key, j.headers);
 
         send.add("Content-Type", "application/json");
-
-        if(!j.key.empty()) send.add("Authorization", "Bearer " + j.key);
 
         oa::answer a;
 
@@ -569,9 +568,30 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     }
 }
 
-void list_models(sys::relay<event>& r, const std::string& url,
-                 const std::string& key, double timeout)
-{
+namespace {
+
+/**
+ * What a server said was wrong, as one line of no more than `most` bytes: it
+ * is a stranger's text, on a line of its own in the transcript.
+ */
+std::string one_line(const std::string& said, std::size_t most) {
+    std::string out;
+
+    for(const unsigned char c : said) {
+        if(c >= ' ' && c != 0x7f) out += char(c);
+        else if(!out.empty() && out.back() != ' ') out += ' ';
+    }
+
+    if(out.size() <= most) return out;
+
+    while(most && ((unsigned char)out[most] & 0xc0) == 0x80) most--;
+
+    return out.substr(0, most) + "...";
+}
+
+}
+
+void list_models(sys::relay<event>& r, const listing_request& ask, double timeout) {
     event e;
 
     e.n = news::models;
@@ -581,16 +601,19 @@ void list_models(sys::relay<event>& r, const std::string& url,
 
         net.timeout = timeout;
 
-        util::http::fields send;
+        const util::http::Response res = http::get(util::URL(ask.url), ask.send, net);
 
-        if(!key.empty()) send.add("Authorization", "Bearer " + key);
+        if(!res.ok()) {
+            oa::failure f;
 
-        const util::http::Response res =
-            http::get(util::URL(url + "/models"), send, net);
-
-        if(!res.ok())
             e.text = "the server answered " + std::to_string(res.status()) +
                      " " + res.reason();
+
+            // The status alone is what this said until #521, and the reason
+            // was in the body all along.
+            if(oa::failure::parse(res.body(), f) && !f.message.empty())
+                e.text += ": " + one_line(f.message, 300);
+        }
         else
             e.offered = oa::listing::parse(res.body());
     }

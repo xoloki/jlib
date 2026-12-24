@@ -135,7 +135,11 @@ ui::ui(bool colour, bool mouse) : m_mouse(mouse) {
         init_pair(you_tone, short(COLOR_RED + bright), -1);
         init_pair(tool_tone, short(COLOR_MAGENTA + bright), -1);
         init_pair(build_tone, short(COLOR_GREEN + bright), -1);
-        init_pair(code_tone, short(COLOR_CYAN + bright), -1);
+
+        // Yellow only where it is the bright one: with eight colours it is
+        // what notes are.
+        init_pair(code_tone, short(bright ? COLOR_YELLOW + bright : COLOR_CYAN), -1);
+
         init_pair(ask_tone, short(COLOR_YELLOW + bright), -1);
 
         // Orange is only among the 256, where a theme has no say in it.

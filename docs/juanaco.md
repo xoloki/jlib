@@ -55,7 +55,7 @@ Lines break between words (#502), and the spaces at a break are dropped. A word 
 
 Each transcript entry carries a tag: `>` for what you typed, nothing for the model, `::` for a tool call, `|` for build output, `**` for an edit, `--` for juanaco talking about itself. Each has a colour as well (#507), bold red, magenta, green, bold green and grey in that order, with the model's own words in the terminal's colour. The colour repeats what the tag says and never replaces it. It was lost when the pad went (below), and came back when a line of the transcript became text and a look for each byte of it.
 
-The colours are the bright half of the terminal's own palette where it has sixteen or more (#517), so a theme still decides what each looks like, and the plain ones where it has eight. Notes are grey because they are most of the screen and say the least; with eight colours there is no grey, and they are yellow. A prompt is the same bold, bright red in the transcript as on the top line (#527), so one that is scrolled up to is seen to be about to take its place there. A write question is bold yellow, the one line that waits for somebody.
+The colours are the bright half of the terminal's own palette where it has sixteen or more (#517), so a theme still decides what each looks like, and the plain ones where it has eight. Notes are grey because they are most of the screen and say the least; with eight colours there is no grey, and they are yellow. A prompt is the same bold, bright red in the transcript as on the top line (#527), so one that is scrolled up to is seen to be about to take its place there. A write question is bold yellow, the one line that waits for somebody. Code in a reply is bright yellow, not bold, and cyan where there are only eight colours, since notes have the yellow there.
 
 **The top line is the prompt's alone**, and what it is asked with is at the bottom right. At the end it is the latest one, and scrolled back it is the one that the top row of the view answers (#527), so that somebody reading back can see what was asked. Above the first prompt it is empty, since nothing had been asked. It has the `> ` a prompt has everywhere else; what `--task` says is a title, which has none and stays. When the bottom line cannot hold everything, the rounds and attempts go first, being what `/mode` says, then the edit format, then the model. The counts and the state are never what goes.
 
@@ -238,6 +238,7 @@ loop = on
 | `mouse` | `--mouse`, `--no-mouse` | on: the wheel scrolls the transcript |
 | `instructions` | `--instructions` | `AGENTS.md`, else `CLAUDE.md`; empty for none |
 | `key-command` | `--key-command` | none: no `Authorization` is sent |
+| `header` | `--header` | none; `Name: value`, once for each field |
 
 **A setting's name is its flag's, without the dashes**, so one table documents both, and one function applies both: a flag is turned into the setting of the same name and applied after the file. That is also why `--context 16k` is refused now. It went through `atoll` before and became 16, which is a working context of sixteen tokens and no error.
 
@@ -249,7 +250,7 @@ loop = on
 
 **What is not a setting:** `--root`, because it picks the sections, `--resume` and `--sessions`, and `--task` and the file names, because they are what this one session is about.
 
-**Wrong is said before curses starts**, for the reason a usage error is: once curses has the screen, a message is painted over and lost when it gives the screen back. A name that is not a setting, a value that does not parse, a section that does not close, and a line that is not `name = value` are each refused with the file and line, and juanaco exits 1. A misspelt setting silently ignored is the usual way a config file fails, and here it cannot. A missing file is not an error, because most people never write one; a file that is there and cannot be read is.
+**Wrong is said before curses starts**, for the reason a usage error is: once curses has the screen, a message is painted over and lost when it gives the screen back. A name that is not a setting, a value that does not parse, no rounds or no attempts (#511), a section that does not close, and a line that is not `name = value` are each refused with the file and line, and juanaco exits 1. A misspelt setting silently ignored is the usual way a config file fails, and here it cannot. A missing file is not an error, because most people never write one; a file that is there and cannot be read is.
 
 **Only a whole line is a comment.** A `#` after a value is part of it, because a build command can contain one.
 
@@ -321,8 +322,10 @@ key-command = security find-generic-password -a me -s anthropic-api-key -w
 **What the compatibility layer does not give juanaco**, from its own documentation:
 
 - **No prefill progress**, which is jserve's (#451). The status line says `waiting`, which is true.
-- **A model list that is not jserve's.** It may carry no `context_length`, or may not answer a bearer key at all. juanaco says "could not list the models" and shows the ceiling as `?` rather than guessing, so set `context` in the section.
-- **A key scoped to an organisation needs an `anthropic-workspace-id` header.** juanaco sends no arbitrary headers yet.
+- **A model list that is not jserve's.** It is Anthropic's own API at the path OpenAI's has, so to `api.anthropic.com` juanaco sends `anthropic-version`, asks for every model at once, since a page is twenty, and reads `max_input_tokens` as the context (#521). Another server's may carry neither that nor `context_length`; the ceiling is then `?` and not a guess, so set `context` in the section. A listing that is refused is said with the server's own reason, on one line.
+- **A key that can act in several workspaces needs an `anthropic-workspace-id` header**: `header = anthropic-workspace-id: wrkspc_...`.
+
+**`header` adds a field to every request** (#521), and can be given as often as there are fields. One of the same name replaces the one before, so a section replaces the top's and a flag the file's. It refuses a line break, which would be another field, what juanaco sends itself, such as `Host` and `Content-Length`, and what is a secret, such as `Authorization` and `x-api-key`: those are `key-command`'s, for the reasons above.
 - **A `temperature` below 1 is a 400 on recent Claude models.** juanaco sends none unless asked, so nothing changes.
 
 **The first two live runs found three gaps jserve could never show** (#499). Both are fixed, and the scripted endpoint in `make check` now behaves as Anthropic's does, so the next gap of this kind fails a test instead of a paid request.

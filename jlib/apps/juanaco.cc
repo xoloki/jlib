@@ -270,6 +270,8 @@ void usage(std::ostream& o, const char* me) {
       << "                  a program that prints the endpoint's key, run\n"
       << "                  once with no shell; sent only over https or to\n"
       << "                  this machine, and never shown\n"
+      << "  --header 'N: V' a header field for every request; as often as\n"
+      << "                  there are fields, and not for a key\n"
       << "  --instructions F\n"
       << "                  the project's instructions, under --root;\n"
       << "                  without it AGENTS.md, else CLAUDE.md, and\n"
@@ -311,7 +313,7 @@ int main(int argc, char** argv) {
 
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
-        "rounds", "attempts", "instructions", "key-command", 0
+        "rounds", "attempts", "instructions", "key-command", "header", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a
@@ -445,8 +447,11 @@ int main(int argc, char** argv) {
 
         all.push_back({ "format", was.format, where });
         all.push_back({ "loop", was.loop ? "on" : "off", where });
-        all.push_back({ "rounds", std::to_string(was.rounds), where });
-        all.push_back({ "attempts", std::to_string(was.attempts), where });
+
+        // One saved with none, which was accepted until #511, has the default
+        // and not a refusal to open it.
+        if(was.rounds) all.push_back({ "rounds", std::to_string(was.rounds), where });
+        if(was.attempts) all.push_back({ "attempts", std::to_string(was.attempts), where });
 
         // Only for the endpoint it was chosen from: a model's name means
         // nothing to another server, or something else.
@@ -598,11 +603,9 @@ int main(int argc, char** argv) {
     std::unique_ptr<sys::relay<event> > probe(new sys::relay<event>());
 
     {
-        const std::string url = o.url, key = o.key;
+        const listing_request ask = ask_for_models(o.url, o.key, o.headers);
 
-        probe->start([url, key](sys::relay<event>& r) {
-            list_models(r, url, key, 5.0);
-        });
+        probe->start([ask](sys::relay<event>& r) { list_models(r, ask, 5.0); });
     }
 
     // When the request in flight went out, for the status line's clock.
@@ -652,11 +655,9 @@ int main(int argc, char** argv) {
 
             probe.reset(new sys::relay<event>());
 
-            const std::string url = o.url, key = o.key;
+            const listing_request ask = ask_for_models(o.url, o.key, o.headers);
 
-            probe->start([url, key](sys::relay<event>& r) {
-                list_models(r, url, key, 5.0);
-            });
+            probe->start([ask](sys::relay<event>& r) { list_models(r, ask, 5.0); });
         }
 
         // **Drained before a key is read, not after.** What the worker said

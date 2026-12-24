@@ -656,6 +656,23 @@ int main() {
 
         std::remove(config.c_str());
 
+        {
+            std::ofstream c(config);
+
+            c << "rounds = 0\n";
+        }
+
+        refused({}, "config:1: rounds is at least 1", "  no rounds is refused (#511)");
+
+        std::remove(config.c_str());
+
+        refused({ "--attempts", "0" }, "--attempts: attempts is at least 1",
+                "  and no attempts, from a flag");
+
+        refused({ "--header", "Authorization: Bearer hunter2" },
+                "--header: header does not take Authorization",
+                "  and a key given as a header (#521)");
+
         refused({ "--context", "16k" }, "--context: context is a number of tokens, not '16k'",
                 "  and so is a flag that does not parse, which was atoll's 16");
 
@@ -1974,7 +1991,7 @@ int main() {
             ok("notes are grey", v.style("-- asking http") == "38;5;245", v.style("-- asking http"));
 
             ok("  and the rest the bright ones",
-               v.style("snippet") == "96", v.style("snippet"));
+               v.style("snippet") == "93", v.style("snippet"));
 
             ok("a write question stands out", v.row(PROMPT_ROW).find("? ") == 0 &&
                v.style("? ") == "bold 93", v.row(PROMPT_ROW) + " " + v.style("? "));
@@ -2187,6 +2204,127 @@ int main() {
     }
 
     {
+        std::cout << "\nlimits of none (#511), and header (#521):\n";
+
+        tests::tree tr;
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--yes",
+                                              "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        // A command, and whether what it is to say came.
+        const auto says = [](tests::pty& p, const std::string& command, const std::string& want) {
+            p.send(command + "\r");
+
+            return until(p, [&want](const tests::vt& v) { return v.shows(want); }, 5.0);
+        };
+
+        const auto ask = [&](tests::pty& p, const std::string& prompt) {
+            const int n = sc.requests + 1;
+
+            p.send(prompt + "\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+        };
+
+        const auto quit = [](tests::pty& p) {
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        };
+
+        sc.content = "Nothing.";
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--rounds", "5" });
+
+            ok("/mode rounds 0 is refused", says(*p, "/mode rounds 0", "-- rounds is at least 1"),
+               shown(*p).dump());
+
+            ok("  and lots, which was none",
+               says(*p, "/mode attempts lots", "-- attempts is a whole number, not 'lots'"),
+               shown(*p).dump());
+
+            ok("  and both are as they were", says(*p, "/mode", "rounds 5, attempts 3"),
+               shown(*p).dump());
+
+            ok("  while a number is taken", says(*p, "/mode attempts 2", "-- attempts 2"),
+               shown(*p).dump());
+
+            ask(*p, "once with no rounds");
+            quit(*p);
+
+            // A session from when none was accepted.
+            std::string out, err;
+
+            sys::run({ "sh", "-c",
+                       "for f in $(grep -rl 'once with no rounds' \"$0\"); do "
+                       "sed -E 's/\"rounds\": *5/\"rounds\":0/' \"$f\" > \"$f.x\" && "
+                       "grep -c '\"rounds\":0' \"$f.x\" && mv \"$f.x\" \"$f\"; done",
+                       home.path + "/data" }, out, err);
+
+            ok("a session saved with none", out == "1\n", out + err);
+
+            p = start({ "--resume" });
+
+            ok("  opens, with the default", says(*p, "/mode", "rounds 8, attempts 2"), shown(*p).dump());
+
+            quit(*p);
+        }
+
+        sc.models_need = "x-version";
+
+        {
+            std::unique_ptr<tests::pty> p = start({});
+
+            // On one line, the break a space and the escape gone.
+            ok("a listing that is refused says why, in the server's words",
+               until(*p, [](const tests::vt& v) {
+                   return v.shows("could not list the models: the server answered 400 Bad Request: "
+                                  "x-version: header [31mis required");
+               }, 10.0), shown(*p).dump());
+
+            quit(*p);
+        }
+
+        {
+            std::ofstream(config) << "header = X-Version: 1\nheader = X-Other: 2\n";
+
+            std::unique_ptr<tests::pty> p = start({ "--header", "x-version: 3" });
+
+            ok("with the header it wants there is a list, and so a ceiling",
+               until(*p, [](const tests::vt& v) {
+                   return v.row(STATUS_ROW).find("ctx 0/4096") != std::string::npos;
+               }, 10.0), shown(*p).dump());
+
+            ok("  the flag's and not the config's", sc.models_sent == "3", sc.models_sent);
+
+            sc.last_sent.clear();
+
+            ask(*p, "anything");
+
+            ok("  and a completion carries it as well", sc.last_sent == "3", sc.last_sent);
+
+            quit(*p);
+
+            std::remove(config.c_str());
+        }
+
+        sc.models_need.clear();
+    }
+
+    {
         // **A reply laid out, and the prompt it answers over it** (#527). What
         // is a table and how it is drawn is app_markup_test's; this is that
         // it is drawn to the screen's width, arrives, and is scrolled over.
@@ -2270,7 +2408,7 @@ int main() {
 
             ok("  its header bold, its lines faint and its code a colour",
                v.style("Contents") == "bold" && v.style("--+-") == "38;5;245" &&
-                   v.style("yes") == "96",
+                   v.style("yes") == "93",
                v.style("Contents") + ", " + v.style("--+-") + ", " + v.style("yes"));
 
             const int h = v.find("Files");
