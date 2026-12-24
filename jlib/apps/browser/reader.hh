@@ -66,12 +66,13 @@ public:
         std::string text;
         unsigned looks = 0;     ///< util::page::look
         bool link = false;
+        bool field = false;     ///< it is something to be filled in, or pressed
         bool fold = false;      ///< it stands for something folded, or opens it
         bool chosen = false;
         bool found = false;     ///< what was searched for
 
         bool like(const span& o) const {
-            return looks == o.looks && link == o.link && fold == o.fold && chosen == o.chosen &&
+            return looks == o.looks && link == o.link && field == o.field && fold == o.fold && chosen == o.chosen &&
                 found == o.found;
         }
     };
@@ -116,7 +117,7 @@ public:
     place where() const;
     void go(const place& to);
 
-    // -- Links, and folds, which are chosen the same way
+    // -- Links, folds and fields, which are chosen the same way
 
     /**
      * Choose the next, or the one before: from the one that is chosen, or if
@@ -134,6 +135,24 @@ public:
 
     /** Where the link that is chosen goes, or empty. */
     std::string link() const;
+
+    /** The field that is chosen, in fields(), or -1. */
+    int field() const { return m_chosen < 0 ? -1 : m_spots[std::size_t(m_chosen)].field; }
+
+    /** The page's fields, as they have been filled in. */
+    const std::vector<util::page::field>& fields() const { return m_fields; }
+
+    /** The page's own search box, whether or not it can be seen, or -1. */
+    int search() const;
+
+    /** Fill one in: change it, and the page has it as it is then. */
+    void fill(int which, const util::page::field& with);
+
+    /** Press a radio button, which is to let go of the others of its name. */
+    void press(int which);
+
+    /** As the page had them, all those of a form. */
+    void reset(int form);
 
     /** Open the fold that is chosen, or close it. @return false if none is */
     bool unfold();
@@ -201,6 +220,7 @@ private:
     /** A link or a fold, which may go on for several rows. */
     struct spot {
         int link = -1;
+        int field = -1;
         int fold = -1;
         bool box = false;
         std::size_t block = 0;
@@ -257,9 +277,12 @@ private:
     std::vector<std::size_t> m_which;
     std::vector<int> m_which_fold;
 
+    std::vector<util::page::field> m_fields;
+
     std::vector<char> m_folds;                  ///< by region: whether it can be
     std::vector<char> m_open;                   ///< and whether it is open
     std::vector<std::size_t> m_inside;          ///< and how many links it has
+    std::vector<char> m_searches;               ///< and whether there is a search box in it
 
     std::vector<row_of> m_rows;
     std::vector<part> m_order;                  ///< as they are read

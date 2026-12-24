@@ -27,6 +27,7 @@ The title is at the top, and the bottom line says where the page is from, or whe
 | `r` | fetch the page again |
 | Escape | stop waiting for one |
 | `/`, `n`, `N` | look for some words, the next, the one before |
+| `s` | search the site, if the page has a search box |
 | `c` | the contents: the page's headings, beside it if there is room |
 | `z` | open all the menus, or close them |
 | `>`, `<` | along, for code that is wider than the screen |
@@ -35,6 +36,10 @@ The title is at the top, and the bottom line says where the page is from, or whe
 **Menus are folded.** A page's menus, its header and its footer are the same on every page of a site, and come before what you came to read. Each is one row, `▸ Header (5 links)`, until you choose it and press Enter. Looking for words does not look in what is folded.
 
 **Back is where you were**, and asks the site for nothing. The last twenty pages either way are kept.
+
+**Forms can be filled in.** Tab stops at a field as it does at a link, and Enter types into it on the bottom line, ticks it, chooses from it, or presses it. A form with one field to type in is sent by Enter, and any other by its button; the bottom line says where a button sends to, and says so if that is not encrypted. `s` goes straight to a page's search box, which is often in a header that is folded away.
+
+A password is stars, and nothing typed into a page is kept to be brought back with Up. The answer to a form that was sent with POST is not asked for again, by `r` or by going back to it, since that would send it again.
 
 **What a page has beside its text is beside it**, Wikipedia's box of facts say, in a terminal that is wide enough: about 80 columns, and more with the contents open. Tab goes through the links of the text and then those of the box.
 
@@ -92,4 +97,4 @@ Of forty well-known sites tried in December 2026, thirty-two could be read, four
 
 ## What it does not do yet
 
-There are no cookies, so a site that needs them does not work. There are no forms: a search box is shown and cannot be typed in. A box beside the text is as far as layout goes: a page in columns is read one column after another. There are no pictures; a picture's description is printed in its place. Stylesheets are fetched one after another, which on a page with forty takes a few seconds, and `--no-styles` is the way round that.
+There are no cookies, so a site that needs them does not work. That is most of what has a password, for now. Forms cannot send files, and a button that is for a script does nothing. A box beside the text is as far as layout goes: a page in columns is read one column after another. There are no pictures; a picture's description is printed in its place. Stylesheets are fetched one after another, which on a page with forty takes a few seconds, and `--no-styles` is the way round that.

@@ -44,8 +44,8 @@ or `cuda`.
 
 - `jlib-mail` — the flagship: a command-line mail client over `net` + `crypt`.
 - `jynx` — a web browser for the terminal, over `net::web` and `util::page`
-  (#398), which with `--dump` or into a pipe prints one page. No scripts, no
-  cookies and no forms; it says so when a page is empty without its scripts,
+  (#398), which with `--dump` or into a pipe prints one page. No scripts and
+  no cookies; it says so when a page is empty without its scripts,
   and when a site refused. `browser/reader` is what is on each row, which link
   is chosen and what is folded, and has no terminal in it, so it is tested by
   itself; `browser/browse` is the keys and the history.

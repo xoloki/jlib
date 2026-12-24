@@ -146,6 +146,19 @@ struct page {
 page read(const std::string& url, const options& o = options());
 
 /**
+ * Send a form to a page, with POST, and read what comes back: see
+ * util::page::submit().
+ *
+ * Once, and to where it was meant for. A redirect after it is followed with a
+ * GET, as a browser does; but for one that says to send it all again, which is
+ * done for the same site and for no other. And if the connection fails there is
+ * no telling whether it arrived, so it is not sent a second time.
+ *
+ * @param body application/x-www-form-urlencoded
+ */
+page send(const std::string& url, const std::string& body, const options& o = options());
+
+/**
  * Read a page that is here already, a file.
  *
  * Where it leads is not held to anything but `options::allow`, because nothing

@@ -88,8 +88,9 @@ struct piece {
     std::string text;
     unsigned looks = PLAIN;
     int link = -1;              ///< in content::links, or -1
+    int field = -1;             ///< in content::fields, or -1: what shown() says of it
 
-    bool like(const piece& o) const { return looks == o.looks && link == o.link; }
+    bool like(const piece& o) const { return looks == o.looks && link == o.link && field == o.field; }
 };
 
 typedef std::vector<piece> pieces;
@@ -162,6 +163,46 @@ struct block {
     std::vector<std::string> names;
 };
 
+/** Something to be filled in, or pressed: a control of a form. */
+struct field {
+    enum class kind {
+        text,                   ///< a line of it: a name, a number, a date
+        password, lines, hidden, checkbox, radio, choice, submit, image,
+        reset, button, file
+    };
+
+    struct option {
+        std::string value;
+        std::string text;
+        bool on = false;
+        bool disabled = false;
+    };
+
+    kind type = kind::text;
+    int form = -1;              ///< in content::forms, or -1
+
+    std::string name;
+    std::string value;          ///< to be sent, and so just as the page has it
+    std::string label;          ///< what the page calls it, or what it is for
+    std::string hint;           ///< what is in it until something is
+
+    bool search = false;        ///< it is to look for something on the site
+    bool on = false;            ///< a checkbox's, or a radio button's
+    bool several = false;       ///< of a choice's: whether they may be on at once
+    bool disabled = false;
+    std::vector<option> options;
+
+    /** A button's own, instead of its form's. */
+    std::string action;
+    std::string method;
+};
+
+struct form {
+    std::string action;         ///< a whole URL
+    std::string method;         ///< "get" or "post", or what else the page says
+    std::string encoding;       ///< `enctype`, if the page says
+};
+
 struct content {
     std::string where;                  ///< options::base, as it was given
     std::string title;
@@ -172,6 +213,13 @@ struct content {
     std::vector<region> regions;
     std::vector<box> boxes;
     std::vector<std::string> links;     ///< whole ones, each once
+
+    /**
+     * Every control there is, in the page's order. Those that are not shown as
+     * well, since a browser sends them.
+     */
+    std::vector<field> fields;
+    std::vector<form> forms;
 };
 
 struct options {
@@ -193,6 +241,30 @@ content read(const html::document& page, const css::computed& styles,
  * code, in which nothing is anything but what it says.
  */
 content plain(const std::string& text, const std::string& language = "");
+
+/** What a field looks like in the text: `[red ▾]`, `[x]`. */
+std::string shown(const field& f);
+
+/** What sending a form comes to. */
+struct submission {
+    std::string url;
+    bool post = false;
+    std::string body;           ///< application/x-www-form-urlencoded, of a POST
+    std::string problem;        ///< why it cannot be sent, or empty
+};
+
+/**
+ * Send a form: 4.10.22.3 of the HTML standard, up to where something would go
+ * over a wire.
+ *
+ * jlib: always in UTF-8, whatever the page was in or says that it accepts. And
+ * no files, nor `multipart/form-data`, which is a problem and says so.
+ *
+ * @param fields  the page's, as they have been filled in
+ * @param form    which one, in content::forms
+ * @param pressed the button that was, in content::fields, or -1
+ */
+submission submit(const content& c, const std::vector<field>& fields, int form, int pressed = -1);
 
 /** One line, no wider than was asked, unless it is of code. */
 struct line {

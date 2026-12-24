@@ -57,6 +57,9 @@ bool blank(const page::pieces& all) {
     });
 }
 
+/** Whether there is something to be done with it. */
+bool acts(const page::piece& p) { return p.link >= 0 || p.field >= 0; }
+
 /** The left side of a line in a quotation, or in a list. */
 bool margin(const std::string& s) {
     for(std::size_t at = 0; at < s.size(); ) {
@@ -86,6 +89,8 @@ std::string name_of(const page::region& r) {
 }
 
 reader::reader(std::shared_ptr<const page::content> page_) : m_page(std::move(page_)) {
+    m_fields = m_page->fields;
+
     which_fold();
 
     for(std::size_t i = 0; i < m_page->blocks.size(); i++) {
@@ -109,6 +114,7 @@ void reader::which_fold() {
     m_folds.assign(all.size(), 0);
     m_open.assign(all.size(), 0);
     m_inside.assign(all.size(), 0);
+    m_searches.assign(all.size(), 0);
 
     std::vector<std::size_t> blocks(all.size()), bytes(all.size());
     std::vector<char> titled(all.size());
@@ -127,6 +133,7 @@ void reader::which_fold() {
             for(const page::piece& p : text) {
                 bytes[r] += p.text.size();
                 if(p.link >= 0 && p.link != before) m_inside[r]++;
+                if(p.field >= 0 && m_page->fields[std::size_t(p.field)].search) m_searches[r] = 1;
                 before = p.link;
             }
         };
@@ -149,6 +156,7 @@ void reader::which_fold() {
         bytes[in] += bytes[r];
         titled[in] |= titled[r];
         m_inside[in] += m_inside[r];
+        m_searches[in] |= m_searches[r];
     }
 
     // In one that folds, or not, whichever it is itself in.
@@ -191,7 +199,7 @@ template<typename F> void reader::keeping_place(F change) {
 
     // Which of its block's it is, there being no other way to say it that is
     // the same at another width.
-    int link = -1, fold = -1;
+    int link = -1, fold = -1, field = -1;
     std::size_t block = 0, nth = 0;
 
     if(m_chosen >= 0) {
@@ -199,6 +207,7 @@ template<typename F> void reader::keeping_place(F change) {
 
         link = s.link;
         fold = s.fold;
+        field = s.field;
         block = s.block;
 
         for(int i = m_chosen; i-- > 0 && m_spots[std::size_t(i)].block == block; )
@@ -209,13 +218,13 @@ template<typename F> void reader::keeping_place(F change) {
 
     change();
 
-    for(std::size_t i = 0; i < m_spots.size() && (link >= 0 || fold >= 0); i++) {
+    for(std::size_t i = 0; i < m_spots.size() && (link >= 0 || fold >= 0 || field >= 0); i++) {
         const spot& s = m_spots[i];
 
         if(s.fold != fold || (fold < 0 && s.block != block)) continue;
         if(fold < 0 && nth-- > 0) continue;
 
-        if(s.link == link) m_chosen = int(i);
+        if(s.link == link && s.field == field) m_chosen = int(i);
         break;
     }
 
@@ -246,7 +255,25 @@ page::content reader::folded() {
     m_which.clear();
     m_which_fold.clear();
 
+    const auto filled = [this](page::pieces& all) {
+        for(page::piece& p : all) {
+            if(p.field < 0) continue;
+
+            const page::field& f = m_fields[std::size_t(p.field)];
+
+            // What is on a button is the page's, and may be several pieces.
+            if(f.type != page::field::kind::submit && f.type != page::field::kind::reset &&
+               f.type != page::field::kind::button && f.type != page::field::kind::image)
+                p.text = page::shown(f);
+        }
+    };
+
     const auto add = [&](page::block b, std::size_t which, int fold) {
+        if(!m_fields.empty()) {
+            filled(b.text);
+            for(auto& row : b.rows) for(page::cell& c : row) filled(c.text);
+        }
+
         // Folds are together, and apart from what is not one.
         if(!m_which.empty() && (fold >= 0 || m_which_fold.back() >= 0))
             b.apart = fold < 0 || m_which_fold.back() < 0;
@@ -265,7 +292,12 @@ page::content reader::folded() {
         b.text.push_back({ (is_open ? "▾ " : "▸ ") + name_of(all[std::size_t(r)]), page::PLAIN, -1 });
         b.box = m_page->blocks[which].box;
 
-        if(links && !is_open) b.text.back().text += " (" + std::to_string(links) + (links == 1 ? " link)" : " links)");
+        if(!is_open) {
+            std::string has = links ? std::to_string(links) + (links == 1 ? " link" : " links") : "";
+
+            if(m_searches[std::size_t(r)]) has += has.empty() ? "a search box" : " and a search box";
+            if(!has.empty()) b.text.back().text += " (" + has + ")";
+        }
 
         add(std::move(b), which, r);
     };
@@ -390,23 +422,24 @@ void reader::find_spots() {
         // A table's next row, unless it begins with the blank that is where the
         // cells before this one have ended.
         if(open && m_page->blocks[s.block].type == page::block::kind::table && first < last &&
-           row.text[first].link >= 0)
+           acts(row.text[first]))
             open = false;
 
         for(std::size_t i = first; i < last; i++) {
             const page::piece& p = row.text[i];
 
-            if(p.link < 0) {
+            if(!acts(p)) {
                 open = open && i == first && margin(p.text);
                 continue;
             }
 
-            if(open && m_spots.back().link == p.link) {
+            if(open && m_spots.back().link == p.link && m_spots.back().field == p.field) {
                 m_spots.back().last_row = at.row;
                 m_spots.back().last_piece = i;
             }
             else {
                 s.link = p.link;
+                s.field = p.field;
                 s.piece = s.last_piece = i;
                 m_spots.push_back(s);
             }
@@ -428,7 +461,7 @@ bool reader::in(const spot& s, std::size_t row, std::size_t piece) const {
     if(piece < first_of(p) || piece >= last_of(p) || fold_of(p) != s.fold) return false;
 
     return s.fold >= 0 ||
-        (m_rows[row].text[piece].link >= 0 && std::make_pair(row, piece) >= std::make_pair(s.row, s.piece) &&
+        (acts(m_rows[row].text[piece]) && std::make_pair(row, piece) >= std::make_pair(s.row, s.piece) &&
          std::make_pair(row, piece) <= std::make_pair(s.last_row, s.last_piece));
 }
 
@@ -460,6 +493,7 @@ std::vector<reader::span> reader::row(std::size_t at, bool* cut) const {
 
         like.looks = p.looks;
         like.link = p.link >= 0;
+        like.field = p.field >= 0;
         like.fold = (row.fold >= 0 && i >= row.first && i < row.last) ||
             (row.box_fold >= 0 && i >= row.box_first && i < row.box_last);
 
@@ -696,6 +730,36 @@ std::string reader::link() const {
     const int l = m_spots[std::size_t(m_chosen)].link;
 
     return l < 0 ? "" : m_page->links[std::size_t(l)];
+}
+
+int reader::search() const {
+    const auto i = std::find_if(m_fields.begin(), m_fields.end(), [](const page::field& f) { return f.search && !f.disabled; });
+
+    return i == m_fields.end() ? -1 : int(i - m_fields.begin());
+}
+
+void reader::fill(int which, const page::field& with) {
+    m_fields.at(std::size_t(which)) = with;
+
+    keeping_place([this] { lay_out(); });
+}
+
+void reader::press(int which) {
+    const page::field f = m_fields.at(std::size_t(which));
+
+    for(page::field& o : m_fields)
+        if(o.type == page::field::kind::radio && o.form == f.form && o.name == f.name && !f.name.empty()) o.on = false;
+
+    m_fields[std::size_t(which)].on = true;
+
+    keeping_place([this] { lay_out(); });
+}
+
+void reader::reset(int form) {
+    for(std::size_t i = 0; i < m_fields.size(); i++)
+        if(m_fields[i].form == form) m_fields[i] = m_page->fields[i];
+
+    keeping_place([this] { lay_out(); });
 }
 
 bool reader::unfold() {

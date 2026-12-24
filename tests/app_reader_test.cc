@@ -422,6 +422,48 @@ static void beside_the_text() {
     ok("the text is not under a heading of the box's", h.under() == 0, std::to_string(h.under()));
 }
 
+static void filling_in() {
+    std::cout << "\nfilling in:\n";
+
+    typedef page::field field;
+
+    reader r = of("<form action=/go><p>Name <input name=n value=x> <a href=/l>link</a><p><input type=checkbox name=c> yes"
+                  "<p><input type=radio name=r value=1 checked> one <input type=radio name=r value=2> two <input type=radio name=o checked> other"
+                  "<p><select name=s><option>red<option>blue</select><p><button>Send <b>it</b></button></form>", 60, 20);
+
+    std::string order;
+    while(r.next()) order += r.field() >= 0 ? std::to_string(r.field()) : r.link().substr(r.link().rfind('/'));
+    ok("they are chosen as links are, in order", order == "0/l123456", order);
+    ok("a button is one thing", screen(r).find("<[Send ><it><]>") != std::string::npos, screen(r));
+
+    field f = r.fields().at(0);
+    f.value = "a longer name";
+    r.fill(0, f);
+    ok("what is filled in is what is there", screen(r).find("Name [a longer name] link") != std::string::npos, screen(r));
+    ok("and what was chosen still is", r.field() == 6);
+
+    r.press(3);
+    ok("one radio button lets go of the others of its name", screen(r).find("( ) one (•) two (•) other") != std::string::npos, screen(r));
+
+    f = r.fields().at(5);
+    f.options[0].on = false;
+    f.options[1].on = true;
+    r.fill(5, f);
+    ok("a choice", screen(r).find("[blue ▾]") != std::string::npos);
+
+    r.reset(0);
+    ok("and as it was", screen(r).find("Name [x] link") != std::string::npos && screen(r).find("(•) one ( ) two") != std::string::npos &&
+       screen(r).find("[red ▾]") != std::string::npos, screen(r));
+
+    r.home();
+    ok("one can be pointed at", r.choose(0, 6) && r.field() == 0 && r.choose(0, 10) && r.link() == "https://x.org/l" && r.field() == -1);
+
+    reader s = of("<header><p>a<p>b<p><a href=/x>x</a><form><input type=search name=q></form></header><p>text");
+    ok("a search box is there though it is folded away", s.search() == 0 &&
+       all(s).find("▸ Header (1 link and a search box)") != std::string::npos, all(s));
+    ok("or there is none", of("<form><input name=n></form>").search() == -1);
+}
+
 static void anything_at_all() {
     std::cout << "\nanything at all:\n";
 
@@ -504,6 +546,7 @@ int main() {
     looking();
     wide_code();
     beside_the_text();
+    filling_in();
     anything_at_all();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
