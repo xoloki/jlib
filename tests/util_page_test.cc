@@ -103,6 +103,15 @@ static void paragraphs() {
     same("two boxes do not touch, and two words do", lines("<p><button>a</button><button>b</button>c<b>d</b>"),
          "[a] [b]cd\n");
     same("a button is one thing, whatever is in it", lines("<p><button> <div>a</div><div>b</div> </button>"), "[a b]\n");
+    same("a heading is one on a line with something else, which is not in it",
+         markdown("<div>a</div><div><h2 style=display:inline>One <i>two</i></h2><span><a href=/e>edit</a></span></div>b"),
+         "a\n\n## One *two* [edit](https://x.org/e)\n\nb\n");
+    ok("and says how much is the heading's", read("<div><h2 style=display:inline>One</h2><a href=/e>edit</a></div>")
+       .blocks.at(0).own == 3 && read("<h2>One</h2>").blocks.at(0).own == 0);
+    same("but not one that a paragraph begins with",
+         markdown("<div><h3 style=display:inline>Name.</h3> And what there is to be said about it, which is a good deal.</div>"),
+         "Name. And what there is to be said about it, which is a good deal.\n");
+    same("nor one in the middle", markdown("<div>a <h3 style=display:inline>b</h3></div>"), "a b\n");
     same("a paragraph of nothing is not one", lines("<p>a<p>&nbsp;<p> <br>&nbsp;<p>b"), "a\n\nb\n");
     same("an empty page", lines(""), "");
 }
@@ -221,6 +230,49 @@ static void only_the_main_part() {
     same("but not one of several", main("a<article>b</article><article>c</article>"), "a\nb\nc\n");
     same("nor one that is empty, or hidden", main("a<main> <img></main>"), "a\n");
     same("", main("a<main hidden>b</main>"), "a\n");
+}
+
+static void what_is_for_getting_about() {
+    std::cout << "\nwhat is for getting about:\n";
+
+    const page::content c = read(
+        "<header><p>logo<nav aria-label=' Site  menu '><p>one<p>two</nav></header>"
+        "<h2 id=t>On this <b>page</b></h2><div role=navigation aria-labelledby=t><p>three</div>"
+        "<main><header><p>not one</header><nav role=presentation><p>nor this</nav>"
+        "<article><footer><p>nor this</footer></article></main>"
+        "<aside><p>beside<header><p>not one</header></aside>"
+        "<div role=contentinfo><p>four</div><p>after");
+
+    typedef page::region::kind kind;
+
+    std::string got;
+
+    for(const page::block& b : c.blocks) {
+        std::string in;
+
+        for(int r = b.region; r >= 0; r = c.regions[std::size_t(r)].within) {
+            const page::region& g = c.regions[std::size_t(r)];
+
+            in += std::string(1, g.type == kind::navigation ? 'n' : g.type == kind::header ? 'h' :
+                              g.type == kind::footer ? 'f' : 'a') + (g.label.empty() ? "" : "(" + g.label + ")");
+        }
+
+        got += b.text[0].text + ":" + in + " ";
+    }
+
+    ok("each block knows which it is in, and that in which",
+       got == "logo:h one:n(Site menu)h two:n(Site menu)h On this : three:n(On this page) not one: nor this: "
+              "nor this: beside:a not one:a four:f after: ", got);
+
+    same("and it is all still there", lines("<nav><p>a</nav><p>b"), "a\n\nb\n");
+
+    page::options o;
+    o.main = true;
+
+    ok("the main part has no header but its own",
+       read("<body><main><header><p>a</header></main>", o).blocks.at(0).region == -1);
+    same("a menu's button is not a box to tick", lines("<p><input type=checkbox role=button>menu <input type=checkbox>"),
+         "menu [ ]\n");
 }
 
 static void as_markdown() {
@@ -419,6 +471,7 @@ int main() {
     what_is_not_text();
     links();
     only_the_main_part();
+    what_is_for_getting_about();
     as_markdown();
     a_part_at_a_time();
     a_strangers_words();

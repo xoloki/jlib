@@ -35,7 +35,7 @@ Some programs it builds:
 | `jchat` | talk to a GGUF model |
 | `jserve` | an OpenAI-compatible endpoint, which aider can drive |
 | `jhttpd` | a static web server with TLS and virtual hosts |
-| `jynx` | a page from the web, printed as text or Markdown |
+| `jynx` | a web browser for the terminal, which also prints a page as text or Markdown |
 | `jhardhyper` | 4-D hypercubes and tori as solid 3-D geometry |
 | `jcrypt` | a GPGME encrypt/decrypt filter |
 
@@ -52,7 +52,7 @@ What a header cannot hold is the shape that spans several of them, and that is i
 | [net.md](docs/net.md) | mail and HTTP clients, OAuth2, and the three habits layered by age |
 | [async.md](docs/async.md) | the reactor, the coroutine layer, and the two ways `sys::server` serves a connection |
 | [jhttpd.md](docs/jhttpd.md) | the HTTP server, and the daemon built on it |
-| [jynx.md](docs/jynx.md) | a web page as text: what is fetched, what it says when a site refuses, and what a page may not make it do |
+| [jynx.md](docs/jynx.md) | a web browser for the terminal: its keys, what it says when a site refuses, and what a page may not make it do |
 | [ai.md](docs/ai.md) | the transformer, the backend, and the network that trains from scratch |
 | [jserve.md](docs/jserve.md) | an OpenAI-compatible endpoint over a local model |
 | [jchat.md](docs/jchat.md) | talking to one from a terminal |

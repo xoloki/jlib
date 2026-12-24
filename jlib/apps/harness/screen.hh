@@ -22,13 +22,14 @@
 #define JLIB_APPS_HARNESS_SCREEN_HH
 
 /**
- * The terminal: everything that is drawn and every key that is read. curses is
- * included by screen.cc and by nothing else.
+ * What juanaco draws. The keys, and taking the terminal and giving it back, are
+ * terminal.hh's; curses is included by the two .cc files and by nothing else.
  */
 
 #include <jlib/apps/harness/input.hh>
 #include <jlib/apps/harness/markup.hh>
 #include <jlib/apps/harness/model.hh>
+#include <jlib/apps/harness/terminal.hh>
 
 #include <cstddef>
 #include <string>
@@ -41,81 +42,20 @@ namespace juanaco {
 /**
  * The terminal, and everything drawn on it.
  *
- * `endwin()` runs from the destructor so a throw on the way out of main still
- * puts the terminal back -- jalpaca's rule, and the reason it uses curses at
- * all rather than forty lines of tcsetattr.
- *
  * Called `ui` and not `screen` because ncurses declares `struct screen` in the
  * global namespace, and screen.cc has both in front of it. jalpaca gets away
  * with the name by being at file scope, where its class hides the struct.
  */
-class ui {
+class ui : public terminal {
 public:
     enum tone { plain = 0, you_tone, note_tone, tool_tone, build_tone, code_tone, ask_tone,
                 title_tone };
 
     /**
-     * What key() gives for a key that is not a character. juanaco's own names,
-     * so that this is the only place that knows curses': it defines `move`,
-     * `erase` and a dozen more as macros, and a header of ours included after
-     * it gets its own identifiers rewritten.
-     */
-    enum named {
-        NONE = -1,   ///< none came in time
-        RESIZE = 0x1010, PAGE_BACK, PAGE_ON, END, HOME, UP, DOWN, LEFT, RIGHT,
-        DELETE, BACKSPACE, ENTER
-    };
-
-    /**
-     * What key() gives for the wheel, up and down. WHEEL is the start of a
-     * report, before it has been read.
-     *
-     * Well past KEY_MAX, because curses numbers the keys terminfo has and it
-     * does not name from there on: some eighty of them, from the eighth.
-     */
-    static const int WHEEL = 0x1000, WHEEL_UP = 0x1001, WHEEL_DOWN = 0x1002;
-
-    /** And for the keys that go by a word (#525). */
-    static const int WORD_LEFT = 0x1003, WORD_RIGHT = 0x1004, WORD_RUBOUT = 0x1005;
-
-    /**
      * @param colour whether to use any, where the terminal has it
-     * @param mouse  whether to ask for the wheel; see key()
+     * @param mouse  whether to ask for the wheel; see terminal::key()
      */
     ui(bool colour, bool mouse);
-
-    ~ui() { leave(); }
-
-    /** Give the terminal back, as it was. */
-    void leave();
-
-    /**
-     * The next key, or NONE when none came in `wait` milliseconds.
-     *
-     * **The wheel is one, and has to be asked for** (#514). On the alternate
-     * screen a terminal turns it into arrow keys, and those are for what was
-     * sent before. They cannot be told apart by how fast they come: measured
-     * on Apple's Terminal, the end of a scroll sends one at a time as much as
-     * 120ms apart, and a held key repeats every 83. What asking costs is
-     * selecting text by dragging, which then wants a key held with it.
-     *
-     * A click is reported too and is nobody's business here, so it is read
-     * and dropped, or its numbers would be typed into the prompt.
-     */
-    int key(int wait = PULSE);
-
-    /**
-     * How many rows the wheel has turned, down being more than 0, from the
-     * turn `c` and any more already waiting. One flick is hundreds of them,
-     * and each on its own would be a screen drawn.
-     */
-    int turned(int c);
-
-    /** Drop whatever has been typed and not read. */
-    static void flush();
-
-    ui(const ui&) = delete;
-    ui& operator=(const ui&) = delete;
 
     /**
      * Turn a page of the transcript, back when `pages` is negative (#512).
@@ -155,9 +95,6 @@ public:
               std::size_t caret);
 
 private:
-    /** The next key as curses has it, and the wheel; key() without the names. */
-    int raw(int wait);
-
     void header(const std::string& says);
 
     /**
@@ -270,14 +207,9 @@ private:
     int m_rows = 0;
     int m_cols = 0;
     bool m_colour = false;
-    bool m_mouse = false;
 
-    // Whether there is an orange, and the characters boxes are drawn with.
+    // Whether there is an orange.
     bool m_orange = false;
-    bool m_boxes = false;
-
-    // How long a key is waited for, in milliseconds; screen.cc says why.
-    static const int PULSE = 50;
 
     // How many rows of transcript the last draw had room for.
     std::size_t m_view = 1;

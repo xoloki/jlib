@@ -1,0 +1,468 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// jynx, steered: the real program on a terminal of our own, on a site in this
+// process (#398).
+//
+// What is asserted is what is on the screen, by vt.hh, and not what was sent.
+// It is run in the C locale, where what it draws is ASCII and a byte is a cell,
+// which is all vt.hh knows.
+
+#include "httpserver.hh"
+#include "pty.hh"
+#include "vt.hh"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <sys/wait.h>
+
+namespace tests = jlib::tests;
+
+static int failures = 0;
+
+static void ok(const std::string& what, bool good, const std::string& detail = "") {
+    if(!good) ++failures;
+    std::cout << (good ? "  ok   " : "  FAIL ") << what;
+    if(!good && !detail.empty()) std::cout << ":\n" << detail;
+    std::cout << "\n";
+}
+
+static const char* const TAB = "\t";
+static const char* const ENTER = "\r";
+static const char* const BACK = "\x1bOD";
+static const char* const FORWARD = "\x1bOC";
+static const char* const ESCAPE = "\x1b";
+
+/** The program and its screen. */
+class jynx {
+public:
+    explicit jynx(std::vector<std::string> args, int rows = 24, int cols = 100)
+        : m_rows(rows), m_cols(cols), m_pty(with(std::move(args)), (unsigned short)rows, (unsigned short)cols) {}
+
+    tests::vt screen() {
+        tests::vt v(m_rows, m_cols);
+        v.feed(m_pty.seen());
+        return v;
+    }
+
+    bool until(const std::function<bool(const tests::vt&)>& is, double seconds = 10) {
+        for(int i = 0; i < int(seconds * 20); i++) {
+            if(is(screen())) return true;
+            m_pty.settle(0.05);
+        }
+
+        return is(screen());
+    }
+
+    bool shows(const std::string& s) { return until([&](const tests::vt& v) { return v.shows(s); }); }
+    bool hides(const std::string& s) { return until([&](const tests::vt& v) { return !v.shows(s); }); }
+
+    /** On the bottom line. */
+    bool says(const std::string& s) {
+        return until([&](const tests::vt& v) { return v.row(m_rows - 1).find(s) != std::string::npos; });
+    }
+
+    /** At the top of the page, under the title and the rule. */
+    bool starts(const std::string& s, int column = 1) {
+        return until([&](const tests::vt& v) {
+            return v.row(2).size() >= std::size_t(column) && v.row(2).compare(std::size_t(column), std::string::npos, s) == 0;
+        });
+    }
+
+    void keys(const std::string& k) { m_pty.send(k); }
+
+    void click(int row, int column) {
+        keys("\x1b[<0;" + std::to_string(column + 1) + ";" + std::to_string(row + 1) + "M"
+             "\x1b[<0;" + std::to_string(column + 1) + ";" + std::to_string(row + 1) + "m");
+    }
+
+    std::string dump() { return screen().dump(); }
+
+    bool resize(int rows, int cols) {
+        // vt.hh is of one size, so what came before is not for the new one.
+        m_rows = rows;
+        m_cols = cols;
+        return m_pty.resize((unsigned short)rows, (unsigned short)cols);
+    }
+
+    /** An exit status, or -1. */
+    int ended(double seconds = 5) {
+        const int s = m_pty.wait_for_exit(seconds);
+        return s >= 0 && WIFEXITED(s) ? WEXITSTATUS(s) : -1;
+    }
+
+    tests::pty& terminal() { return m_pty; }
+
+private:
+    static std::vector<std::string> with(std::vector<std::string> args) {
+        const char* const e = std::getenv("JYNX");
+        args.insert(args.begin(), e ? e : "../jlib/apps/jynx");
+        return args;
+    }
+
+    int m_rows, m_cols;
+    tests::pty m_pty;
+};
+
+static std::string paragraphs(const std::string& name, int n) {
+    std::string out;
+    for(int i = 1; i <= n; i++) out += "<p id=" + name + std::to_string(i) + ">" + name + " " + std::to_string(i);
+    return out;
+}
+
+static std::atomic<bool> g_go{false};
+static std::atomic<int> g_changes{0};
+
+static std::string site(const httpserver::request& r) {
+    const std::size_t a = r.head.find(' ') + 1;
+    const std::string path = r.head.substr(a, r.head.find(' ', a) - a);
+
+    const auto page = [](const std::string& s, int status = 200) {
+        return httpserver::reply(status, "Whatever", "<!DOCTYPE html>" + s, "Content-Type: text/html\r\n");
+    };
+
+    if(path == "/")
+        return page("<title>The front</title><nav><p><a href=/m1>menu one</a><p>menu two<p>menu three</nav>"
+                    "<main><h1>Front</h1><p>Go to <a href=/long>the long one</a> or <a href=/no>the other</a>."
+                    "<p><a href=/gone>gone</a> <a href=file:///etc/passwd>passwd</a> <a href=mailto:a@b.c>mail</a>"
+                    " <a href=/slow>slow</a></main>");
+
+    if(path == "/long")
+        return page("<title>The long one</title><h1>Long</h1><p><a href='#b9'>to b 9</a>" + paragraphs("a", 40) +
+                    "<h2>Second</h2>" + paragraphs("b", 40) + "<h2>Third</h2>" + paragraphs("c", 40));
+
+    if(path == "/no") return page("<title>Just a moment...</title><p>prove your humanity", 403);
+
+    if(path == "/changes") return page("<p>number " + std::to_string(++g_changes));
+
+    if(path == "/slow") {
+        for(int i = 0; i < 600 && !g_go; i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        return page("<title>Slow</title><p>it came");
+    }
+
+    return page("<title>Not there</title><p>no such page", 404);
+}
+
+// ---------------------------------------------------------------------------
+
+static void reading(const httpserver::server& s) {
+    std::cout << "\nreading:\n";
+
+    jynx j({ s.url() });
+
+    ok("a page, its title on top and where it is at the bottom",
+       j.shows("Go to the long one or the other.") && j.screen().row(0) == " The front" && j.says(s.url()), j.dump());
+    ok("its menu is a row", j.shows("+ Menu (1 link)") && !j.screen().shows("menu two"), j.dump());
+
+    j.keys(TAB);
+    j.keys(ENTER);
+    ok("until it is opened", j.shows("menu two") && j.shows("- Menu"), j.dump());
+    j.keys(ENTER);
+    ok("and closed", j.hides("menu two"), j.dump());
+
+    j.keys(TAB);
+    ok("the next is a link, and says where it goes", j.says(s.url("/long")), j.dump());
+    j.keys(ENTER);
+    ok("and is followed", j.shows("The long one") && j.shows("a 5"), j.dump());
+
+    j.keys(" ");
+    ok("a screen on", j.until([](const tests::vt& v) { return v.row(3) == " a 8"; }), j.dump());
+
+    j.keys("G");
+    ok("the end", j.shows("c 40") && j.says("end"), j.dump());
+
+    j.keys("g\t\r");
+    ok("a link to a part of the page goes there, and asks nobody", j.starts("b 9"), j.dump());
+
+    j.keys(BACK);
+    ok("and back from it", j.starts("Long"), j.dump());
+
+    j.keys("j ");
+    ok("somewhere", j.starts("a 8"), j.dump());
+
+    j.keys(BACK);
+    ok("back", j.shows("The front") && j.shows("Go to the long one"), j.dump());
+    j.keys(FORWARD);
+    ok("and forward, to where somebody was", j.starts("a 8"), j.dump());
+
+    std::size_t asked = 0;
+    for(const httpserver::request& r : s.requests()) asked += r.head.find("GET /long ") == 0;
+    ok("all with one request", asked == 1, std::to_string(asked));
+
+    j.keys(BACK);
+    j.shows("The front");
+    j.keys(BACK);
+    ok("not to before the first", j.says("nowhere to go back"), j.dump());
+
+    j.keys("q");
+    ok("and that is that", j.ended() == 0);
+    ok("with the terminal as it was", j.terminal().seen().find("\x1b[?1049l") != std::string::npos);
+}
+
+static void what_goes_wrong(const httpserver::server& s) {
+    std::cout << "\nwhat goes wrong:\n";
+
+    jynx j({ s.url() });
+
+    j.shows("Go to the long one");
+    j.keys("\t\t\t\r");
+    ok("a refusal is said to be one", j.shows("127.0.0.1") && j.shows("a bot check, 403") && !j.screen().shows("humanity"), j.dump());
+    j.keys("a");
+    ok("and shown if it is wanted", j.shows("prove your humanity"), j.dump());
+
+    j.keys(BACK);
+    j.shows("Go to the long one");
+    j.keys("\t\r");
+    ok("a page about there not being one", j.shows("no such page") && j.says("answered 404"), j.dump());
+
+    j.keys(BACK);
+    j.shows("Go to the long one");
+    j.keys("\t\r");
+    ok("a page may not lead to a file of ours", j.says("a file on this machine") && j.shows("The front"), j.dump());
+    j.keys("\t\r");
+    ok("or to what is not a page", j.says("mailto:a@b.c is not something"), j.dump());
+
+    j.keys("ohttp://127.0.0.1:1/\r");
+    ok("nobody there leaves what is there", j.says("error connecting") && j.shows("The front"), j.dump());
+
+    j.keys("q");
+    j.ended();
+
+    jynx k({ "http://127.0.0.1:1/" });
+    ok("unless there is nothing yet", k.shows("There is no page") && k.shows("error connecting"), k.dump());
+    k.keys("q");
+    ok("which is no reason to fail", k.ended() == 0);
+}
+
+static void waiting(const httpserver::server& s) {
+    std::cout << "\nwaiting:\n";
+
+    g_go = false;
+
+    jynx j({ s.url() });
+
+    j.shows("Go to the long one");
+    j.keys("o" + s.url("/slow") + "\r");
+    ok("it says what for, and for how long", j.says("127.0.0.1") && j.says("1s"), j.dump());
+    j.keys("j");
+    ok("and there is still a page to read", j.shows("The front"), j.dump());
+    j.keys(ESCAPE);
+    ok("it can be stopped", j.says("Stopped waiting"), j.dump());
+
+    g_go = true;
+    j.terminal().settle(0.5);
+    ok("and what comes after that is not wanted", !j.screen().shows("it came"), j.dump());
+
+    g_go = false;
+    j.keys("o" + s.url("/slow") + "\r");
+    j.says("Escape stops");
+
+    const auto start = std::chrono::steady_clock::now();
+    j.keys("q");
+    const int status = j.ended();
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+    ok("nor is it waited for by leaving", status == 0 && took < 3, std::to_string(took));
+    g_go = true;
+}
+
+static void typing(const httpserver::server& s) {
+    std::cout << "\ntyping:\n";
+
+    jynx j({});
+
+    ok("with no address it asks for one", j.says("Go to:"), j.dump());
+    j.keys(s.url("/longX") + "\x7f");
+    ok("which can be corrected", j.says("/long") && !j.screen().shows("/longX"), j.dump());
+    j.keys(ENTER);
+    ok("and gone to", j.starts("Long"), j.dump());
+    j.keys(BACK);
+    ok("and what was there before it is nowhere to go back to", j.says("nowhere to go back"), j.dump());
+
+    j.keys("/B 1\r");
+    ok("words are looked for", j.says("1 of 11: B 1") && j.shows("b 1"), j.dump());
+    j.keys("n");
+    ok("and the next", j.says("2 of 11"), j.dump());
+    j.keys("NN");
+    ok("and round", j.says("11 of 11"), j.dump());
+    j.keys("/melange\r");
+    ok("or not found", j.says("Not in this page"), j.dump());
+
+    j.keys("/");
+    j.says("Look for:");
+    j.keys("\x1bOA\x1bOA");
+    ok("what was looked for before is there with Up", j.says("Look for: B 1"), j.dump());
+    j.keys(ESCAPE);
+    ok("and Escape is out of it", j.until([](const tests::vt& v) { return !v.shows("Look for:"); }), j.dump());
+
+    j.keys("e");
+    ok("an address can be gone on from", j.says("Go to: " + s.url("/long")), j.dump());
+    j.keys("\x15");
+    j.keys("nowhere at all");
+    j.keys(ESCAPE);
+
+    j.keys("?");
+    ok("there is help", j.shows("follow the link"), j.dump());
+    j.keys(BACK);
+    ok("and it is left as a page is", j.shows("The long one") && j.hides("follow the link"), j.dump());
+
+    j.keys("X");
+    ok("a key that does nothing says so", j.says("Nothing is done by X"), j.dump());
+
+    j.keys("o" + s.url("/changes") + "\r");
+    j.shows("number 1");
+    j.keys("r");
+    ok("a page can be had again", j.shows("number 2"), j.dump());
+    j.keys(BACK);
+    ok("which is not another place", j.shows("The long one"), j.dump());
+
+    j.keys("q");
+    ok("done", j.ended() == 0);
+}
+
+static void contents(const httpserver::server& s) {
+    std::cout << "\ncontents:\n";
+
+    jynx j({ s.url("/long") });
+
+    j.starts("Long");
+    j.keys("c");
+    ok("beside the page", j.until([](const tests::vt& v) {
+        return v.row(2).compare(0, 5, " Long") == 0 && v.row(3).compare(0, 9, "   Second") == 0 && v.row(2).find("Long", 10) != std::string::npos;
+    }), j.dump());
+
+    j.keys("jj\r");
+    ok("which they go about in", j.until([](const tests::vt& v) { return v.row(2).find("Third", 30) != std::string::npos; }), j.dump());
+    j.keys("k");
+    ok("and give back to", j.until([](const tests::vt& v) { return v.row(3).find("Third", 30) != std::string::npos ||
+                                                                 v.row(4).find("Third", 30) != std::string::npos; }), j.dump());
+    j.keys("cc");
+    ok("they go away again", j.until([](const tests::vt& v) { return v.row(3).compare(0, 9, "   Second") != 0; }), j.dump());
+    j.keys("q");
+    j.ended();
+
+    jynx n({ s.url("/long") }, 20, 50);
+
+    n.starts("Long");
+    n.keys("c");
+    ok("in place of it, where there is no room", n.until([](const tests::vt& v) { return v.row(3) == "   Second" && !v.shows("a 1"); }),
+       n.dump());
+    n.keys("j\r");
+    ok("and then not", n.starts("Second"), n.dump());
+    n.keys("q");
+    n.ended();
+}
+
+static void the_mouse(const httpserver::server& s) {
+    std::cout << "\nthe mouse:\n";
+
+    jynx j({ s.url() });
+
+    j.shows("Go to the long one");
+
+    const int row = j.screen().find("Go to the long one");
+
+    j.click(row, 2);
+    j.terminal().settle(0.3);
+    ok("a click on nothing is nothing", j.screen().shows("The front"), j.dump());
+    j.click(row, 10);
+    ok("one on a link follows it", j.shows("The long one"), j.dump());
+
+    j.keys("\x1b[<65;1;1M\x1b[<65;1;1M\x1b[<65;1;1M");
+    ok("the wheel turns the page", j.until([](const tests::vt& v) { return !v.shows("===="); }), j.dump());
+    j.keys("\x1b[<64;1;1M\x1b[<64;1;1M\x1b[<64;1;1M");
+    ok("and back", j.starts("Long"), j.dump());
+
+    j.keys("c");
+    j.until([](const tests::vt& v) { return v.row(3).compare(0, 9, "   Second") == 0; });
+    j.click(3, 5);
+    ok("one on a heading goes there", j.until([](const tests::vt& v) { return v.row(2).find("Second", 30) != std::string::npos; }), j.dump());
+
+    j.keys("q");
+    j.ended();
+}
+
+static void other_ways_in_and_out(const httpserver::server& s) {
+    std::cout << "\nother ways in and out:\n";
+
+    {
+        jynx j({ s.url("/long#c5") });
+        ok("to a part of a page", j.starts("c 5"), j.dump());
+
+        j.resize(12, 60);
+        j.terminal().settle(0.5);
+        j.keys("jk");
+        ok("where it stays when the terminal is another size",
+           j.until([](const tests::vt& v) { return v.shows("c 5") && v.shows("c 7") && !v.shows("c 30"); }), j.dump());
+
+        j.keys("\x03");
+        ok("Ctrl-C leaves by the front door", j.ended() == 0 && j.terminal().seen().find("\x1b[?1049l") != std::string::npos);
+    }
+
+    const std::string file = "app_browse_test.html";
+    std::ofstream(file) << "<title>A file</title><p>in a file, with <a href=app_browse_test.html#x>one</a><p id=x>there";
+
+    {
+        jynx j({ file });
+        ok("a file", j.shows("in a file, with one"), j.dump());
+        j.keys("q");
+        j.ended();
+    }
+
+    {
+        const char* const e = std::getenv("JYNX");
+        tests::pty p({ "/bin/sh", "-c", std::string(e ? e : "../jlib/apps/jynx") + " - < " + file }, 24, 80);
+        ok("or stdin", p.expect("in a file, with ", 10), p.seen());
+        p.send("q");
+        ok("with the keys still from the terminal", p.wait_for_exit() == 0);
+    }
+
+    std::remove(file.c_str());
+}
+
+int main() {
+    std::cout << std::unitbuf;
+
+    ::setenv("LC_ALL", "C", 1);
+    ::unsetenv("NO_COLOR");
+
+    httpserver::server s(site);
+
+    reading(s);
+    what_goes_wrong(s);
+    waiting(s);
+    typing(s);
+    contents(s);
+    the_mouse(s);
+    other_ways_in_and_out(s);
+
+    std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
+              << " failure(s)\n";
+
+    return failures ? 1 : 0;
+}

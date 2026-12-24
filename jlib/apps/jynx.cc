@@ -18,11 +18,11 @@
  */
 
 /**
- * jynx -- a page from the web, as text (#398).
+ * jynx -- the web in a terminal, as text (#398).
  *
  *     jynx en.wikipedia.org/wiki/Lynx_(web_browser)
  *     jynx --markdown --main https://docs.python.org/3/library/re.html
- *     curl -s ... | jynx -
+ *     curl -s ... | jynx --dump -
  *
  * lynx reads HTML from before HTML5 and has no CSS, so on a page of today it
  * shows the menus, the banners and whatever else the page hides, in an order
@@ -31,34 +31,40 @@
  *
  * ## What it is not
  *
- * A browser. There are no scripts, so a page that one of them makes has nothing
- * in it, and jynx says so and stops there: a development server's empty
- * `<div id="root">` is that, and `ssh -L` to a real browser is still the answer
- * to it. There is no layout, no pictures and no cookies. And there is nothing
- * to steer yet. It prints a page and is done.
+ * Everything a browser is. There are no scripts, so a page that one of them
+ * makes has nothing in it, and jynx says so and stops there: a development
+ * server's empty `<div id="root">` is that, and `ssh -L` to a real browser is
+ * still the answer to it. There is no layout, no pictures, no forms and no
+ * cookies.
  *
- * ## A page is printed, and may not do anything else
+ * On a terminal it is something to read in: browser/ is that, and what is here
+ * is the options and the printing of one page.
+ *
+ * ## A page is shown, and may not do anything else
  *
  * No control character of the page's gets here: util::page lets none out. What
  * escapes there are, for bold and for links, are written below.
  */
 
+#include <jlib/apps/browser/browse.hh>
+#include <jlib/apps/browser/open.hh>
 #include <jlib/net/web.hh>
 #include <jlib/util/page.hh>
 #include <jlib/util/utf8.hh>
 
+#include <fcntl.h>
 #include <sys/ioctl.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
-#include <climits>
 #include <cstdlib>
-#include <fstream>
+#include <cstring>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <string>
 
+namespace browser = jlib::apps::browser;
 namespace css = jlib::util::css;
 namespace page = jlib::util::page;
 namespace web = jlib::net::web;
@@ -74,23 +80,27 @@ struct options {
     std::string what;
     std::size_t width = 0;      ///< 0 for the terminal's, or 80
 
+    bool dump = false;
     bool markdown = false;
     bool links = false;
     bool plain = false;
+    bool mouse = true;
     bool anyway = false;
 };
 
 void usage(std::ostream& to) {
-    to << "usage: jynx [options] URL | FILE | -\n"
+    to << "usage: jynx [options] [URL | FILE | -]\n"
           "\n"
-          "Prints a page from the web as text.\n"
+          "Shows pages from the web in the terminal, or prints one as text. In the\n"
+          "terminal, ? says what the keys do.\n"
           "\n"
-          "  --dump          print it, which is all there is so far\n"
-          "  --markdown      as Markdown\n"
+          "  --dump          print it, as happens anyway if that is not to a terminal\n"
+          "  --markdown      print it as Markdown\n"
           "  --main          only the main part, if it says which that is\n"
-          "  --links         number the links, and list where they go\n"
-          "  --width N       columns; the terminal's up to 100, or 80\n"
+          "  --links         print it, number the links, and list where they go\n"
+          "  --width N       columns to print; the terminal's up to 100, or 80\n"
           "  --plain         no bold, no colours, no links to click\n"
+          "  --no-mouse      leave the mouse to the terminal: dragging selects\n"
           "  --lang LANGS    which languages to ask for, \"en, de;q=0.5\"\n"
           "  --dark          say the screen is dark, for a page that asks\n"
           "  --no-styles     do not fetch stylesheets: faster, and shows more\n"
@@ -100,8 +110,19 @@ void usage(std::ostream& to) {
           "  --anyway        print a refusal as if it were the page\n"
           "  --help\n"
           "\n"
-          "It ends with 0; 1 if there was no page; 3 if the site refused; and\n"
+          "Printing ends with 0; 1 if there was no page; 3 if the site refused; and\n"
           "4 if there was a page and it is an error's, a 404's say.\n";
+}
+
+/** Whether there is somebody there to steer. */
+bool somebody(const options& o) {
+#ifndef JYNX_TUI
+    return false;
+#endif
+    const char* const term = std::getenv("TERM");
+
+    return !o.dump && !o.markdown && !o.links && ::isatty(STDOUT_FILENO) && (o.what == "-" || ::isatty(STDIN_FILENO)) &&
+        term && *term && std::strcmp(term, "dumb") != 0;
 }
 
 /** @return an exit status, or -1 to go on */
@@ -139,7 +160,8 @@ int parse(int argc, char** argv, options& o) {
         double n = 0;
 
         if(a == "--help" || a == "-h") { usage(std::cout); return FINE; }
-        else if(a == "--dump") {}
+        else if(a == "--dump") o.dump = true;
+        else if(a == "--no-mouse") o.mouse = false;
         else if(a == "--markdown") o.markdown = true;
         else if(a == "--main") o.web.main = true;
         else if(a == "--links") o.links = true;
@@ -163,7 +185,7 @@ int parse(int argc, char** argv, options& o) {
         else o.what = a;
     }
 
-    if(o.what.empty()) {
+    if(o.what.empty() && !somebody(o)) {
         usage(std::cerr);
         return USAGE;
     }
@@ -181,44 +203,45 @@ std::size_t terminal_width() {
     return 80;
 }
 
-/** What somebody typed, which is as often as not without an `https://`. */
-std::string as_url(const std::string& what) {
-    if(what.find("://") != std::string::npos) return what;
+/** Bytes from stdin, as a page. */
+web::page from_stdin(const options& o) {
+    const std::string bytes((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
 
-    const std::string host = what.substr(0, what.find_first_of(":/?#"));
-
-    // On this machine there is hardly ever a certificate.
-    return (host == "localhost" || host.compare(0, 4, "127.") == 0 || what.compare(0, 5, "[::1]") == 0
-            ? "http://" : "https://") + what;
+    return web::read(bytes, "", "stdin:", o.web);
 }
 
 web::page fetch(const options& o) {
-    std::string bytes;
-    std::string where;
+    return o.what == "-" ? from_stdin(o) : browser::open(browser::as_url(o.what), o.web);
+}
 
-    struct stat st;
+bool coloured(const options& o) {
+    const char* const no_color = std::getenv("NO_COLOR");
+
+    return !o.plain && !(no_color && *no_color);
+}
+
+#ifdef JYNX_TUI
+int steer(const options& o) {
+    browser::start from;
 
     if(o.what == "-") {
-        bytes.assign(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
-        where = "stdin:";
+        from.url = "stdin:";
+        from.page = std::make_shared<web::page>(from_stdin(o));
+
+        // That was the page, and the keys are the terminal's.
+        const int tty = ::open("/dev/tty", O_RDWR);
+
+        if(tty < 0 || ::dup2(tty, STDIN_FILENO) < 0) throw web::error("there is no terminal to read keys from");
+
+        ::close(tty);
     }
-    else if(::stat(o.what.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
-        std::ifstream in(o.what, std::ios::binary);
-
-        if(!in) throw web::error("cannot read " + o.what);
-
-        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-
-        char full[PATH_MAX];
-
-        where = "file://" + std::string(::realpath(o.what.c_str(), full) ? full : o.what);
-    }
-    else {
-        return web::read(as_url(o.what), o.web);
+    else if(!o.what.empty()) {
+        from.url = browser::as_url(o.what);
     }
 
-    return web::read(bytes, "", where, o.web);
+    return browser::browse(from, o.web, coloured(o), o.mouse);
 }
+#endif
 
 /** Put a number after each link, and give back which number is which. */
 std::vector<int> number_links(page::content& c) {
@@ -295,6 +318,9 @@ int main(int argc, char** argv) {
     web::page p;
 
     try {
+#ifdef JYNX_TUI
+        if(somebody(o)) return steer(o);
+#endif
         p = fetch(o);
     }
     catch(std::exception& e) {
@@ -318,9 +344,7 @@ int main(int argc, char** argv) {
     else {
         const std::vector<page::line> lines = page::lines(p.content, o.width);
 
-        const char* const no_color = std::getenv("NO_COLOR");
-
-        if(o.plain || !::isatty(STDOUT_FILENO) || (no_color && *no_color))
+        if(!coloured(o) || !::isatty(STDOUT_FILENO))
             std::cout << page::text(lines);
         else
             draw(lines, p.content, std::cout);

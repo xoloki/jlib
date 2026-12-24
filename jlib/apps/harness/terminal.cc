@@ -1,0 +1,208 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <jlib/apps/harness/terminal.hh>
+
+#include <clocale>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+// **Last, and that is not tidiness.** <ncurses.h> defines `timeout`, `erase`,
+// `move`, `refresh` and a dozen more as macros, so a jlib header included
+// after it gets its own identifiers rewritten.
+#include <ncurses.h>
+
+#include <langinfo.h>
+#include <termios.h>
+#include <unistd.h>
+
+namespace jlib {
+namespace apps {
+
+terminal::terminal(bool mouse, bool clicks) : m_mouse(mouse), m_clicks(clicks) {
+    // Before initscr, and not optional: without it ncurses runs in the C
+    // locale and draws each *byte* as a cell, so one four-byte character
+    // becomes four cells of rubbish. jalpaca found that with a model that
+    // answers in emoji; a coding harness will meet it in a filename.
+    std::setlocale(LC_ALL, "");
+
+    // Asked of the locale and not the terminal, which cannot say.
+    m_boxes = std::strcmp(::nl_langinfo(CODESET), "UTF-8") == 0;
+
+    initscr();
+    cbreak();
+    noecho();
+
+    // **nonl, and it is load-bearing.** curses translates Return to
+    // newline on input by default, so Enter and Ctrl-J both arrive as 10
+    // and nothing can tell them apart -- which makes "Enter sends, Ctrl-J
+    // adds a line" impossible to implement. With nonl() Return stays
+    // \r and the two are distinct keys again.
+    nonl();
+
+    // **How long an Escape waits to see whether it is the start of another
+    // key**, which curses makes a whole second, and Escape is how a reply
+    // is stopped (#525). A key that starts with one comes all at once, so
+    // this is long enough for it. Somebody who has set ESCDELAY has their
+    // reasons.
+    if(!std::getenv("ESCDELAY")) set_escdelay(50);
+
+    keypad(stdscr, TRUE);
+
+    // Option, or Alt, or Control, and an arrow: a word at a time. What
+    // Apple's Terminal sends for Option is the first of each. The others
+    // are xterm's, which most terminals on Linux send, and number the key
+    // held down: 3 for Alt and 5 for Control. All of them everywhere,
+    // since what sends them is the terminal and not the system.
+    for(const char* k : { "\033b", "\033[1;3D", "\033[1;5D" }) define_key(k, WORD_LEFT);
+    for(const char* k : { "\033f", "\033[1;3C", "\033[1;5C" }) define_key(k, WORD_RIGHT);
+    for(const char* k : { "\033\177", "\033\010" }) define_key(k, WORD_RUBOUT);
+
+#ifdef VDSUSP
+    // On macOS Ctrl-Y stops the program, as Ctrl-Z does but later, and
+    // cbreak() leaves that alone. def_prog_mode() so that curses knows it
+    // was meant; endwin() puts back what was there before either.
+    struct termios tty;
+
+    if(::tcgetattr(STDIN_FILENO, &tty) == 0) {
+        tty.c_cc[VDSUSP] = _POSIX_VDISABLE;
+
+        if(::tcsetattr(STDIN_FILENO, TCSANOW, &tty) == 0) def_prog_mode();
+    }
+#endif
+    curs_set(1);
+
+    // **A key read that gives up, which is what makes the worker
+    // visible.** The relay reports through a descriptor and the loop has
+    // to get back to it; a blocking getch() would hold the reply until
+    // somebody happened to press something. 50ms is under the ~100ms
+    // where a keystroke starts to feel late, and twenty wake-ups a
+    // second that redraw only when an event arrived cost nothing.
+    //
+    // The honest alternative is to wait on the pty and the relay's pipe
+    // together, which is what a reactor is for -- and it means giving up
+    // getch() for a key decoder of our own, because curses owns the
+    // terminal's input. Not worth it at this size; worth revisiting if
+    // the poll ever shows up in a profile.
+    timeout(PULSE);
+
+    // Asked for by hand rather than through mousemask(), whose older
+    // version, which macOS has, knows no button for the wheel turning
+    // down. 1000 is presses, which a wheel's turn is reported as, and
+    // 1006 is the form of report whose numbers are written out.
+    if(m_mouse) {
+        define_key("\033[<", WHEEL);
+        putp("\033[?1000h\033[?1006h");
+        fflush(stdout);
+    }
+}
+
+void terminal::leave() {
+    if(m_mouse) {
+        putp("\033[?1006l\033[?1000l");
+        fflush(stdout);
+    }
+
+    endwin();
+}
+
+int terminal::raw(int wait) {
+    timeout(wait);
+
+    const int c = getch();
+
+    if(c != WHEEL) return c;
+
+    // The rest of a report is on its way whatever the caller was willing
+    // to wait, and left unread it would be typed into the prompt. Longer
+    // than it could need, since it is only ever waited out by a terminal
+    // that stopped in the middle of one.
+    timeout(500);
+
+    // `button;column;row`, then M, or m for a release.
+    std::string report;
+
+    for(int d = getch(); d != 'M'; d = getch()) {
+        if(d == ERR || d == 'm' || report.size() > 32) return ERR;
+
+        report += char(d);
+    }
+
+    const int button = std::atoi(report.c_str());
+
+    // The left button, with no key held.
+    if(button == 0 && m_clicks) {
+        const char* at = std::strchr(report.c_str(), ';');
+
+        m_click_col = at ? std::atoi(at + 1) - 1 : -1;
+        at = at ? std::strchr(at + 1, ';') : 0;
+        m_click_row = at ? std::atoi(at + 1) - 1 : -1;
+
+        return CLICK;
+    }
+
+    // 64 is a wheel's, and the two lowest bits which way: 2 and 3 are
+    // sideways. The rest are the keys held with it.
+    if(!(button & 64) || (button & 2)) return ERR;
+
+    return button & 1 ? WHEEL_DOWN : WHEEL_UP;
+}
+
+int terminal::key(int wait) {
+    const int c = raw(wait);
+
+    switch(c) {
+    case ERR:           return NONE;
+    case KEY_RESIZE:    return RESIZE;
+    case KEY_PPAGE:     case KEY_SPREVIOUS: return PAGE_BACK;
+    case KEY_NPAGE:     case KEY_SNEXT:     return PAGE_ON;
+    case KEY_END:       case KEY_SEND:      return END;
+    case KEY_HOME:      return HOME;
+    case KEY_UP:        return UP;
+    case KEY_DOWN:      return DOWN;
+    case KEY_LEFT:      return LEFT;
+    case KEY_RIGHT:     return RIGHT;
+    case KEY_DC:        return DELETE;
+    case KEY_BACKSPACE: return BACKSPACE;
+    case KEY_ENTER:     return ENTER;
+    case KEY_BTAB:      return BACK_TAB;
+    }
+
+    return c;
+}
+
+void terminal::flush() { flushinp(); }
+
+int terminal::turned(int c) {
+    int rows = 0;
+
+    while(c == WHEEL_UP || c == WHEEL_DOWN) {
+        rows += c == WHEEL_DOWN ? 1 : -1;
+        c = raw(0);
+    }
+
+    if(c != ERR) ungetch(c);
+
+    return rows;
+}
+
+}
+}

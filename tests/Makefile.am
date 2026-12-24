@@ -69,7 +69,7 @@ endif
 # program, and with no arguments it is the test that drives one through a pty.
 # So it needs curses, and is gated where jalpaca is.
 if HAVE_CURSES
-CURSES_TESTS = sys_pty_test app_juanaco_test
+CURSES_TESTS = sys_pty_test app_juanaco_test app_browse_test
 endif
 
 TESTS = \
@@ -173,6 +173,7 @@ TESTS = \
 	app_settings_test \
 	app_jcode_run_test \
 	app_jynx_run_test \
+	app_reader_test \
 	app_jserve_test \
 	crypt_gpg_test \
  \
@@ -457,6 +458,14 @@ net_web_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_
 
 sys_address_test_SOURCES = sys_address_test.cc
 sys_address_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)
+
+# What jynx shows and where somebody is in it, which knows of no terminal.
+app_reader_test_SOURCES = app_reader_test.cc $(top_srcdir)/jlib/apps/browser/reader.cc
+app_reader_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
+
+# jynx on a terminal of its own.  JYNX overrides the path, as JUANACO does.
+app_browse_test_SOURCES = app_browse_test.cc httpserver.hh pty.hh vt.hh
+app_browse_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jynx_run_test_SOURCES = app_jynx_run_test.cc httpserver.hh pty.hh
 app_jynx_run_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)

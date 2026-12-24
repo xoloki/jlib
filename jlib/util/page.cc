@@ -198,6 +198,7 @@ public:
         const node* const main = o.main ? main_part() : nullptr;
 
         m_top = main ? main : root;
+        m_sectioned = main != nullptr;
     }
 
     content all() {
@@ -220,6 +221,8 @@ private:
         unsigned looks = PLAIN;
         int link = -1;
         int within = -1;
+        int region = -1;
+        bool sectioned = false;
         int heading = 0;
         char script = 0;
 
@@ -230,6 +233,7 @@ private:
         bool one = false;           ///< all of it is one thing, whatever is in it
         bool list = false;
         bool spaced = false;
+        bool heads = false;
 
         std::string after;          ///< to be said at the end of it
         std::size_t count = 0;      ///< how much had been said before it
@@ -438,6 +442,7 @@ private:
 
     void emit(block b) {
         b.within = m_within;
+        b.region = m_region;
         b.apart = m_apart && !m_out.blocks.empty();
         b.names.swap(m_names);
 
@@ -472,7 +477,10 @@ private:
                        [](const piece& p) { return blank(plain_spaces(p.text)); }))
             m_text.clear();
 
-        if(m_text.empty()) return;
+        if(m_text.empty()) {
+            m_inline_level = 0;
+            return;
+        }
 
         block b;
 
@@ -480,7 +488,25 @@ private:
         b.level = m_heading;
         b.text.swap(m_text);
 
+        // One that a stylesheet has put on a line with something else is still
+        // a heading, if it is what the line begins with and nearly all of it.
+        std::size_t all = 0;
+        for(const piece& p : b.text) all += p.text.size();
+
+        const bool headed = !m_heading && m_inline_level && m_inline_end <= all && all - m_inline_end <= 40;
+
+        if(headed) {
+            b.type = kind::heading;
+            b.level = m_inline_level;
+            b.own = m_inline_end < all ? m_inline_end : 0;
+            m_apart = true;
+        }
+
+        m_inline_level = 0;
+
         emit(std::move(b));
+
+        if(headed) m_apart = true;
     }
 
     int contained(container::kind k, const std::string& marker = std::string()) {
@@ -555,12 +581,16 @@ private:
         f.looks = m_looks;
         f.link = m_link;
         f.within = m_within;
+        f.region = m_region;
+        f.sectioned = m_sectioned;
         f.heading = m_heading;
         f.script = m_script;
 
         if(n->in == html::space::math) formula(n, f);
         else if(block_level(style.shown) && !m_row) begin_block(n, style, f);
         else begin_inline(n, style, f);
+
+        if(one_of(n->name, { "article", "aside", "main", "nav", "section" })) m_sectioned = true;
 
         f.count = m_said;
         m_open.push_back(std::move(f));
@@ -592,12 +622,19 @@ private:
         if(f.row || f.one) m_row--;
         if(f.list) m_lists.pop_back();
         if(f.block) flush();
+        if(f.heads) {
+            m_inline_end = 0;
+            for(const piece& p : m_text) m_inline_end += p.text.size();
+            between();
+        }
         if(f.spaced) between();
         if(f.apart) m_apart = true;
 
         m_looks = f.looks;
         m_link = f.link;
         m_within = f.within;
+        m_region = f.region;
+        m_sectioned = f.sectioned;
         m_heading = f.heading;
         m_script = f.script;
     }
@@ -619,10 +656,62 @@ private:
                               "menu", "dir", "hr" });
     }
 
+    /**
+     * Which landmark an element is, by HTML-AAM: its role, or what it is. A
+     * `<header>` is a page's only if it is not in something that has its own.
+     */
+    std::optional<region::kind> landmark(const node* n) const {
+        if(n->in != html::space::html) return std::nullopt;
+
+        if(const std::string* const r = n->get("role")) {
+            const std::string role = lower(clean(*r));
+
+            if(role == "navigation") return region::kind::navigation;
+            if(role == "banner") return region::kind::header;
+            if(role == "contentinfo") return region::kind::footer;
+            if(role == "complementary") return region::kind::aside;
+            if(!role.empty()) return std::nullopt;
+        }
+
+        if(n->name == "nav") return region::kind::navigation;
+        if(n->name == "aside") return region::kind::aside;
+        if(n->name != "header" && n->name != "footer") return std::nullopt;
+
+        if(m_sectioned) return std::nullopt;
+
+        return n->name == "header" ? region::kind::header : region::kind::footer;
+    }
+
+    /** What a landmark is called, by itself or by another element for it. */
+    std::string called(const node* n) {
+        if(const std::string* const v = n->get("aria-label"))
+            if(!blank(*v)) return clean(*v);
+
+        const std::string* const by = n->get("aria-labelledby");
+
+        if(!by || blank(*by)) return "";
+
+        // Once for the page, and only for one that does this.
+        if(!m_looked)
+            for(const node* i = &m_page.root(); i; i = i->after(&m_page.root()))
+                if(const std::string* const id = i->get("id")) m_ids.emplace(*id, i);
+
+        m_looked = true;
+
+        const auto i = m_ids.find(clean(*by));
+
+        return i == m_ids.end() ? "" : clean(all_text(i->second, 256));
+    }
+
     void begin_block(const node* n, const css::style& style, frame& f) {
         flush();
 
         f.block = true;
+
+        if(const auto k = landmark(n); k && !flat()) {
+            m_out.regions.push_back({ *k, called(n), m_region });
+            m_region = int(m_out.regions.size()) - 1;
+        }
 
         const bool list_ = one_of(n->name, { "ul", "ol", "menu", "dir" }) || n->name == "dl";
 
@@ -695,6 +784,12 @@ private:
         link_of(n);
 
         const std::string& name = n->name;
+
+        if(name.size() == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6' && !flat() && !m_row &&
+           m_text.empty()) {
+            m_inline_level = name[1] - '0';
+            f.heads = true;
+        }
 
         if(name == "q") {
             say("“");
@@ -952,6 +1047,10 @@ private:
 
         if(name == "input") {
             const std::string type = lower(value("type"));
+
+            // One that is said to be a button is what opens a menu without a
+            // script, and there is a label beside it.
+            if(type == "checkbox" && value("role") == "button") return true;
 
             if(type == "checkbox") say(n->get("checked") ? "[x]" : "[ ]");
             else if(type == "radio") say(n->get("checked") ? "(•)" : "( )");
@@ -1313,6 +1412,14 @@ private:
 
     unsigned m_looks = PLAIN;
     int m_link = -1;
+    /** A heading that is not a block: which, and where in m_text it ends. */
+    int m_inline_level = 0;
+    std::size_t m_inline_end = 0;
+
+    int m_region = -1;
+    bool m_sectioned = false;       ///< in something with a header of its own
+    std::map<std::string, const node*> m_ids;
+    bool m_looked = false;
     int m_within = -1;
     int m_heading = 0;
     char m_script = 0;              ///< `^` or `_`, in digits Unicode has up there

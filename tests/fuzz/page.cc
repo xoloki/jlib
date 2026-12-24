@@ -74,6 +74,16 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     for(std::size_t i = 0; i < c.containers.size(); i++)
         JLIB_FUZZ_CHECK(c.containers[i].within < int(i), in);
 
+    for(std::size_t i = 0; i < c.regions.size(); i++) {
+        JLIB_FUZZ_CHECK(c.regions[i].within < int(i), in);
+        safe(c.regions[i].label, in);
+    }
+
+    for(const page::block& b : c.blocks) {
+        JLIB_FUZZ_CHECK(b.region < int(c.regions.size()), in);
+        JLIB_FUZZ_CHECK(!b.own || b.type == page::block::kind::heading, in);
+    }
+
     const std::size_t width = std::max<std::size_t>(8, data[1]);
     const std::vector<page::line> all = page::lines(c, width);
 

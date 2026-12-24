@@ -164,7 +164,7 @@ int main() {
     ::unsetenv("NO_COLOR");
 
     {
-        jlib::tests::pty t({ find_jynx(), "--main", at }, 24, 20);
+        jlib::tests::pty t({ find_jynx(), "--dump", "--main", at }, 24, 20);
 
         ok("bold is, and a link can be clicked",
            t.expect("\x1b[1mbold\x1b[0m") && t.expect("\x1b]8;;" + s.url("/b") + "\x1b\\\x1b[4mtwo\x1b[0m\x1b]8;;\x1b\\"), t.seen());
@@ -173,7 +173,7 @@ int main() {
     }
 
     {
-        jlib::tests::pty t({ find_jynx(), "--plain", "--main", at });
+        jlib::tests::pty t({ find_jynx(), "--dump", "--plain", "--main", at });
 
         ok("and plain if it is told so", t.expect("one again.") && t.seen().find('\x1b') == std::string::npos, t.seen());
         t.wait_for_exit();
