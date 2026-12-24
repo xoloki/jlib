@@ -78,11 +78,11 @@ HTML is not defined by a grammar, or by an implementation either. The WHATWG's s
 
 **A page can be made to be expensive**, and the standard leaves what to do about it to whoever implements it. Elements nest 512 deep, as in Chrome. An unclosed `<b>` is opened again in every paragraph after it, which is what the standard says, until the copies come to many times the size of the page. A document keeps its nodes in one flat list, so a million nested elements are not a million nested destructors, and `node::after()` walks a tree without calling itself.
 
-[Which of it is shown](#css-four-properties-of-it) and [how it reads](#page-which-is-what-the-rest-is-for) are the next two things.
+[Which of it is shown](#css-five-properties-of-it) and [how it reads](#page-which-is-what-the-rest-is-for) are the next two things.
 
-## css, four properties of it
+## css, five properties of it
 
-`css.hh` answers one question about a page: which of it is shown, and how it breaks into lines. That takes `display`, `visibility` and `white-space`, and `list-style` as far as whether an item has a bullet, and every rule about anything else is read and thrown away. The list is short on purpose. With four properties the selectors, the cascade, `@media`, `@supports`, `@layer` and nesting can all be right, and none of them is a guess.
+`css.hh` answers one question about a page: which of it is shown, and how it breaks into lines. That takes `display`, `visibility`, `white-space` and `float`, and `list-style` as far as whether an item has a bullet, and every rule about anything else is read and thrown away. The list is short on purpose. With five properties the selectors, the cascade, `@media`, `@supports`, `@layer` and nesting can all be right, and none of them is a guess.
 
 **CSS does have a published grammar, and it is a grammar of tokens.** By the time it says anything, `\64 iv` is already the word `div`, so there is nothing for `abnf`, which reads characters. The tokenizer is CSS Syntax 3's, checked against css-parsing-tests, and the grammar of selectors is pasted above the code that reads it.
 
@@ -98,7 +98,7 @@ HTML is not defined by a grammar, or by an implementation either. The WHATWG's s
 
 **Code is kept to the byte**, and is not folded. A table is one if its cells are short and simple, and is otherwise taken for a page from the days when that was how one was laid out, and read cell by cell.
 
-**It does not know where anything is.** Blocks come one after another in the page's order, side by side or not. It guesses once: a few short things that CSS says are in a row go on one line, which is what makes a menu a line and not a page.
+**It does not know where anything is**, but for two things. Blocks come one after another in the page's order. A box that floats, such as the facts beside an encyclopedia's article, is put beside the text that comes after it, if there is room to read both and nothing in the text is too wide. That is `lines()`: Markdown has no sides, and there the box comes first, as it does in the page. The other is that a few short things that CSS says are in a row go on one line, which is what makes a menu a line and not a page.
 
 **It says which blocks are for getting about**, by the landmarks HTML has: `<nav>`, a page's own `<header>` and `<footer>`, and the roles that say the same. Nothing is left out or folded for it, since that is for whoever shows the page. jynx folds them.
 

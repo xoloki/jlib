@@ -275,6 +275,151 @@ static void what_is_for_getting_about() {
          "menu [ ]\n");
 }
 
+/** Six lines of a box, and as much text as is asked for. */
+static std::string with_a_box(const std::string& style, int words, const std::string& more = "") {
+    return "<p>before<div style='" + style + "'>" + times("<p>box box box box box box box</p>", 3) + "</div>" + more +
+        "<p>" + times("text ", words);
+}
+
+static std::string beside(const std::string& s, std::size_t width = 80, std::size_t room = 0) {
+    return page::text(page::lines(read(s), width, room));
+}
+
+/** Whether there is a box beside anything. */
+static bool boxed(const std::string& s, std::size_t width = 80, std::size_t room = 0) {
+    for(const page::line& l : page::lines(read(s), width, room)) if(l.boxed) return true;
+    return false;
+}
+
+static void side_by_side() {
+    std::cout << "\nside by side:\n";
+
+    const std::string text = times("word ", 60);
+
+    same("what floats right is beside what comes after it, and what is after that is not",
+         beside("<p>before<table style=float:right><tr><th>Made by<td>Somebody<tr><th>In<td>1992<tr><th>Written in<td>C"
+                "<tr><th>Kind<td>Browser<tr><th>Licence<td>One of several there are</table><p>" + times("word ", 40) +
+                "<p>after it, and as wide as there is room for, which is a good deal more than there was"),
+         "before\n"
+         "\n"
+         "word word word word word word word word word  │ Made by     Somebody\n"
+         "word word word word word word word word word  │ In          1992\n"
+         "word word word word word word word word word  │ Written in  C\n"
+         "word word word word word word word word word  │ Kind        Browser\n"
+         "word word word word                           │ Licence     One of several there\n"
+         "                                              │             are\n"
+         "\n"
+         "after it, and as wide as there is room for, which is a good deal more than there\n"
+         "was\n");
+
+    same("and what floats left is on the left of it",
+         beside("<div style=float:left>" + times("<p>some of what is in a box</p>", 3) + "<p>and a little more</div><p>" + times("word ", 60), 70),
+         "some of what is in a box │ word word word word word word word word\n"
+         "                         │ word word word word word word word word\n"
+         "some of what is in a box │ word word word word word word word word\n"
+         "                         │ word word word word word word word word\n"
+         "some of what is in a box │ word word word word word word word word\n"
+         "                         │ word word word word word word word word\n"
+         "and a little more        │ word word word word word word word word\n"
+         "                           word word word word\n");
+
+    ok("a box is where the page has it, for a model",
+       page::markdown(read(with_a_box("float:right", 100))).text ==
+       page::markdown(read(with_a_box("", 100))).text);
+
+    ok("it may have what the text does not", [] {
+        for(const page::line& l : page::lines(read(with_a_box("float:right", 100)), 60, 120))
+            if(l.boxed) return l.beside_at == 63;
+        return false;
+    }());
+
+    ok("there is one", boxed(with_a_box("float:right", 100)));
+    ok("not if there is no room to read in", !boxed(with_a_box("float:right", 100), 50) && !boxed(with_a_box("float:right", 100), 8));
+    ok("nor if there is some, and not enough", !boxed(with_a_box("float:right", 100), 60) && boxed(with_a_box("float:right", 100), 72));
+    ok("nor if there is next to nothing to go beside", !boxed(with_a_box("float:right", 5)) && !boxed(with_a_box("float:right", 0)));
+    ok("nor code it would be on top of", !boxed(with_a_box("float:right", 100, "<pre>" + times("x", 70) + "</pre>")));
+    ok("nor two in a row", !boxed("<div style=float:left>" + times("<p>box box box box box box box</p>", 9) + "</div><div style=float:left>"
+                                  + times("<p>box box box box box box box</p>", 9) + "</div>"));
+    ok("a menu is text like another, on either side", boxed(with_a_box("float:right", 0, "<nav><p>" + times("text ", 100) + "</nav>")) &&
+       boxed("<nav style=float:right>" + times("<p>box box box box box box box</p>", 3) + "</nav><p>" + text));
+    ok("there is none in a list, or a flex", !boxed("<ul><li>" + with_a_box("float:right", 100) + "</ul>") &&
+       !boxed("<div style=display:flex><div>a</div>" + with_a_box("float:right", 100).substr(9) + "</div>"));
+
+    same("and one that is not has all of its own",
+         lines("<div style=float:right><ul>" + times("<li>box box box box box</li>", 5) + "</ul></div><ol><li>text</ol>", 60),
+         times("• box box box box box\n", 5) + "\n1. text\n");
+    same("a letter that floats is still the first of a word", lines("<p><span style=float:left>O</span>nce"), "Once\n");
+    same("and a number at the end of a line on it", lines("<ul><li>Item <span style=float:right>12</span></ul>"), "• Item 12\n");
+    same("a long one in a sentence is not in it", lines("<p>a <span style=float:right>" + times("b", 90) + "</span> c", 100),
+         "a\n" + times("b", 90) + "\nc\n");
+
+    // In a random page, everything is there once and nothing is on top of it.
+    static const std::vector<std::string> TAGS = {
+        "div style=float:left", "div style=float:right", "table style=float:right", "tr", "td", "th", "p", "p", "p", "div", "h2", "ul", "li",
+        "blockquote", "nav", "pre", "section", "span style=float:left", "a href=/x", "hr"
+    };
+
+    std::mt19937 rng(398);
+    int lost = 0, over = 0, order = 0, boxes = 0;
+
+    for(int i = 0; i < 3000; i++) {
+        std::string s;
+        int count = 0;
+
+        for(unsigned int n = 20 + rng() % 40; n > 0; n--) {
+            const std::string& tag = TAGS[rng() % TAGS.size()];
+
+            if(rng() % 3 == 0) s += "</" + tag.substr(0, tag.find(' ')) + ">";
+            else s += "<" + tag + ">";
+
+            for(unsigned int w = rng() % 30; w > 0 && count < 676; w--, count++)
+                s += "w" + std::string(1, char('a' + count / 26)) + std::string(1, char('a' + count % 26)) + "z ";
+        }
+
+        const page::content c = read(s);
+        const std::size_t width = 30 + rng() % 70, room = width + rng() % 60;
+
+        std::string main, side;
+        std::size_t last = 0;
+        bool any = false;
+
+        for(const page::line& l : page::lines(c, width, room)) {
+            const auto columns = [](const page::pieces& all) {
+                std::size_t n = 0;
+                for(const page::piece& p : all) n += jlib::util::utf8_columns(p.text);
+                return n;
+            };
+
+            for(const page::piece& p : l.text) for(const char ch : p.text) if(ch >= 'a' && ch <= 'z') main += ch;
+            for(const page::piece& p : l.beside) for(const char ch : p.text) if(ch >= 'a' && ch <= 'z') side += ch;
+
+            order += l.from < last;
+            last = l.from;
+
+            if(!l.boxed) { over += !l.beside.empty(); continue; }
+
+            any = true;
+            order += c.blocks[l.beside_from].box < 0;
+            over += columns(page::join(l).all) > room;
+            over += l.beside_at > l.text_at ? columns(l.text) + 3 > l.beside_at : columns(l.beside) + 3 > l.text_at;
+        }
+
+        boxes += any;
+
+        for(int w = 0; w < count; w++) {
+            const std::string word = "w" + std::string(1, char('a' + w / 26)) + std::string(1, char('a' + w % 26)) + "z";
+
+            // A table that is a list says its headings again.
+            if((main + "." + side).find(word) == std::string::npos) { lost++; break; }
+        }
+    }
+
+    ok("in 3,000 pages, with boxes in a good many", boxes > 100, std::to_string(boxes));
+    ok("nothing is lost", lost == 0, std::to_string(lost));
+    ok("nothing is on top of anything", over == 0, std::to_string(over));
+    ok("and it is all in order", order == 0, std::to_string(order));
+}
+
 static void as_markdown() {
     std::cout << "\nas Markdown:\n";
 
@@ -472,6 +617,7 @@ int main() {
     links();
     only_the_main_part();
     what_is_for_getting_about();
+    side_by_side();
     as_markdown();
     a_part_at_a_time();
     a_strangers_words();

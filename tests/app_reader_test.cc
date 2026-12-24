@@ -236,6 +236,16 @@ static void folds() {
     for(const reader::heading& x : r.headings()) h += std::to_string(x.level) + x.text + " ";
     ok("the headings are the page's, and not a menu's", h == "1Title 2Section ", h);
 
+    reader s = of(SITE, 40, 5);
+    ok("a place after some that are folded is where it is", s.go_to("s") && row(s, s.top()) == "Section", row(s, s.top()));
+
+    reader one = of("<p>text<nav aria-label='A menu whose name goes on for more than there is room for'><p>a<p>b<p>c</nav>"
+                    "<p><a href=/x>x</a>", 20, 1);
+    one.next();
+    ok("a fold is gone to, and not the gap above it", row(one, one.top()).find("▸ A menu") == 0, row(one, one.top()));
+    one.next();
+    ok("one with a long name is one", one.link() == "https://x.org/x", screen(one));
+
     ok("a header with the title in it is not folded",
        all(of("<header><h1>Title</h1><p>a<p>b<p>c</header><p>d")).find("Title") == 0);
     ok("nor is what is all there is", all(of("<nav><p>a<p>b<p>c</nav>")) == "a\n\nb\n\nc\n");
@@ -314,13 +324,113 @@ static void wide_code() {
     ok("it may use more room than text does", row(r, 2) == "0123456789abcdefghij你好xyz0123");
 }
 
+static void beside_the_text() {
+    std::cout << "\nbeside the text:\n";
+
+    const std::string page =
+        "<h1>Title</h1><table style=float:right><caption>Facts</caption>"
+        "<tr><th>Made by<td><a href=/who>Somebody or other whose name is long</a><tr><th>In<td><a href=/year>1992</a>"
+        "<tr><th>Kind<td>Browser<tr><th>Known for<td>the spice<tr><th>Seen in<td>terminals of all kinds</table>"
+        "<p>word word word word word word word word word <a href=/one>a link that goes on to the next row</a> word word "
+        "word word word word word word word word word word word word word the spice must word word word "
+        "<a href=/two>two</a><p id=beside>1<p>2<p id=after><a href=/three>three</a>" + paragraphs(30);
+
+    reader r = of(page, 80, 40);
+
+    ok("it is there", screen(r).find(" │ Facts") != std::string::npos && row(r, 3).find("word word") == 0, screen(r, 14));
+
+    std::string order;
+    while(r.next()) order += r.link().substr(r.link().rfind('/')) + " ";
+    ok("the links of the text, those of the box, and those below", order == "/one /two /who /year /three ", order);
+
+    r.previous(); r.previous();
+    ok("one in the box is all of it and no more, on however many rows", r.link() == "https://x.org/who" &&
+       screen(r).find("<Somebody or other>\n") != std::string::npos && screen(r).find("<whose name is long>\n") != std::string::npos,
+       screen(r, 14));
+    r.previous(); r.previous();
+    ok("and so is one in the text", r.link() == "https://x.org/one" && screen(r).find("word <a>   │ Facts\n<link that goes on to the next row> word word word │ Made by    Some") != std::string::npos, screen(r, 14));
+
+    ok("one in the box can be pointed at", r.choose(4, 64) && r.link() == "https://x.org/who" && !r.choose(4, 50) &&
+       !r.choose(4, 49) && r.choose(4, 2) && r.link() == "https://x.org/one", r.link());
+
+    ok("a phrase is found in each, and not across the two", r.find("the spice") == 2 && r.find("word made by") == 0 &&
+       r.find("terminals of all kinds") == 1, std::to_string(r.found()));
+    ok("wherever it goes on", r.find("on to the next row word") == 1 && screen(r).find("{") != std::string::npos, screen(r, 14));
+
+    r.find("");
+    r.go_to("after");
+    ok("a place below it", row(r, r.top()) == "three", row(r, r.top()));
+    r.go_to("beside");
+    ok("one beside it is where the text is, and not the gap above", row(r, r.top()).find("1 ") == 0, row(r, r.top()));
+    r.go_to("after");
+    r.size(40, 40, 40);
+    ok("is the same one where there is no room for the box", row(r, r.top()) == "three" &&
+       all(r).find("│") == std::string::npos, row(r, r.top()));
+    r.size(80, 40, 80);
+    ok("and when there is again", row(r, r.top()) == "three" && all(r).find("│") != std::string::npos);
+
+    // Every two words of a paragraph that is beside a box and then below it.
+    std::string words, lost;
+    for(int i = 100; i < 260; i++) words += "w" + std::to_string(i) + " ";
+
+    reader w = of("<div style=float:right>" + std::string("<p>box box box box box box box<p>box box box box box box box<p>box box box box box box box") +
+                  " <a href=/box>boxed</a></div><p>" + words, 80, 40);
+
+    for(int i = 100; i < 259; i++) {
+        const std::string two = "w" + std::to_string(i) + " w" + std::to_string(i + 1);
+        if(w.find(two) != 1) lost += two + ", ";
+    }
+
+    ok("a phrase is found where the text goes on below the box", all(w).find("│") != std::string::npos && lost.empty(), lost);
+
+    reader l = of("<div style=float:right>" + std::string("<p><a href=/b1>box box box</a> box box box box<p><a href=/b2>box box</a> box box box box box"
+                  "<p>box box box box <a href=/b3>box box box</a></div><p><a href=/long>") + words + "</a>", 80, 40);
+
+    l.next();
+    std::string lit;
+    for(std::size_t i = 0; i < l.rows(); i++) for(const reader::span& s : l.row(i)) if(s.chosen) lit += s.text;
+    ok("and a link that is long is not chosen along with those beside it", l.link() == "https://x.org/long" &&
+       lit.find("w100") == 0 && lit.find("box") == std::string::npos, lit);
+
+    l.size(50, 40, 50);
+    const bool none = all(l).find("│") == std::string::npos;
+    l.size(50, 40, 90);
+    ok("more room, and no more for the text, is room for a box", none && all(l).find("│") != std::string::npos);
+
+    const std::string menu = "<p>a<p>b<p>c<p><a href=/m>m</a>";
+
+    reader m = of("<div style=float:right>" + std::string("<p>box box box box box box box box</p>") + "<p>box box box box box box box box</p>"
+                  "<p>box</p><p>box</p><p>box</p><p>box</p><p>box box box box box box box box</p><p>last</div><p>one<h2>Two</h2><nav>" + menu + "</nav><p>three<p>four<p>five<p>six", 80, 40);
+
+    ok("a menu that is folded away is a row beside the box, and the text goes on",
+       screen(m, 9).find("▸ Menu (1 link)") != std::string::npos && all(m).find("▸ Menu (1 link)") < all(m).find("last") &&
+       all(m).find("three") < all(m).find("│ last"), screen(m, 20));
+    m.next();
+    ok("which can be chosen", m.unfold() && all(m).find("▾ Menu") != std::string::npos && all(m).find("a  ") != std::string::npos &&
+       screen(m, 12).find("<▾ Menu>") != std::string::npos, screen(m, 12));
+
+    reader i = of("<div style=float:right><p>box box box box box box box box<p>box box box box box box box box<nav>" + menu +
+                  "</nav><p>last box box box box box</div><p>" + words, 80, 40);
+
+    ok("and so is one in a box", screen(i, 9).find("│ ▸ Menu (1 link)") != std::string::npos, screen(i, 9));
+    while(i.next() && i.link().empty()) if(i.unfold()) break;
+    ok("which can be opened", all(i).find("│ ▾ Menu") != std::string::npos && all(i).find("│ m") != std::string::npos, screen(i, 14));
+
+    reader h = of("<h2>One</h2><div style=float:right><h3>In a box</h3><p>" + std::string(60, 'x') + "<p>b b b b b b b b b b b b"
+                  "<p>c</div><p>" + paragraphs(20) + "<h2>Two</h2>" + paragraphs(20), 80, 10);
+    h.scroll(3);
+    ok("the text is not under a heading of the box's", h.under() == 0, std::to_string(h.under()));
+}
+
 static void anything_at_all() {
     std::cout << "\nanything at all:\n";
 
     static const char* const PARTS[] = {
         "<nav>", "</nav>", "<header>", "</header>", "<footer>", "</footer>", "<main>", "</main>", "<p>", "word ", "<a href=/x>",
         "<a href=/y>", "</a>", "<h1>", "</h1>", "<h2 id=h>", "</h2>", "<table><tr><td>", "<td>", "</table>", "<pre>a\tb\n", "</pre>",
-        "<blockquote>", "</blockquote>", "<ul><li>", "</ul>", "你好 ", "a long run of words to be folded somewhere ", "<hr>", "<br>"
+        "<blockquote>", "</blockquote>", "<ul><li>", "</ul>", "你好 ", "a long run of words to be folded somewhere ", "<hr>", "<br>",
+        "<div style=float:right>", "<table style=float:left>", "</div>", "a long run of words to be put beside something, or not ",
+        "a long run of words to be put beside something, or not "
     };
 
     std::mt19937 random(398);
@@ -333,7 +443,7 @@ static void anything_at_all() {
         std::string s;
         for(std::size_t n = up_to(60); n-- > 0; ) s += PARTS[up_to(std::size(PARTS))];
 
-        std::size_t width = 8 + up_to(60), height = 1 + up_to(20);
+        std::size_t width = 8 + up_to(90), height = 1 + up_to(20);
         reader r = of(s, width, height);
 
         for(int k = 0; k < 40; k++) {
@@ -348,7 +458,7 @@ static void anything_at_all() {
             case 8: r.go_to("h"); break;
             case 9: r.find(up_to(2) ? "word" : "of words to"); break;
             case 10: r.again(up_to(2)); break;
-            case 11: width = 8 + up_to(60); height = 1 + up_to(20); r.size(width, height, width + up_to(20)); break;
+            case 11: width = 8 + up_to(90); height = 1 + up_to(20); r.size(width, height, width + up_to(20)); break;
             case 12: r.choose(up_to(height), up_to(width)); break;
             case 13: if(!r.headings().empty()) r.go_to_heading(up_to(r.headings().size())); break;
             }
@@ -393,6 +503,7 @@ int main() {
     headings();
     looking();
     wide_code();
+    beside_the_text();
     anything_at_all();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures

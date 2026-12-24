@@ -263,7 +263,7 @@ static std::vector<const html::node*> elements(const html::document& d) {
     return out;
 }
 
-/** As the browser's five are written, but for what comes to the same here. */
+/** As the browser's six are written, but for what comes to the same here. */
 static std::string named(const css::style& s) {
     static const char* const DISPLAY[] = {
         "none", "contents", "inline", "inline-block", "block", "list-item",
@@ -275,25 +275,28 @@ static std::string named(const css::style& s) {
     return std::string(DISPLAY[int(s.shown)]) + (s.visible ? " visible" : " hidden") +
         (s.keep_spaces ? s.keep_newlines ? " preserve" : " preserve-spaces"
                        : s.keep_newlines ? " preserve-breaks" : " collapse") +
-        (s.wrap ? " wrap" : " nowrap") + (s.marker ? " marked" : " unmarked");
+        (s.wrap ? " wrap" : " nowrap") + (s.marker ? " marked" : " unmarked") +
+        (s.floats == css::style::side::left ? " left" : s.floats == css::style::side::right ? " right" : " none");
 }
 
 static std::string folded(const std::string& all, const html::node& n) {
     std::istringstream in(all);
-    std::string shown, visible, spaces, wrap, marker;
+    std::string shown, visible, spaces, wrap, marker, floats;
 
-    in >> shown >> visible >> spaces >> wrap >> marker;
+    in >> shown >> visible >> spaces >> wrap >> marker >> floats;
 
     if(shown == "flow-root") shown = "block";
     if(visible == "collapse") visible = "hidden";
     if(spaces == "break-spaces") spaces = "preserve";
+    if(floats == "inline-start") floats = "left";
+    if(floats == "inline-end") floats = "right";
 
     // A browser makes these a box whatever they are told, and there is nothing
     // in one to run into the next line.
     if((n.is("button") || n.is("input")) && shown != "none")
         shown = shown.compare(0, 6, "inline") == 0 || shown == "table-cell" ? "inline" : "block";
 
-    return shown + " " + visible + " " + spaces + " " + wrap + " " + marker;
+    return shown + " " + visible + " " + spaces + " " + wrap + " " + marker + " " + floats;
 }
 
 static void against_a_browser() {
@@ -610,11 +613,39 @@ static void a_stylesheet_made_to_be_expensive() {
                 times("<b><i><u>", 150) + times("</u></i></b>", 150) + "<script id=s>x</script><p id=z>"));
 }
 
+static void floating() {
+    std::cout << "\nfloating:\n";
+
+    const auto of = [](const std::string& page) {
+        const html::document d = html::parse("<!DOCTYPE html>" + page);
+
+        css::styles s;
+        for(const css::source& from : css::sources(d)) s.add(from.text);
+
+        const css::computed c = s.of(d);
+
+        for(const html::node* n = &d.root(); n; n = n->after(&d.root()))
+            if(n->get("id")) return c.at(n);
+
+        return css::style();
+    };
+
+    typedef css::style::side side;
+
+    const css::style s = of("<span id=x style=float:left>");
+
+    ok("it is a block, and says what it would have been", s.floats == side::left && s.shown == css::display::block &&
+       s.otherwise == css::display::inline_);
+    ok("`all` is of this as well", of("<style>#x { all: unset }</style><style>div { float: right }</style><div id=x>").floats == side::none);
+    ok("and what is in it does not", of("<div style=float:left><p id=x>").floats == side::none);
+}
+
 int main() {
     std::cout << std::unitbuf;
 
     the_syntax_suite();
     against_a_browser();
+    floating();
     how_much_a_selector_weighs();
     what_a_browser_would_say_differently();
     media();

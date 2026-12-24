@@ -102,6 +102,28 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
 
     safe(page::text(all), in);
 
+    // And with room for a box, which may be on top of nothing.
+    std::size_t last = 0;
+
+    for(const page::line& l : page::lines(c, width, width + 60)) {
+        JLIB_FUZZ_CHECK(l.from >= last && l.from < c.blocks.size(), in);
+        last = l.from;
+
+        const page::joined j = page::join(l);
+        std::size_t columns = 0, before = 0;
+
+        for(std::size_t i = 0; i < j.all.size(); i++) {
+            if(i == j.beside) before = columns;
+            columns += jlib::util::utf8_columns(j.all[i].text);
+        }
+
+        if(!l.boxed) continue;
+
+        JLIB_FUZZ_CHECK(l.beside_from < c.blocks.size() && c.blocks[l.beside_from].box >= 0, in);
+        JLIB_FUZZ_CHECK(columns <= width + 60, in);
+        JLIB_FUZZ_CHECK(l.beside.empty() || before == l.beside_at, in);
+    }
+
     // In parts, it gets to the end.
     std::size_t at = 0, parts = 0;
 
