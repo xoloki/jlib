@@ -237,6 +237,44 @@ int main() {
         ok("  and yes to each does it", sc.last_body.find("hunter2") != std::string::npos &&
            t.get("AGENTS.md") == "new\n", r.err);
 
+        {
+            // The secret, then the build it wrote something for: the third
+            // question is the build's.
+            run_result b;
+
+            t.put("AGENTS.md", "old\n");
+
+            try {
+                b.status = sys::run({ "sh", "-c", "printf 'y\\ny\\nn\\n' | \"$@\"", "sh", jcode, "--url", url,
+                                      "--root", t.path, "--yes", "--build", "echo built", "do it" }, b.out, b.err);
+            }
+            catch(std::exception& e) { b.err = e.what(); }
+
+            ok("a build after a secret was read is asked about",
+               b.err.find("jcode: run echo built? .env was read in this session, and a build could send it "
+                          "anywhere [y/N]") != std::string::npos, b.err);
+            ok("  and no is said to be that", b.err.find("written, and not built") != std::string::npos &&
+               t.get("AGENTS.md") == "new\n", b.err);
+
+            // Offered on the command line it has been read as well.
+            sc.calls.clear();
+            t.put("AGENTS.md", "old\n");
+
+            b = run_result();
+
+            try {
+                b.status = sys::run({ "sh", "-c", "printf 'y\\nn\\n' | \"$@\"", "sh", jcode, "--url", url,
+                                      "--root", t.path, "--yes", "--build", "echo built", "do it", ".env" },
+                                    b.out, b.err);
+            }
+            catch(std::exception& e) { b.err = e.what(); }
+
+            ok("  and one that was named is a secret that was read",
+               b.err.find("jcode: run echo built? .env was read") != std::string::npos, b.err);
+
+            sc.calls = { { "c1", "read_file", R"({"path":".env"})" } };
+        }
+
         r = answering("");
 
         ok("  and nobody there is no", sc.last_body.find("hunter2") == std::string::npos, r.err);

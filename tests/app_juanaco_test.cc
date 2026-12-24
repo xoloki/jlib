@@ -682,6 +682,17 @@ int main() {
 
         std::remove(config.c_str());
 
+        {
+            std::ofstream c(config);
+
+            c << "unattended = on\n";
+        }
+
+        refused({}, "config:1: unattended is for a project's own section",
+                "  and leave to write and build, for every project there is");
+
+        std::remove(config.c_str());
+
         refused({ "--attempts", "0" }, "--attempts: attempts is at least 1",
                 "  and no attempts, from a flag");
 
@@ -1531,7 +1542,7 @@ int main() {
 
             p->send("/files\r/mode\r/stats\r/help\r");
 
-            until(*p, [](const tests::vt& v) { return v.shows("At a write question"); }, 5.0);
+            until(*p, [](const tests::vt& v) { return v.shows("At a question"); }, 5.0);
 
             const bool away = press(*p, BACK).shows(MORE);
 
@@ -2299,7 +2310,7 @@ int main() {
             std::string q = asks(*p, "read it");
 
             ok("a secret is asked about in the middle of a reply, --yes or not",
-               q.find("? read .env? it may hold a secret   [y] yes") == 0, q + shown(*p).dump());
+               q.find("? read .env? it may hold a secret   [y] yes   [a] yes, all session   [n] no") == 0, q + shown(*p).dump());
 
             q = answer(*p, "n");
 
@@ -2368,7 +2379,7 @@ int main() {
                q + shown(*p).dump());
 
             ok("  too long for a row, it wraps, and says how to answer it",
-               shown(*p).row(PROMPT_ROW) == "[y] yes   [n] no   [Esc] stop asking" &&
+               shown(*p).row(PROMPT_ROW) == "[y] yes   [a] yes, all session   [n] no   [Esc] stop asking" &&
                    shown(*p).row(PROMPT_ROW - 1).find("? create AGENTS.md?") == 0, shown(*p).dump());
 
             answer(*p, "n");
@@ -2465,6 +2476,300 @@ int main() {
 
             std::remove(config.c_str());
             sc.calls.clear();
+        }
+    }
+
+    {
+        // **What a session remembers** (#519): what was agreed to for all of
+        // it, and that it has read a secret. And the question before the
+        // first prompt that could write and build with nobody asked.
+        std::cout << "\nfor the rest of the session (#519):\n";
+
+        tests::tree tr;
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            tr.put(".env", "TOKEN=hunter2\n");
+            tr.put("a.cc", "a\n");
+
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto idle = [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("idle") != std::string::npos;
+        };
+
+        // Until it asks something new, or is done with `requests` sent.
+        const auto next = [&](tests::pty& p, const std::string& was, int requests) {
+            std::string q;
+
+            until(p, [&](const tests::vt& v) {
+                q = question_on(v);
+
+                return q != was && (!q.empty() || (sc.requests >= requests && idle(v)));
+            }, 20.0);
+
+            return q;
+        };
+
+        const auto asks = [&](tests::pty& p, const std::string& prompt) {
+            const int n = sc.requests + 1;
+
+            // The last prompt's place is empty before this one is typed.
+            p.send(prompt + "\r");
+
+            std::string q;
+
+            until(p, [&](const tests::vt& v) {
+                q = question_on(v);
+
+                return !q.empty() || (sc.requests >= n && idle(v));
+            }, 20.0);
+
+            return q;
+        };
+
+        const auto answer = [&](tests::pty& p, const std::string& key) {
+            const std::string was = question_on(shown(p));
+
+            p.send(key);
+
+            return next(p, was, sc.requests);
+        };
+
+        const auto says = [](tests::pty& p, const std::string& command, const std::string& want) {
+            p.send(command + "\r");
+
+            return until(p, [&want](const tests::vt& v) { return v.shows(want); }, 5.0);
+        };
+
+        const auto quit = [](tests::pty& p) {
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        };
+
+        // Each prompt's reply writes something else, so there is always
+        // something to ask about.
+        const auto writes = [&](const std::string& name, const std::string& text) {
+            sc.content = name + "\n```\n" + text + "\n```\n";
+        };
+
+        {
+            std::unique_ptr<tests::pty> p = start({});
+
+            writes("a.cc", "one");
+
+            const std::string q = asks(*p, "first");
+
+            ok("an edit can be agreed to for the session", q.find("[a] yes, all session") != std::string::npos, q);
+
+            answer(*p, "a");
+
+            ok("  it is written, and that is on record", tr.get("a.cc") == "one\n" &&
+               shown(*p).shows("yes, all session"), shown(*p).dump());
+
+            writes("a.cc", "two");
+
+            ok("  the next prompt does not ask", asks(*p, "second").empty() && tr.get("a.cc") == "two\n",
+               shown(*p).dump());
+
+            writes("b.cc", "x");
+
+            ok("  but about another file it does", asks(*p, "third").find("? create b.cc?") == 0, shown(*p).dump());
+
+            answer(*p, "n");
+
+            ok("/rules says what was agreed to", says(*p, "/rules", "-- agreed to until /new: edit a.cc") ||
+               shown(*p).shows("agreed to until /new: edit a.cc"), shown(*p).dump());
+
+            ok("  and the rules", shown(*p).shows("deny   read, edit  .git/, and juanaco's own") &&
+               shown(*p).shows("an edit is asked about"), shown(*p).dump());
+
+            says(*p, "/new", "a fresh conversation");
+
+            writes("a.cc", "three");
+
+            ok("/new ends it", asks(*p, "fourth").find("? write a.cc?") == 0, shown(*p).dump());
+
+            answer(*p, "n");
+            quit(*p);
+        }
+
+        {
+            // Read, and then built, in one prompt.
+            std::unique_ptr<tests::pty> p = start({ "--build", "echo building", "--loop" });
+
+            sc.calls = { { "c1", "read_file", R"({"path":".env"})" }, { "c2", "build", "{}" } };
+            sc.calls_each_prompt = true;
+            sc.content = "Done.";
+
+            asks(*p, "look");
+
+            const std::string q = answer(*p, "a");
+
+            ok("a build after a secret was read is asked about, and not for the session",
+               q.find("? run echo building? .env was read in this session") == 0 &&
+                   q.find("[a]") == std::string::npos, q + shown(*p).dump());
+
+            p->send("a");
+            p->settle(0.5);
+
+            ok("  so that a is no answer", question_on(shown(*p)) == q, shown(*p).dump());
+
+            p->send("y");
+            next(*p, q, sc.requests);
+
+            ok("  yes runs it", sc.last_body.find("building") != std::string::npos, sc.last_body.substr(0, 300));
+
+            // The read is agreed to and the build has nothing new in it.
+            sc.last_body.clear();
+
+            ok("  and the next prompt asks neither again, and does both", asks(*p, "again").empty() &&
+               sc.last_body.rfind("hunter2") > sc.last_body.rfind("again") &&
+               sc.last_body.rfind("building") > sc.last_body.rfind("again") &&
+               sc.last_body.rfind("building") != std::string::npos, sc.last_body);
+
+            ok("/rules says what it has read", says(*p, "/rules", "it has read .env, so a build is asked about"),
+               shown(*p).dump());
+
+            quit(*p);
+
+            // Back again, it has still read it, and nothing is agreed to.
+            sc.calls = { { "c1", "build", "{}" } };
+
+            p = start({ "--build", "echo building", "--loop", "--resume" });
+
+            ok("a resumed session has still read it",
+               asks(*p, "build it").find("? run echo building? .env was read") == 0, shown(*p).dump());
+
+            answer(*p, "n");
+
+            says(*p, "/new", "a fresh conversation");
+
+            sc.last_body.clear();
+
+            ok("  and a new one has not", asks(*p, "build it").empty() &&
+               sc.last_body.find("building") != std::string::npos, shown(*p).dump());
+
+            quit(*p);
+
+            p = start({ "--build", "echo building", "--loop", ".env" });
+
+            ok("one that you offer it is read as well",
+               asks(*p, "build it").find("? run echo building? .env was read") == 0, shown(*p).dump());
+
+            answer(*p, "n");
+            quit(*p);
+
+            sc.calls.clear();
+            sc.calls_each_prompt = false;
+        }
+
+        {
+            const std::vector<std::string> both = { "--yes", "--build", "echo building", "--loop" };
+            const std::string QUESTION = "? with --yes and the build on, a model can write code and run it";
+
+            writes("a.cc", "one");
+
+            std::unique_ptr<tests::pty> p = start(both);
+
+            const int before = sc.requests;
+
+            std::string q = asks(*p, "go");
+
+            ok("with yes and a build it asks before anything is sent",
+               q.find(QUESTION) == 0 && q.find("[a]") == std::string::npos && sc.requests == before,
+               q + shown(*p).dump());
+
+            p->send("\x1b");
+
+            until(*p, [](const tests::vt& v) { return question_on(v).empty(); }, 5.0);
+
+            ok("  Escape sends nothing, and the prompt is back",
+               sc.requests == before && shown(*p).row(PROMPT_ROW) == "> go", shown(*p).dump());
+
+            p->send("\r");
+
+            until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 5.0);
+
+            p->send("y");
+            next(*p, q, before + 1);
+
+            ok("  yes goes on, and writes and builds with nothing more asked",
+               tr.get("a.cc") == "one\n" && shown(*p).shows("|  building"), shown(*p).dump());
+
+            writes("a.cc", "two");
+
+            ok("  and it is asked once", asks(*p, "more").empty() && tr.get("a.cc") == "two\n", shown(*p).dump());
+
+            quit(*p);
+
+            writes("a.cc", "three");
+
+            p = start(both);
+
+            q = asks(*p, "go");
+            q = answer(*p, "n");
+
+            ok("no goes on too, with each write asked about", q.find("? write a.cc?") == 0, q + shown(*p).dump());
+
+            answer(*p, "y");
+
+            writes("a.cc", "four");
+
+            ok("  and from then on", asks(*p, "more").find("? write a.cc?") == 0, shown(*p).dump());
+
+            answer(*p, "n");
+            quit(*p);
+
+            // Turned on later.
+            writes("a.cc", "five");
+
+            p = start({ "--yes", "--build", "echo building" });
+
+            ok("with the build off there is nothing to ask", asks(*p, "go").empty(), shown(*p).dump());
+
+            says(*p, "/mode build on", "-- build on");
+
+            ok("  and when it is turned on there is", asks(*p, "go on").find(QUESTION) == 0, shown(*p).dump());
+
+            answer(*p, "n");
+
+            if(!question_on(shown(*p)).empty()) answer(*p, "n");
+
+            quit(*p);
+
+            // A build that is asked about by itself is not run unasked.
+            std::ofstream(config) << "ask = run echo *\n";
+
+            p = start(both);
+
+            ok("nor is there when a rule asks about the build", asks(*p, "go").find("? run echo building?") == 0,
+               shown(*p).dump());
+
+            answer(*p, "n");
+            quit(*p);
+
+            std::ofstream(config) << "[" << tr.path << "]\nunattended = on\n";
+
+            writes("a.cc", "six");
+
+            p = start(both);
+
+            ok("a project's section can answer it for good", asks(*p, "go").empty() && tr.get("a.cc") == "six\n",
+               shown(*p).dump());
+
+            quit(*p);
+
+            std::remove(config.c_str());
         }
     }
 

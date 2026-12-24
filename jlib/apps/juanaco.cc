@@ -221,8 +221,14 @@ void absorb(const event& e, state& s, transcript& t) {
 
         return;
 
+    case news::recalled:
+        s.memory = e.memory;
+
+        return;
+
     case news::ask:
         s.question = e.text;
+        s.lasting = e.lasting;
 
         // **Typeahead must not answer a question nobody has seen.** A key
         // already in the input buffer when the question appears was pressed
@@ -231,6 +237,16 @@ void absorb(const event& e, state& s, transcript& t) {
 
         return;
     }
+}
+
+/**
+ * Whether a model could write something and have it run with nobody asked: an
+ * edit is not asked about, and neither is the build.
+ */
+bool can_run_its_own(const options& o, const state& s) {
+    return o.yes && s.build && !o.build.empty() &&
+           gate_of(o).judge(jlib::apps::rules::act::run, o.build).says ==
+               jlib::apps::rules::answer::allow;
 }
 
 volatile std::sig_atomic_t g_interrupted = 0;
@@ -494,6 +510,10 @@ int main(int argc, char** argv) {
     s.model = o.model;
     s.names = s.session.names;
 
+    // That it has read a secret comes back with the conversation, which may
+    // have it. What was agreed to does not, as `yes` does not.
+    s.memory.secrets = s.session.secrets;
+
     // As well as the session's, and once each.
     for(const std::string& n : o.names) {
         bool there = false;
@@ -612,6 +632,40 @@ int main(int argc, char** argv) {
 
     // When the request in flight went out, for the status line's clock.
     std::chrono::steady_clock::time_point began;
+
+    // Send `text`: on a thread of its own, and what comes of it by `worker`.
+    const auto go = [&](const std::string& text) {
+        t.add(kind::you, text);
+
+        if(!s.titled) s.task = text;
+
+        worker.reset(new sys::relay<event>());
+
+        confirm = std::make_shared<confirmer>();
+
+        // By value into the thread: see `job`, which is copied for
+        // exactly this.
+        const job j = compose(o, s, text);
+
+        // The confirmer by shared pointer, so it outlives a worker
+        // that is still inside wait() whatever order teardown runs in.
+        std::shared_ptr<confirmer> asks = confirm;
+
+        worker->start([j, asks](sys::relay<event>& r) {
+            work(r, j, *asks);
+        });
+
+        began = std::chrono::steady_clock::now();
+
+        s.working = true;
+        s.streaming = false;
+        s.cancelling = false;
+        s.elapsed = 0;
+
+        // A new request has said nothing yet: the last one's
+        // progress would be a stale number on the status line.
+        s.prefill_done = s.prefill_total = 0;
+    };
 
     std::string prompt;
     std::size_t caret = 0;
@@ -775,11 +829,13 @@ int main(int argc, char** argv) {
         // prompt must not answer the dialog -- so nothing else is read until
         // it is answered. Resize was handled above, and Ctrl-C arrives as a
         // signal rather than a key, so neither is trapped here.
-        if(!s.question.empty() && confirm) {
+        if(!s.question.empty() && (confirm || !s.held.empty())) {
             jcode::consent said;
             const char* word = 0;
 
             if(c == 'y' || c == 'Y')      { said = jcode::consent::yes;  word = "yes"; }
+            else if((c == 'a' || c == 'A') && s.lasting)
+                                          { said = jcode::consent::always; word = "yes, all session"; }
             else if(c == 'n' || c == 'N') { said = jcode::consent::no;   word = "no"; }
             else if(c == 27)              { said = jcode::consent::stop; word = "stop"; }
             else continue;
@@ -790,6 +846,37 @@ int main(int argc, char** argv) {
             t.add(kind::edit, "asked: " + s.question + " " + word);
 
             s.question.clear();
+
+            // **The question before a prompt goes** (#519), which no worker
+            // is waiting for: the prompt is.
+            if(!s.held.empty()) {
+                const std::string text = s.held;
+
+                s.held.clear();
+
+                // Not sent, and back where it was typed.
+                if(said == jcode::consent::stop) {
+                    prompt = text;
+                    caret = prompt.size();
+                }
+                else {
+                    s.unattended = true;
+
+                    if(said == jcode::consent::no) {
+                        o.yes = false;
+
+                        t.add(kind::note, "every write is asked about first, then");
+                    }
+
+                    go(text);
+                }
+
+                ui::flush();
+
+                sc.draw(t, s, prompt, caret);
+
+                continue;
+            }
 
             if(said == jcode::consent::stop) {
                 // Stop, and stop the work too: a person who has seen enough
@@ -857,36 +944,19 @@ int main(int argc, char** argv) {
                     line.size() > 1 && line[0] == '/' && line[1] == '/'
                         ? line.substr(1) : line;
 
-                t.add(kind::you, text);
+                // **A model that may write and may build can write a program
+                // and run it**, which is more than either says, so the two
+                // together are asked about, once, before the first prompt that
+                // has them both (#519).
+                if(!s.unattended && !o.unattended && can_run_its_own(o, s)) {
+                    s.held = text;
+                    s.lasting = false;
+                    s.question = "with --yes and the build on, a model can write code and run it "
+                                 "without asking you. Go on?";
 
-                if(!s.titled) s.task = text;
-
-                worker.reset(new sys::relay<event>());
-
-                confirm = std::make_shared<confirmer>();
-
-                // By value into the thread: see `job`, which is copied for
-                // exactly this.
-                const job j = compose(o, s, text);
-
-                // The confirmer by shared pointer, so it outlives a worker
-                // that is still inside wait() whatever order teardown runs in.
-                std::shared_ptr<confirmer> asks = confirm;
-
-                worker->start([j, asks](sys::relay<event>& r) {
-                    work(r, j, *asks);
-                });
-
-                began = std::chrono::steady_clock::now();
-
-                s.working = true;
-                s.streaming = false;
-                s.cancelling = false;
-                s.elapsed = 0;
-
-                // A new request has said nothing yet: the last one's
-                // progress would be a stale number on the status line.
-                s.prefill_done = s.prefill_total = 0;
+                    ui::flush();
+                }
+                else go(text);
             }
 
             sc.draw(t, s, prompt, caret);

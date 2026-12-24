@@ -50,6 +50,9 @@ struct setting {
     std::string name;
     std::string value;
     std::string where;   ///< `FILE:LINE`, or the flag, for the complaint
+
+    /** Whether it is from a project's section of the file. */
+    bool section = false;
 };
 
 /**

@@ -822,10 +822,8 @@ std::string from_root(const std::string& root, const std::string& path) {
  * same thing another way.
  */
 std::string refused(const guard& may, rules::act what, const std::string& target,
-                    const rules::ruling& r)
+                    rules::ruling r)
 {
-    if(r.says == rules::answer::allow) return std::string();
-
     const std::string doing = std::string(what == rules::act::read ? "reading " :
                                           what == rules::act::edit ? "editing " : "running ") +
                               "\"" + target + "\"";
@@ -833,11 +831,38 @@ std::string refused(const guard& may, rules::act what, const std::string& target
     if(r.says == rules::answer::deny)
         return "error: " + doing + " is not allowed here (" + r.why + "). Go on without it.";
 
+    rules::memory& known = *may.memory;
+
+    // **A build can send out what a model has read**, so once it has read
+    // something that may be a secret a build is asked about, whatever was
+    // allowed before: once, and again when there is something new to run.
+    const bool leak = what == rules::act::run && !known.secrets.empty() && !known.built;
+
+    if(leak) {
+        r.says = rules::answer::ask;
+        r.why = known.secrets.back() + " was read in this session, and a build could send it anywhere";
+    }
+
+    if(r.says == rules::answer::allow) return std::string();
+
+    const std::string one = std::string(rules::spell(what)) + " " + target;
+
+    if(!leak && known.granted.count(one)) return std::string();
+
     if(!may.ask)
         return "error: " + doing + " needs somebody's permission, and there is nobody to ask. "
                "Go on without it.";
 
-    if(may.ask(what, target, r.why)) return std::string();
+    const consent c = may.ask(what, target, r.why, !leak);
+
+    if(c == consent::yes || c == consent::always) {
+        if(leak) known.built = true;
+        else if(c == consent::always) known.granted.insert(one);
+
+        if(may.remembered && (leak || c == consent::always)) may.remembered();
+
+        return std::string();
+    }
 
     return "error: the user was asked, and said no to " + doing + ". Go on without it, or say "
            "what you need it for.";
@@ -987,6 +1012,26 @@ attempts until_built(std::vector<ai::message> turns,
     return out;
 }
 
+void has_seen(const guard& may, const std::string& root, const std::string& name) {
+    const std::string at = under(root, name);
+
+    if(at.empty()) return;
+
+    const std::string real = from_root(under(root, "."), at);
+
+    if(!may.gate.secret(real, at) && !may.gate.secret(name, at)) return;
+
+    std::vector<std::string>& known = may.memory->secrets;
+
+    // Read again it is no news, and the build agreed to since is still that.
+    if(std::find(known.begin(), known.end(), real) != known.end()) return;
+
+    known.push_back(real);
+    may.memory->built = false;
+
+    if(may.remembered) may.remembered();
+}
+
 builder build_with(const std::vector<tool>& tools, const std::string& build) {
     return [tools, build]() -> built {
         built b;
@@ -1077,6 +1122,8 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
             std::ostringstream buf;
 
             buf << in.rdbuf();
+
+            has_seen(may, root, name);
 
             return lines_of(buf.str(), first == none ? 1 : first, last,
                             first != none || last != none, cap);
@@ -1191,6 +1238,8 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
 
                 shown += line + "\n";
             }
+
+            for(const auto& f : open) if(f.second) has_seen(may, root, f.first);
 
             // To the person and not to the model; see the description.
             if(may.say)
@@ -2849,7 +2898,7 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
 
 bool deliver(const reply& r, const std::string& root, const teller& say,
              const asker& ask, bool dry_run, std::vector<std::string>* written,
-             const rules::gate& gate)
+             const guard& may)
 {
     const std::string top = under(root, ".");
 
@@ -2895,17 +2944,19 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
             continue;
         }
 
-        const rules::ruling may =
-            rules::stricter(gate.judge(rules::act::edit, from_root(top, d.full), d.full),
-                            gate.judge(rules::act::edit, d.name, d.full));
+        const std::string real = from_root(top, d.full);
 
-        if(may.says == rules::answer::deny) {
-            say("refused " + d.name + ": " + may.why);
+        const rules::ruling said =
+            rules::stricter(may.gate.judge(rules::act::edit, real, d.full),
+                            may.gate.judge(rules::act::edit, d.name, d.full));
+
+        if(said.says == rules::answer::deny) {
+            say("refused " + d.name + ": " + said.why);
 
             continue;
         }
 
-        d.rule = may.why;
+        d.rule = said.why;
 
         if(d.what == outcome::unchanged) {
             say(d.name + " is already what the model sent");
@@ -2935,12 +2986,19 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
             continue;
         }
 
-        if(may.says == rules::answer::ask) {
+        const std::string one = std::string(rules::spell(rules::act::edit)) + " " + real;
+
+        if(said.says == rules::answer::ask && !may.memory->granted.count(one)) {
             const consent c = ask ? ask(d) : consent::no;
 
             if(c == consent::stop) stopped = true;
 
-            if(c != consent::yes) {
+            if(c == consent::always) {
+                may.memory->granted.insert(one);
+
+                if(may.remembered) may.remembered();
+            }
+            else if(c != consent::yes) {
                 say("left " + d.name + " alone");
 
                 continue;
@@ -2970,6 +3028,13 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
 
         if(w.what == outcome::written || w.what == outcome::created)
             wrote = true;
+    }
+
+    // Something new to run, so the last yes to a build was not about it.
+    if(wrote && may.memory->built) {
+        may.memory->built = false;
+
+        if(may.remembered) may.remembered();
     }
 
     return wrote;

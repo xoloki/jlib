@@ -39,6 +39,7 @@
  * the build then does is not seen from here: that is #520.
  */
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -85,6 +86,27 @@ struct rule {
  */
 std::string parse(answer says, const std::string& text, const std::string& where,
                   rule& into);
+
+/**
+ * What a session has been told and has seen, which some answers turn on.
+ *
+ * It lasts as long as the conversation does, since what a model has read is in
+ * there. `granted` is not kept with a saved one, any more than `yes` is:
+ * coming back to a session must not quietly bring back leave to do things.
+ */
+struct memory {
+    /** What was answered with yes for the session: `edit src/a.cc`. */
+    std::set<std::string> granted;
+
+    /** The files read that may hold a secret. */
+    std::vector<std::string> secrets;
+
+    /** Whether a build has been agreed to since the last of those was read,
+     *  and since a model last changed anything. */
+    bool built = false;
+
+    bool operator==(const memory&) const = default;
+};
 
 /** What was decided, and because of what. */
 struct ruling {
@@ -145,7 +167,14 @@ public:
     ruling judge(act what, const std::string& target,
                  const std::string& full = std::string()) const;
 
-    const std::vector<rule>& written() const { return m_rules; }
+    /**
+     * Whether what is in `target` may be a secret, however it came to be
+     * read: one of the names that usually are, or one that a rule holds back.
+     */
+    bool secret(const std::string& target, const std::string& full = std::string()) const;
+
+    /** The rules in force, a line for each, in the order they count. */
+    std::vector<std::string> describe() const;
 
 private:
     std::vector<rule> m_rules;      ///< the user's

@@ -55,6 +55,7 @@
 #include <jlib/ai/openai.hh>
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -411,6 +412,14 @@ conversation converse(std::vector<ai::message> turns,
                       const exchange& send,
                       unsigned int max_rounds = 8);
 
+/** What a person said when asked. */
+enum class consent {
+    yes,    ///< do it
+    always, ///< and do not ask again about this one, for the session (#519)
+    no,     ///< leave this one alone, and go on asking about the rest
+    stop    ///< leave this one alone, and every one after it, unasked
+};
+
 /**
  * What stands between a model and what its tools do (#519).
  *
@@ -420,13 +429,29 @@ conversation converse(std::vector<ai::message> turns,
 struct guard {
     rules::gate gate;
 
-    /** Asks a person whether `what` may be done to `target`; `why` is the
-     *  rule that has it asked, or empty. */
-    std::function<bool(rules::act what, const std::string& target, const std::string& why)> ask;
+    /**
+     * Asks a person whether `what` may be done to `target`; `why` is the rule
+     * that has it asked, or empty, and `lasting` whether consent::always is
+     * an answer to it.
+     */
+    std::function<consent(rules::act what, const std::string& target,
+                          const std::string& why, bool lasting)> ask;
 
     /** Tells a person what a model is not told. */
     std::function<void(const std::string&)> say;
+
+    /** What has been agreed to and read, for as long as the session is. */
+    std::shared_ptr<rules::memory> memory = std::make_shared<rules::memory>();
+
+    /** Called when `memory` has changed. */
+    std::function<void()> remembered;
 };
+
+/**
+ * That the model has been shown `name`: by a tool, or by being offered it. One
+ * that may hold a secret is remembered, and a build is then asked about.
+ */
+void has_seen(const guard& may, const std::string& root, const std::string& name);
 
 /**
  * The tools jcode offers, bounded by `root`.
@@ -706,13 +731,6 @@ std::vector<result> apply(const reply& r, const std::string& root,
 
 // ------------------------------------------------------------ the one policy
 
-/** What a person said to one edit. */
-enum class consent {
-    yes,    ///< write it
-    no,     ///< leave this one alone, and go on asking about the rest
-    stop    ///< leave this one alone, and every one after it, unasked
-};
-
 /** Asks about one edit that is already known to apply. */
 typedef std::function<consent(const result&)> asker;
 
@@ -767,7 +785,7 @@ typedef std::function<void(const std::string&)> teller;
 bool deliver(const reply& r, const std::string& root, const teller& say,
              const asker& ask = asker(), bool dry_run = false,
              std::vector<std::string>* written = 0,
-             const rules::gate& gate = rules::gate());
+             const guard& may = guard());
 
 /**
  * One prompt's conversation, as the next prompt should see it (#461).

@@ -181,6 +181,13 @@ struct script {
     bool calls_as_text = false;
 
     /**
+     * Make them again for each prompt (#519): what counts is a tool result
+     * since the last thing a user said, and not one anywhere before it, which
+     * a second prompt always has.
+     */
+    bool calls_each_prompt = false;
+
+    /**
      * Why the last request was refused, or empty (#499). **A tool result
      * must name a call made before it**, as Anthropic requires: one with no
      * `tool_call_id`, or one naming no call, is answered with a 400 in that
@@ -268,6 +275,8 @@ inline void serve(sys::socketstream& s, script& sc) {
                 const ai::message& m = asked.messages[i];
 
                 for(const ai::tool_call& t : m.tool_calls) made.push_back(t.id);
+
+                if(m.role == "user" && sc.calls_each_prompt) answered_a_call = false;
 
                 if(m.role != "tool") continue;
 

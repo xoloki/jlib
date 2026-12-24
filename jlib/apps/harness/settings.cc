@@ -213,6 +213,14 @@ std::string apply(const setting& v, options& o, state& s) {
     // whether it runs between attempts.
     if(n == "loop") return onoff(s.build);
     if(n == "yes") return onoff(o.yes);
+
+    // **Said about a project, by name, or not at all**: anywhere else it
+    // would be a yes to projects nobody was thinking of.
+    if(n == "unattended") {
+        if(!v.section) return "unattended is for a project's own section, [directory], in the config";
+
+        return onoff(o.unattended);
+    }
     if(n == "stream") return onoff(o.stream);
     if(n == "color") return onoff(o.color);
     if(n == "mouse") return onoff(o.mouse);
@@ -348,6 +356,7 @@ config read_config(const std::string& path, const std::string& root,
 
         v.value = value == std::string::npos ? "" : text.substr(value);
         v.where = where;
+        v.section = into != &top;
 
         into->push_back(v);
     }

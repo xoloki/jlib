@@ -119,6 +119,7 @@
 // the #309 class, caught by the container run.
 #include <ctime>
 #include <stdexcept>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -152,6 +153,11 @@ public:
 
         if(m_master < 0) throw std::runtime_error("posix_openpt: " +
                                                   std::string(strerror(errno)));
+
+        // **Ours and nobody else's.** The program that a test starts next
+        // would have it otherwise, and then closing it here hangs nobody up:
+        // see finish() for what that did.
+        ::fcntl(m_master, F_SETFD, FD_CLOEXEC);
 
         if(::grantpt(m_master) < 0 || ::unlockpt(m_master) < 0) {
             ::close(m_master);
@@ -467,11 +473,23 @@ private:
                 ::usleep(20000);
             }
 
-            if(!m_reaped) {
-                ::kill(m_child, SIGKILL);
-                ::waitpid(m_child, &status, 0);
-                m_reaped = true;
+            if(m_reaped) return;
+
+            ::kill(m_child, SIGKILL);
+
+            // **Bounded as well, though nothing outlives SIGKILL**: it can be
+            // a long time dying. On macOS a process does not finish exiting
+            // while its terminal has output that nobody has read, for as long
+            // as anybody has the master open. This waited for ever, and a
+            // check that should have failed was a suite that hung.
+            for(int i = 0; i < 250 && !m_reaped; i++) {
+                if(::waitpid(m_child, &status, WNOHANG) == m_child) m_reaped = true;
+                else ::usleep(20000);
             }
+
+            if(!m_reaped)
+                std::cerr << "pty: child " << m_child << " was killed and is not gone; "
+                             "something has its terminal open\n";
         }
     }
 

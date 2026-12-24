@@ -308,6 +308,20 @@ struct state {
      */
     std::string question;
 
+    /** Whether it can be answered for the rest of the session (#519). */
+    bool lasting = false;
+
+    /** What has been agreed to and read; see rules::memory. `/new` empties
+     *  it. */
+    rules::memory memory;
+
+    /**
+     * A prompt that waits to go until it has been said whether a model may
+     * write and build with nobody asked (#519), and whether it has been.
+     */
+    std::string held;
+    bool unattended = false;
+
     std::string mode_name() const {
         return edits == jcode::format::whole ? "whole" : "hunks";
     }
@@ -366,6 +380,10 @@ struct options {
 
     /** Edits are not asked about, except where a rule says so. */
     bool yes = false;
+
+    /** That `yes` and a build together are meant, and need not be asked about:
+     *  from a project's section of the config and nowhere else (#519). */
+    bool unattended = false;
 
     /** `allow`, `ask` and `deny`, from every section that applies (#519). */
     std::vector<rules::rule> rules;
@@ -429,7 +447,8 @@ enum class news {
     token,     ///< a fragment, appended to the entry being streamed
     sealed,    ///< nothing more belongs to that entry
     counts,    ///< the numbers, for the status line and /stats
-    ask,       ///< a write question; the worker is now blocked on the answer
+    ask,       ///< a question; the worker is now blocked on the answer
+    recalled,  ///< what was agreed to and read, for the next prompt (#519)
     layout,    ///< what lay_out() decided, for /files
     tally,     ///< rounds and attempts consumed, at the end of a request
     models,    ///< what the server lists, or why it would not
@@ -460,6 +479,12 @@ struct event {
 
     // news::remember
     std::vector<ai::message> turns;
+
+    // news::ask: whether yes for the session is an answer
+    bool lasting = false;
+
+    // news::recalled
+    rules::memory memory;
 
     // news::reading
     std::size_t done = 0;

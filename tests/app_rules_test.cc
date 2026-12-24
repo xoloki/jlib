@@ -250,8 +250,63 @@ void rest() {
 
 }
 
+/** What a session that has read it is to be careful after, and /rules. */
+void seen() {
+    std::cout << "\nwhat may be a secret, and the rules in words:\n";
+
+    ::setenv("XDG_CONFIG_HOME", "/nowhere/config", 1);
+
+    rules::gate g;
+
+    for(const char* const r : { "allow = read .env", "ask = read notes/", "deny = read plans.md",
+                                "allow = edit docs/", "deny = edit vendor/" })
+        g.add(rule(r));
+
+    g.name_build("make");
+
+    for(const question& q : std::vector<question>{
+            { "", ".env", "yes" }, { "", "a/server.PEM", "yes" }, { "", "notes/a.md", "yes" },
+            { "", "plans.md", "yes" }, { "", ".git/config", "yes" },
+            { "", ".env.example", "no" }, { "", "id_rsa.pub", "no" }, { "", "a.cc", "no" },
+            { "", "vendor/a.c", "no" }, { "", "AGENTS.md", "no" } })
+        ok(std::string(q.target) + ": " + q.want, g.secret(q.target) == (std::string(q.want) == "yes"));
+
+    ok("juanaco's own: yes", g.secret("x", "/nowhere/config/juanaco/config"));
+
+    const std::vector<std::string> want = {
+        "deny   read, edit  .git/, and juanaco's own config and sessions",
+        "deny   read        plans.md   (here)",
+        "deny   edit        vendor/   (here)",
+        "ask    read        notes/   (here)",
+        "ask    read        .env, .env.*, ",
+        "ask    edit        AGENTS.md, CLAUDE.md: it is instructions to every later session",
+        "allow  read        .env   (here)",
+        "allow  edit        docs/   (here)",
+        "allow  run         make: the build",
+        "and otherwise a read is allowed, an edit is asked about, and a command is asked about" };
+
+    const std::vector<std::string> got = g.describe();
+
+    std::string all;
+
+    bool good = got.size() == want.size();
+
+    for(std::size_t i = 0; i < got.size(); i++) {
+        all += "\n" + got[i];
+
+        if(i < want.size() && (i == 4 ? got[i].find(want[i]) != 0 : got[i] != want[i])) good = false;
+    }
+
+    ok("in the order that they count", good, all);
+
+    g.allow_edits(true);
+
+    ok("  and with yes", g.describe().back().find("an edit is allowed (yes)") != std::string::npos);
+}
+
 int main() {
     defaults();
+    seen();
     written();
     patterns();
     wrong();
