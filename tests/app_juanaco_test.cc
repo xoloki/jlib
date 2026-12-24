@@ -184,9 +184,14 @@ static const std::string DIALOG = "[y] yes";
 
 /** The write question on the prompt row, or empty when there is none. */
 static std::string question_on(const tests::vt& v, int row = PROMPT_ROW) {
-    const std::string r = v.row(row);
+    std::string r = v.row(row);
 
-    return r.find(DIALOG) == std::string::npos ? std::string() : r;
+    if(r.find(DIALOG) == std::string::npos) return std::string();
+
+    // One that did not fit is on the rows above, and its keys on this one.
+    for(int up = row - 1; r.find("? ") != 0 && up > row - 5; up--) r = v.row(up) + " " + r;
+
+    return r;
 }
 
 /**
@@ -663,6 +668,17 @@ int main() {
         }
 
         refused({}, "config:1: rounds is at least 1", "  no rounds is refused (#511)");
+
+        std::remove(config.c_str());
+
+        {
+            std::ofstream c(config);
+
+            c << "deny = read ~/.ssh/\n";
+        }
+
+        refused({}, "config:1: deny is about files in the project",
+                "  a rule that would keep nothing back is refused (#519)");
 
         std::remove(config.c_str());
 
@@ -2201,6 +2217,255 @@ int main() {
         p.send(CLEAR + "\x04");
 
         ok("Ctrl-D with nothing typed still leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
+        // **What the model may do** (#519): which answer the rules give is
+        // app_rules_test's, and that each action asks them is
+        // app_jcode_test's. This is the question on the screen, the key that
+        // answers it, and the rules out of the config.
+        std::cout << "\nthe rules (#519):\n";
+
+        tests::tree tr;
+
+        ::mkdir((tr.path + "/.git").c_str(), 0700);
+        ::mkdir((tr.path + "/docs").c_str(), 0700);
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            tr.put(".env", "TOKEN=hunter2\n");
+            tr.put("a.cc", "a\n");
+
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto idle = [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("idle") != std::string::npos;
+        };
+
+        // Send a prompt, and what is asked before it is done, or nothing.
+        const auto asks = [&](tests::pty& p, const std::string& prompt) {
+            const int n = sc.requests + 1;
+
+            p.send(prompt + "\r");
+
+            std::string q;
+
+            until(p, [&](const tests::vt& v) {
+                q = question_on(v);
+
+                return !q.empty() || (sc.requests >= n && idle(v));
+            }, 20.0);
+
+            return q;
+        };
+
+        // Answer it, and what is asked next.
+        const auto answer = [&](tests::pty& p, const std::string& key) {
+            const std::string was = question_on(shown(p));
+
+            p.send(key);
+
+            std::string q;
+
+            until(p, [&](const tests::vt& v) {
+                q = question_on(v);
+
+                return q != was && (!q.empty() || idle(v));
+            }, 20.0);
+
+            return q;
+        };
+
+        const auto quit = [](tests::pty& p) {
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        };
+
+        sc.calls = { { "c1", "read_file", R"({"path":".env"})" } };
+        sc.content = "Done.";
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--yes" });
+
+            std::string q = asks(*p, "read it");
+
+            ok("a secret is asked about in the middle of a reply, --yes or not",
+               q.find("? read .env? it may hold a secret   [y] yes") == 0, q + shown(*p).dump());
+
+            q = answer(*p, "n");
+
+            ok("  no, and the model is told so and goes on",
+               q.empty() && sc.last_body.find("said no to reading") != std::string::npos &&
+                   sc.last_body.find("hunter2") == std::string::npos && shown(*p).shows("Done."),
+               shown(*p).dump());
+
+            ok("  and the transcript has what was asked and answered",
+               shown(*p).shows("** asked: read .env? it may hold a secret no"), shown(*p).dump());
+
+            quit(*p);
+        }
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--yes" });
+
+            asks(*p, "read it");
+            answer(*p, "y");
+
+            ok("yes sends it", sc.last_body.find("hunter2") != std::string::npos, shown(*p).dump());
+
+            quit(*p);
+
+            p = start({ "--yes" });
+
+            asks(*p, "read it");
+
+            const int n = sc.requests;
+
+            p->send("\x1b");
+
+            until(*p, [&](const tests::vt& v) { return question_on(v).empty() && idle(v); }, 20.0);
+
+            ok("Escape stops the whole of it, and nothing more is sent",
+               idle(shown(*p)) && sc.requests == n, shown(*p).dump());
+
+            quit(*p);
+        }
+
+        sc.calls = { { "c1", "search", R"({"text":"TOKEN"})" } };
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--yes" });
+
+            const std::string q = asks(*p, "find it");
+
+            ok("a search does not ask, and says here what it left out",
+               q.empty() && shown(*p).shows("-- a search left out 1 match in .env") &&
+                   sc.last_body.find("hunter2") == std::string::npos &&
+                   sc.last_body.find("no matches") != std::string::npos, shown(*p).dump());
+
+            quit(*p);
+        }
+
+        sc.calls.clear();
+        sc.content = "a.cc\n```\nb\n```\n\nAGENTS.md\n```\nnew\n```\n\n.git/hook\n```\nx\n```\n";
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--yes" });
+
+            const std::string q = asks(*p, "change them");
+
+            ok("with --yes the instructions are still asked about, and with why",
+               q.find("? create AGENTS.md? 1 lines -- it is instructions to every later session") == 0,
+               q + shown(*p).dump());
+
+            ok("  too long for a row, it wraps, and says how to answer it",
+               shown(*p).row(PROMPT_ROW) == "[y] yes   [n] no   [Esc] stop asking" &&
+                   shown(*p).row(PROMPT_ROW - 1).find("? create AGENTS.md?") == 0, shown(*p).dump());
+
+            answer(*p, "n");
+
+            ok("  .git is refused, and the rest is written",
+               tr.get("a.cc") == "b\n" && tr.get("AGENTS.md").empty() && tr.get(".git/hook").empty() &&
+                   shown(*p).shows("** refused .git/hook: nothing in .git"), shown(*p).dump());
+
+            quit(*p);
+        }
+
+        {
+            // Named, and not by the shortest name for it.
+            tr.put("docs/ours.md", "ours\n");
+
+            sc.content = "docs/ours.md\n```\nnew\n```\n";
+
+            std::unique_ptr<tests::pty> p = start({ "--yes", "--instructions", "docs/../docs/ours.md" });
+
+            const std::string q = asks(*p, "change it");
+
+            ok("the instructions that were named are asked about, however they were",
+               q.find("? write docs/ours.md?") == 0 && q.find("it is instructions") != std::string::npos,
+               q + shown(*p).dump());
+
+            answer(*p, "n");
+
+            ok("  and no leaves them", tr.get("docs/ours.md") == "ours\n");
+
+            quit(*p);
+        }
+
+        {
+            // A name as long as somebody likes: some of it, that there is
+            // more, and the keys.
+            const std::string a(200, 'a'), b(200, 'b'), c = ".env." + std::string(200, 'c');
+
+            ::mkdir((tr.path + "/" + a).c_str(), 0700);
+            ::mkdir((tr.path + "/" + a + "/" + b).c_str(), 0700);
+
+            tr.put(a + "/" + b + "/" + c, "x\n");
+
+            sc.calls = { { "c1", "read_file", "{\"path\":\"" + a + "/" + b + "/" + c + "\"}" } };
+            sc.content = "Done.";
+
+            std::unique_ptr<tests::pty> p = start({});
+
+            asks(*p, "read it");
+
+            const tests::vt v = shown(*p);
+
+            ok("a name longer than four rows is cut, and says so, and has its keys",
+               v.row(PROMPT_ROW).find("[y] yes") == 0 &&
+                   v.row(PROMPT_ROW - 4).find("? read aaaa") == 0 &&
+                   v.row(PROMPT_ROW - 1).size() == std::size_t(COLS - 1) &&
+                   v.row(PROMPT_ROW - 1).rfind("...") == std::size_t(COLS - 4), v.dump());
+
+            answer(*p, "n");
+            quit(*p);
+
+            sc.calls.clear();
+        }
+
+        {
+            // The top, and a section for this project, which adds to it.
+            std::ofstream(config) << "allow = edit docs/\ndeny = read .env\n[" << tr.path << "]\n"
+                                     "deny = edit a.cc\nask = run echo *\n";
+
+            sc.content = "a.cc\n```\nb\n```\n\ndocs/x.md\n```\nnew\n```\n";
+
+            std::unique_ptr<tests::pty> p = start({ "--build", "echo building", "--loop" });
+
+            const std::string q = asks(*p, "change them");
+
+            ok("the config's rules: one edit denied, one not asked about, and a build that is",
+               q.find("? run echo building? `ask = run echo *`, ") == 0 && tr.get("a.cc") == "a\n" &&
+                   tr.get("docs/x.md") == "new\n" &&
+                   shown(*p).shows("refused a.cc: `deny = edit a.cc`, " + config + ":4"),
+               q + shown(*p).dump());
+
+            answer(*p, "n");
+
+            ok("  no, and it is said that it was not built",
+               shown(*p).shows("-- written, and not built") && !shown(*p).shows("|  building"), shown(*p).dump());
+
+            sc.calls = { { "c1", "read_file", R"({"path":".env"})" } };
+            sc.content = "Done.";
+
+            ok("  what was asked about is denied when a rule says so",
+               asks(*p, "read it").empty() && sc.last_body.find("hunter2") == std::string::npos &&
+                   sc.last_body.find("is not allowed here") != std::string::npos, shown(*p).dump());
+
+            quit(*p);
+
+            std::remove(config.c_str());
+            sc.calls.clear();
+        }
     }
 
     {

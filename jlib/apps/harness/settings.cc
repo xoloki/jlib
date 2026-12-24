@@ -144,6 +144,19 @@ std::string apply(const setting& v, options& o, state& s) {
 
     if(n == "header") return add_header(v.value, o.headers);
 
+    if(n == "allow" || n == "ask" || n == "deny") {
+        rules::rule r;
+
+        const std::string why = rules::parse(n == "allow" ? rules::answer::allow
+                                             : n == "ask" ? rules::answer::ask
+                                                          : rules::answer::deny,
+                                             v.value, v.where, r);
+
+        if(why.empty()) o.rules.push_back(r);
+
+        return why;
+    }
+
     if(n == "instructions") {
         o.instructions = v.value;
         o.instructions_named = true;

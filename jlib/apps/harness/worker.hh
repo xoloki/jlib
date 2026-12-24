@@ -161,7 +161,7 @@ struct job {
     unsigned int rounds = 8;
     unsigned int attempts = 3;
 
-    bool yes = false;
+    rules::gate gate;               ///< what the model may do; see gate_of()
     bool stream = true;
 
     jcode::format shape = jcode::format::whole;
@@ -172,6 +172,10 @@ struct job {
     /** The conversation so far, as of the moment this was sent (#461). */
     std::vector<std::vector<ai::message> > earlier;
 };
+
+/** The rules `o` comes to (#519): the ones that are always there, the ones
+ *  that were written, and what `yes` and the build's name mean to them. */
+rules::gate gate_of(const options& o);
 
 job compose(const options& o, const state& s, const std::string& request);
 

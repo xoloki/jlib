@@ -169,6 +169,7 @@ TESTS = \
 	util_utf8_test \
 	app_jcode_test \
 	app_markup_test \
+	app_rules_test \
 	app_session_test \
 	app_settings_test \
 	app_jcode_run_test \
@@ -531,7 +532,8 @@ util_utf8_test_SOURCES  = util_utf8_test.cc
 # The edit format, with no model and no network: recorded replies in, a temp
 # tree out (#265).  jcode.cc is compiled into the test rather than a library
 # because jcode is an app, and this is the same arrangement jserve.hh has.
-app_jcode_test_SOURCES  = app_jcode_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc
+app_jcode_test_SOURCES  = app_jcode_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
+                          $(top_srcdir)/jlib/apps/harness/rules.cc
 app_jcode_test_CPPFLAGS = $(AM_CPPFLAGS)
 # jcode::parse reads tool calls out of a reply now (#316), so it needs
 # ai::openai and therefore libjai.
@@ -541,6 +543,10 @@ app_jcode_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 app_markup_test_SOURCES  = app_markup_test.cc $(top_srcdir)/jlib/apps/harness/markup.cc
 app_markup_test_CPPFLAGS = $(AM_CPPFLAGS)
 
+# What a model may do (#519), as a table of rules and answers.
+app_rules_test_SOURCES  = app_rules_test.cc $(top_srcdir)/jlib/apps/harness/rules.cc
+app_rules_test_CPPFLAGS = $(AM_CPPFLAGS)
+
 # Where juanaco keeps its sessions (#503).  A turn is stored as ai::openai
 # writes one, so it needs libjai.
 app_session_test_SOURCES  = app_session_test.cc $(top_srcdir)/jlib/apps/harness/session.cc
@@ -548,7 +554,8 @@ app_session_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_session_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # What a setting may be, and what a request carries because of it (#511, #521).
-app_settings_test_SOURCES  = app_settings_test.cc $(top_srcdir)/jlib/apps/harness/settings.cc
+app_settings_test_SOURCES  = app_settings_test.cc $(top_srcdir)/jlib/apps/harness/settings.cc \
+                             $(top_srcdir)/jlib/apps/harness/rules.cc
 app_settings_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_settings_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 

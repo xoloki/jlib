@@ -27,6 +27,7 @@
  */
 
 #include <jlib/apps/harness/jcode.hh>
+#include <jlib/apps/harness/rules.hh>
 #include <jlib/apps/harness/session.hh>
 
 #include <jlib/ai/openai.hh>
@@ -363,7 +364,11 @@ struct options {
      */
     bool stream = true;
 
+    /** Edits are not asked about, except where a rule says so. */
     bool yes = false;
+
+    /** `allow`, `ask` and `deny`, from every section that applies (#519). */
+    std::vector<rules::rule> rules;
 
     /**
      * Whether to use colour, where the terminal has it (#507). `NO_COLOR` is

@@ -233,6 +233,7 @@ loop = on
 | `rounds` | `--rounds` | 8; `/mode rounds` |
 | `attempts` | `--attempts` | 3; `/mode attempts` |
 | `yes` | `--yes`, `--ask` | off |
+| `allow`, `ask`, `deny` | none | see [the rules](#what-a-model-may-do) |
 | `stream` | `--stream`, `--no-stream` | on |
 | `color` | `--color`, `--no-color` | on, unless `NO_COLOR` is set |
 | `mouse` | `--mouse`, `--no-mouse` | on: the wheel scrolls the transcript |
@@ -260,6 +261,56 @@ loop = on
 -- settings from /Users/you/.config/juanaco/config
 -- for this project: [~/src], then [~/src/jlib]
 ```
+
+## What a model may do
+
+**Every read, search, edit and build goes through one gate** (#519), `harness/rules.hh`, which answers allow, ask or deny. jcode has the same gate, with no config to add to it. With nothing configured:
+
+| | |
+| --- | --- |
+| read or search in the project | allowed |
+| read what usually holds a secret: `.env`, `*.pem`, `*.key`, `id_rsa` and its kind, `.netrc`, `.npmrc`, `.ssh/` and a few more | asked about |
+| edit | asked about; with `yes`, allowed |
+| edit `AGENTS.md`, `CLAUDE.md`, or the file `instructions` names | asked about, `yes` or not |
+| read or edit anything in `.git/`, or juanaco's own config and sessions | denied, whatever else is said |
+| run the build that `build` names | allowed |
+
+The files you name yourself, on the command line or with `/add`, are yours to send and are not asked about.
+
+**This is not a sandbox.** It decides what juanaco does for a model. A build does whatever the tree tells it to, and with `yes` and `loop` both on a model can write a program and have it run, which no rule here sees. #520 is for that.
+
+### Rules of your own
+
+```
+deny  = read private/
+ask   = edit configure.ac
+
+[~/src/jlib]
+allow = edit docs/
+ask   = run make*install*
+```
+
+A rule is `read`, `edit` or `run`, and then a pattern. A search is a read of each file it finds something in.
+
+- **With no `/`, a pattern is a name, wherever it is**: `*.pem`. With one it is a path from the root: `docs/api.md`, and `./Makefile` is only the one at the top. Ending in `/` it is a directory and all that is in it.
+- **`*` and `?` stay within a name, and `**` goes through directories.** Nothing else is special, so `[id].tsx` is a file called that. For `run` the pattern is the whole command, and `*` is anything.
+- **Deny beats ask, and ask beats allow**, in whatever order they are written, and a section adds to what is above it. So another rule can only be read one way, and a section cannot quietly undo a `deny`.
+- **Asking is also what happens to an edit that no rule matches**, so `ask` is for exceptions: to `yes`, or to a wider `allow`.
+- **A rule that holds back is read widely, and one that lets through is not.** `ask` and `deny` ignore case, since a Mac's filesystem does, and cover everything in a directory that they match. `allow` is what it says and no more.
+- **What may hold a secret, and the instructions, take an `allow` that means them**: one that names the file with no star in it, `allow = read .env`, or the very pattern, `allow = read *.pem`. `allow = read **` was not written with `.env` in mind.
+- **One that could never match is refused** with its line, before curses: `deny = read ~/.ssh/` is outside any project, and would look like something kept back.
+
+They are in the file and not flags: `--ask` was taken, and what holds a model back is not a thing to leave out one morning.
+
+### What is said
+
+**A question says why, when it is not only that every edit is asked about**: `read .env? it may hold a secret`, or the rule and the line it is on. One that does not fit a row wraps, and the keys are always there.
+
+**A refusal is told to the model as something to act on**: that the user was asked and said no, or that it is not allowed here, and to go on without. A build that is not allowed ends the prompt as "written, and not built". It is not sent back as a build that failed, which the model would try to fix.
+
+**What a search leaves out is said to you and not to the model.** Files it may not read freely are left out of the result, and a note here says how many matches were in which. If the model were told as much it could ask whether `.env` has an `a` in it, then an `ab`, and read the file that way without ever opening it.
+
+**It is asked about the file that would be read or written, and the name it was given, and the stricter answer counts.** Either may be a symlink's. An edit to a symlink that points out of the project is refused (#537); until this it was written, wherever it pointed.
 
 ## Sessions
 

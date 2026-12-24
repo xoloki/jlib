@@ -64,6 +64,7 @@ namespace ai = jlib::ai;
 namespace oa = jlib::ai::openai;
 namespace http = jlib::net::http;
 namespace jcode = jlib::apps::jcode;
+namespace rules = jlib::apps::rules;
 namespace util = jlib::util;
 
 namespace {
@@ -316,7 +317,22 @@ int main(int argc, char** argv) {
         files.push_back(s);
     }
 
-    const std::vector<jcode::tool> tools = jcode::toolbox(o.root, o.build);
+    // The rules that are always there (#519). jcode has no config to write
+    // others in; juanaco has.
+    jcode::guard may;
+
+    may.gate.allow_edits(o.yes);
+    may.gate.name_build(o.build);
+
+    may.ask = [](rules::act what, const std::string& target, const std::string& why) {
+        return confirm(std::string("jcode: ") + rules::spell(what) + " " + target + "?" +
+                       (why.empty() ? std::string() : " " + why));
+    };
+
+    may.say = [](const std::string& line) { std::cerr << "jcode: " << line << "\n"; };
+
+    const std::vector<jcode::tool> tools =
+        jcode::toolbox(o.root, o.build, 64 * 1024, may);
 
     std::cerr << "jcode: the model may";
 
@@ -483,43 +499,29 @@ int main(int argc, char** argv) {
             std::cerr << "jcode: " << line << "\n";
         };
 
-        jcode::asker ask;
+        // Asked, or not, by the rules: `--yes` is one of them.
+        const jcode::asker ask = [](const jcode::result& r) {
+            // With what it touches, so the question is a check rather
+            // than a formality: `write jlib/ai/openai.cc? lines 964-989
+            // of 1074` (#464).
+            return confirm(std::string("jcode: ") +
+                           (r.what == jcode::outcome::created ? "create"
+                                                              : "write") +
+                           " " + r.name + "? " + jcode::extent(r) +
+                           (jcode::origin(r).empty()
+                                ? std::string()
+                                : ", " + jcode::origin(r)) +
+                           (r.rule.empty() ? std::string() : " -- " + r.rule))
+                ? jcode::consent::yes : jcode::consent::no;
+        };
 
-        if(!o.yes)
-            ask = [](const jcode::result& r) {
-                // With what it touches, so the question is a check rather
-                // than a formality: `write jlib/ai/openai.cc? lines 964-989
-                // of 1074` (#464).
-                return confirm(std::string("jcode: ") +
-                               (r.what == jcode::outcome::created ? "create"
-                                                                  : "write") +
-                               " " + r.name + "? " + jcode::extent(r) +
-                               (jcode::origin(r).empty()
-                                    ? std::string()
-                                    : ", " + jcode::origin(r)))
-                    ? jcode::consent::yes : jcode::consent::no;
-            };
-
-        return jcode::deliver(parsed, o.root, say, ask, o.dry_run);
+        return jcode::deliver(parsed, o.root, say, ask, o.dry_run, 0, may.gate);
     };
 
     // **Without a build command there is nothing to iterate against**, so one
     // attempt is the whole of it: the builder reports success and the loop
     // stops having written once, which is what jcode did before this existed.
-    const jcode::builder check = [&]() -> jcode::built {
-        jcode::built b;
-
-        if(o.build.empty()) { b.passed = true; return b; }
-
-        for(const jcode::tool& t : tools) {
-            if(t.name != "build") continue;
-
-            b.output = t.run("{}");
-            b.passed = b.output.compare(0, 7, "exit 0\n") == 0;
-        }
-
-        return b;
-    };
+    const jcode::builder check = jcode::build_with(tools, o.build);
 
     const jcode::attempts done =
         jcode::until_built(opening, tools, once, put, check, plan.sent,

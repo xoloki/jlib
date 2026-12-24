@@ -72,6 +72,28 @@ void limits() {
     ok("no tokens is the server's own limit", set("tokens", "0", o, s).empty());
 }
 
+void rules_written() {
+    std::cout << "\nallow, ask and deny (#519):\n";
+
+    juanaco::options o;
+    juanaco::state s;
+
+    ok("each is taken, and they add up",
+       set("allow", "edit docs/**", o, s).empty() && set("deny", "read private/", o, s).empty() &&
+           set("ask", "run make *", o, s).empty() && o.rules.size() == 3 &&
+           o.rules[0].says == rules::answer::allow && o.rules[0].what == rules::act::edit &&
+           o.rules[1].says == rules::answer::deny && o.rules[1].pattern == "private/" &&
+           o.rules[2].says == rules::answer::ask && o.rules[2].what == rules::act::run &&
+           o.rules[2].where == "here");
+
+    ok("one that is not a rule is refused",
+       set("deny", "private/", o, s) == "deny is read, edit or run and then a pattern, not 'private/'",
+       set("deny", "private/", o, s));
+
+    ok("  and one that would keep nothing back",
+       set("deny", "read ~/.ssh/", o, s).find("would match none") != std::string::npos && o.rules.size() == 3);
+}
+
 void headers() {
     std::cout << "\nheader (#521):\n";
 
@@ -155,6 +177,7 @@ void listing() {
 
 int main() {
     limits();
+    rules_written();
     headers();
     listing();
 

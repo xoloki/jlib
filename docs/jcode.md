@@ -7,7 +7,7 @@ A map. Every type named here is documented at its declaration, and where the two
 
 A coding harness over jserve: read the files, lay out a request that fits, send it down a connection that stays open, stream the reply, read the edits out of it, and put them on disk after saying what will happen.
 
-**It asks before it writes**, unless `--yes`. A harness that writes without asking is fine when version control is watching and reckless when it is not, and jcode cannot tell which it is in. `--dry-run` decides everything and writes nothing.
+**It asks before it writes**, unless `--yes`, and before a few things even then: reading what may hold a secret, and editing `AGENTS.md` or `CLAUDE.md`. Nothing in `.git` is read or written at all. The rules are in `harness/rules.hh` and are described in [juanaco.md](juanaco.md#what-a-model-may-do) (#519). A harness that writes without asking is fine when version control is watching and reckless when it is not, and jcode cannot tell which it is in. `--dry-run` decides everything and writes nothing.
 
 ## Two edit formats, because they fail differently
 

@@ -34,6 +34,27 @@ namespace juanaco {
 
 namespace http = net::http;
 
+rules::gate gate_of(const options& o) {
+    rules::gate g;
+
+    for(const rules::rule& r : o.rules) g.add(r);
+
+    g.allow_edits(o.yes);
+    g.name_build(o.build);
+
+    // Named, they are not one of the two that the gate knows about. By where
+    // the file is, since `./rules.md` and `docs/../rules.md` are names for it
+    // too; one outside the project no edit can reach.
+    const std::string top = jcode::under(o.root, ".");
+    const std::string at = o.instructions.empty() ? "" : jcode::under(o.root, o.instructions);
+
+    if(at.size() > top.size() + 1)
+        g.hold(rules::act::edit, "./" + at.substr(top.size() + 1),
+               "it is instructions to every later session");
+
+    return g;
+}
+
 job compose(const options& o, const state& s, const std::string& request) {
     job j;
 
@@ -61,7 +82,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.rounds = s.rounds;
     j.attempts = s.attempts;
 
-    j.yes = o.yes;
+    j.gate = gate_of(o);
     j.stream = o.stream;
     j.shape = s.edits;
 
@@ -130,18 +151,38 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         else say(kind::note, "cannot read " + j.root + "/" + n);
     }
 
-    const std::vector<jcode::tool> tools = jcode::toolbox(j.root, j.build);
+    // **A question from inside a tool is asked the same way as one about an
+    // edit** (#519): this thread waits, and the answer is a key.
+    jcode::guard may;
+
+    may.gate = j.gate;
+
+    may.ask = [&](rules::act what, const std::string& target, const std::string& why) {
+        event e;
+
+        e.n = news::ask;
+        e.text = std::string(rules::spell(what)) + " " + target + "?" +
+                 (why.empty() ? std::string() : " " + why);
+
+        r.emit(e);
+
+        return confirm.wait() == jcode::consent::yes;
+    };
+
+    may.say = [&](const std::string& line) { say(kind::note, line); };
+
+    const std::vector<jcode::tool> tools = jcode::toolbox(j.root, j.build, 64 * 1024, may);
 
     // Read again for every request, as the files are, so an edit to them
     // applies to the next prompt (#492).
-    jcode::source rules;
+    jcode::source instructions;
 
-    if(!find_instructions(j.root, j.instructions_named, j.instructions, rules))
+    if(!find_instructions(j.root, j.instructions_named, j.instructions, instructions))
         say(kind::note, "cannot read the instructions " + j.root + "/" +
                         j.instructions);
 
     const jcode::plan plan =
-        jcode::lay_out(j.request, files, j.context, tools, j.shape, rules);
+        jcode::lay_out(j.request, files, j.context, tools, j.shape, instructions);
 
     for(const std::string& d : plan.dropped) say(kind::note, "left out " + d);
 
@@ -418,54 +459,46 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         say(kind::edit, line);
     };
 
-    jcode::asker ask;
+    // Asked, or not, by the rules: `--yes` is one of them.
+    const jcode::asker ask = [&](const jcode::result& d) {
+        event e;
 
-    if(!j.yes)
-        ask = [&](const jcode::result& d) {
-            event e;
+        e.n = news::ask;
+        // With what it touches (#464): `write openai.cc? lines 964-989
+        // of 1074` says which part of the file is about to change, where
+        // `write openai.cc?` alone was answered yes in front of a reply
+        // about to turn 1074 lines into 22.
+        e.text = std::string(d.what == jcode::outcome::created ? "create"
+                                                               : "write") +
+                 " " + d.name + "? " + jcode::extent(d) +
+                 // And which reply it came from, when not the last (#469).
+                 (jcode::origin(d).empty() ? std::string()
+                                           : ", " + jcode::origin(d)) +
+                 (d.rule.empty() ? std::string() : " -- " + d.rule);
 
-            e.n = news::ask;
-            // With what it touches (#464): `write openai.cc? lines 964-989
-            // of 1074` says which part of the file is about to change, where
-            // `write openai.cc?` alone was answered yes in front of a reply
-            // about to turn 1074 lines into 22.
-            e.text = std::string(d.what == jcode::outcome::created ? "create"
-                                                                   : "write") +
-                     " " + d.name + "? " + jcode::extent(d) +
-                     // And which reply it came from, when not the last (#469).
-                     (jcode::origin(d).empty() ? std::string()
-                                               : ", " + jcode::origin(d));
+        r.emit(e);
 
-            r.emit(e);
-
-            return confirm.wait();
-        };
+        return confirm.wait();
+    };
 
     // What reached the disk, across every attempt: remember() says which of
     // the edits in this prompt's replies were written.
     std::vector<std::string> written;
 
     const jcode::writer put = [&](const jcode::reply& parsed) -> bool {
-        return jcode::deliver(parsed, j.root, tell, ask, false, &written);
+        return jcode::deliver(parsed, j.root, tell, ask, false, &written, j.gate);
     };
 
     // **Without a build command there is nothing to iterate against**, so one
     // attempt is the whole of it: the builder reports success and the loop
     // stops having written once.
+    const jcode::builder run = jcode::build_with(tools, j.build);
+
     const jcode::builder check = [&]() -> jcode::built {
-        jcode::built b;
+        const jcode::built b = run();
 
-        if(j.build.empty()) { b.passed = true; return b; }
-
-        for(const jcode::tool& t : tools) {
-            if(t.name != "build") continue;
-
-            b.output = t.run("{}");
-            b.passed = b.output.compare(0, 7, "exit 0\n") == 0;
-
-            for(const std::string& l : first_lines(b.output, 12))
-                say(kind::build, l);
-        }
+        if(b.ran && !j.build.empty())
+            for(const std::string& l : first_lines(b.output, 12)) say(kind::build, l);
 
         return b;
     };
