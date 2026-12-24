@@ -69,10 +69,12 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
                     ksp-axes-ps3.map ksp-buttons-ps3.map \
                     tor-axes-ps3.map tor-buttons-ps3.map
 
-EXTRA_DIST = Hyper.hh color.hh magick.hh jserve.hh jhttpd.hh \
+EXTRA_DIST = browser/browse.hh browser/open.hh browser/reader.hh \
+             browser/screen.hh Hyper.hh color.hh magick.hh jserve.hh jhttpd.hh \
              harness/commands.hh harness/input.hh harness/jcode.hh \
              harness/markup.hh harness/model.hh harness/screen.hh \
-             harness/session.hh harness/settings.hh harness/worker.hh \
+             harness/session.hh harness/settings.hh harness/terminal.hh \
+             harness/worker.hh \
              jhttpd.conf.example jhttpd.service.example \
              jhttpd.logrotate.example
 
@@ -102,7 +104,8 @@ jm3u_LDADD   = $(JSYS_LA) $(JUTIL_LA)
 # where the program itself has to be.
 juanaco_SOURCES  = juanaco.cc harness/commands.cc harness/input.cc \
                    harness/jcode.cc harness/markup.cc harness/screen.cc \
-                   harness/session.cc harness/settings.cc harness/worker.cc
+                   harness/session.cc harness/settings.cc harness/terminal.cc \
+                   harness/worker.cc
 juanaco_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
 juanaco_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
                    $(CURSES_LIBS)
@@ -128,8 +131,17 @@ jcode_SOURCES   = jcode_main.cc harness/jcode.cc
 jcode_CPPFLAGS  = $(AM_CPPFLAGS)
 jcode_LDADD     = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 
-jynx_SOURCES = jynx.cc
-jynx_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
+# Without curses it prints a page, and that is all it does.
+jynx_SOURCES  = jynx.cc browser/open.cc
+jynx_CPPFLAGS = $(AM_CPPFLAGS)
+jynx_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
+
+if HAVE_CURSES
+jynx_SOURCES  += browser/browse.cc browser/reader.cc browser/screen.cc \
+                 harness/input.cc harness/terminal.cc
+jynx_CPPFLAGS += $(CURSES_CFLAGS) -DJYNX_TUI
+jynx_LDADD    += $(CURSES_LIBS)
+endif
 
 jserve_SOURCES  = jserve.cc
 jserve_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)

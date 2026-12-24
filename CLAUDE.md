@@ -18,7 +18,9 @@ either models an STL container/iterator concept or plugs into `std::streambuf` /
 Each subdirectory of `jlib/` is one automake-built libtool library named
 `libj<module>.la`. `jlib/apps/` holds the executables, `tests/` the test programs.
 An app is one file there; `jlib/apps/harness/` is what `jcode` and `juanaco` share
-and are made of, built by the same `Makefile.am`.
+and are made of, and `jlib/apps/browser/` what `jynx` is, built by the same
+`Makefile.am`. `harness/terminal` is the keys and the wheel, for `juanaco` and
+`jynx` both.
 
 | Dir | Library | What it is |
 | --- | --- | --- |
@@ -41,9 +43,12 @@ or `cuda`.
 ### Apps (`jlib/apps/`)
 
 - `jlib-mail` — the flagship: a command-line mail client over `net` + `crypt`.
-- `jynx` — a web page printed as text or Markdown, over `net::web` and
-  `util::page` (#398). No scripts, no cookies, and no interface yet; it says so
-  when a page is empty without its scripts, and when a site refused.
+- `jynx` — a web browser for the terminal, over `net::web` and `util::page`
+  (#398), which with `--dump` or into a pipe prints one page. No scripts, no
+  cookies and no forms; it says so when a page is empty without its scripts,
+  and when a site refused. `browser/reader` is what is on each row, which link
+  is chosen and what is folded, and has no terminal in it, so it is tested by
+  itself; `browser/browse` is the keys and the history.
 - `jcrypt` — GPGME encrypt/decrypt filter. `jcurve` — **a stub**: 48 lines,
   `sodium_init()` and an empty `try` block. It is in `bin_PROGRAMS` and does
   nothing, which is the same defect as the seven `return "";` functions deleted

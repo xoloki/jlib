@@ -1,0 +1,402 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// Somebody reading a page, without a terminal: jynx's reader (#398).
+
+#include <jlib/apps/browser/reader.hh>
+
+#include <jlib/util/css.hh>
+#include <jlib/util/html.hh>
+#include <jlib/util/page.hh>
+#include <jlib/util/utf8.hh>
+
+#include <iostream>
+#include <memory>
+#include <random>
+#include <string>
+
+namespace css = jlib::util::css;
+namespace html = jlib::util::html;
+namespace page = jlib::util::page;
+
+using jlib::apps::browser::reader;
+
+static int failures = 0;
+
+static void ok(const std::string& what, bool good, const std::string& detail = "") {
+    if(!good) ++failures;
+    std::cout << (good ? "  ok   " : "  FAIL ") << what;
+    if(!good && !detail.empty()) std::cout << ": " << detail;
+    std::cout << "\n";
+}
+
+static reader of(const std::string& s, std::size_t width = 40, std::size_t height = 10) {
+    const html::document d = html::parse("<!DOCTYPE html>" + s);
+
+    css::styles styles;
+    for(const css::source& from : css::sources(d)) styles.add(from.text);
+
+    page::options o;
+    o.base = "https://x.org/";
+
+    reader r(std::make_shared<const page::content>(page::read(d, styles.of(d), o)));
+    r.size(width, height, width);
+
+    return r;
+}
+
+static std::string row(const reader& r, std::size_t at) {
+    std::string out;
+    for(const reader::span& s : r.row(at)) out += s.text;
+    return out;
+}
+
+/** What is on the screen; what is chosen in <>, and what was found in {}. */
+static std::string screen(const reader& r, std::size_t height = 10) {
+    std::string out;
+
+    for(std::size_t i = r.top(); i < r.top() + height && i < r.rows(); i++) {
+        for(const reader::span& s : r.row(i))
+            out += s.chosen ? "<" + s.text + ">" : s.found ? "{" + s.text + "}" : s.text;
+        out += "\n";
+    }
+
+    return out;
+}
+
+static std::string all(const reader& r) {
+    std::string out;
+    for(std::size_t i = 0; i < r.rows(); i++) out += row(r, i) + "\n";
+    return out;
+}
+
+static std::string paragraphs(int n) {
+    std::string out;
+    for(int i = 1; i <= n; i++) out += "<p id=p" + std::to_string(i) + ">" + std::to_string(i) + "</p>";
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+
+static void going_about() {
+    std::cout << "\ngoing about:\n";
+
+    reader r = of(paragraphs(50));
+
+    ok("a paragraph and the gap after it, fifty times", r.rows() == 99, std::to_string(r.rows()));
+
+    r.scroll(3);
+    ok("down", r.top() == 3 && r.below() == 86);
+    r.scroll(-5);
+    ok("not past the top", r.top() == 0);
+    r.page(1);
+    ok("a screen less two rows", r.top() == 8);
+    r.end();
+    ok("the end is a full screen", r.top() == 89 && r.below() == 0);
+    r.page(1);
+    ok("and there is nothing after it", r.top() == 89);
+    r.page(-1);
+    ok("back", r.top() == 81);
+
+    ok("to a part of it by name", r.go_to("p20") && row(r, r.top()) == "20", row(r, r.top()));
+    ok("which may be encoded", of("<p id='a b'>x").go_to("a%20b"));
+    ok("or not there", !r.go_to("p99") && row(r, r.top()) == "20");
+    ok("the top is there without being named", r.go_to("top") && r.top() == 0);
+
+    reader empty = of("");
+    empty.page(1); empty.end(); empty.scroll(-1);
+    ok("a page of nothing", empty.rows() == 0 && !empty.next() && !empty.previous() && empty.under() == -1 &&
+       empty.find("x") == 0 && empty.link().empty() && !empty.unfold());
+}
+
+static void staying_there() {
+    std::cout << "\nstaying there:\n";
+
+    std::string s;
+    for(int i = 0; i < 40; i++) s += "<p>number" + std::to_string(i) + " one two three four five six seven eight nine ten";
+
+    reader r = of(s, 40, 10);
+
+    r.go_to("nowhere");
+    r.scroll(81);
+
+    const std::string first = row(r, r.top());
+    const reader::place at = r.where();
+
+    ok("in the middle of it", first.find("number") == 0, first);
+
+    r.size(20, 10, 20);
+    ok("narrower, it is the same paragraph", row(r, r.top()) == first.substr(0, row(r, r.top()).size()), row(r, r.top()));
+    r.size(100, 10, 100);
+    ok("and wider", row(r, r.top()).find(first.substr(0, 9)) == 0, row(r, r.top()));
+    r.size(40, 10, 40);
+    ok("and as it was", row(r, r.top()) == first);
+
+    r.home();
+    r.go(at);
+    ok("and somewhere can be come back to", row(r, r.top()) == first);
+}
+
+static void links() {
+    std::cout << "\nlinks:\n";
+
+    reader r = of("<p>a <a href=/1>one</a> b <a href=/2>two <b>bold</b> and quite a lot more of it than fits</a> c"
+                  "<p>d <a href=/2>two again</a>" + paragraphs(20) + "<p><a href=/3>three</a>");
+
+    ok("none to begin with", r.link().empty());
+    ok("the first there is", r.next() && r.link() == "https://x.org/1");
+    ok("the next, all of it, on two rows", r.next() && r.link() == "https://x.org/2" &&
+       screen(r).find("b <two ><bold>< and quite a lot more of>\n<it than fits> c\n") != std::string::npos, screen(r));
+    ok("the same one somewhere else is another", r.next() && screen(r).find("d <two again>") != std::string::npos, screen(r));
+    ok("one that is not on the screen is gone to", r.next() && r.link() == "https://x.org/3" && r.top() > 0);
+    ok("and there are no more", !r.next() && r.link() == "https://x.org/3");
+    ok("the one before", r.previous() && screen(r).find("d <two again>") != std::string::npos, screen(r));
+
+    r.home();
+    r.choose(0, 3);
+    r.scroll(12);
+    r.next();
+    ok("from where the screen is, if the chosen one is not on it", r.link() == "https://x.org/3", r.link());
+
+    r.go_to("p20");
+    r.choose_none();
+    ok("backwards as well", r.previous() && r.link() == "https://x.org/3", r.link());
+
+    r.home();
+    ok("one can be pointed at", r.choose(0, 3) && r.link() == "https://x.org/1");
+    ok("on its second row too", r.choose(1, 0) && r.link() == "https://x.org/2");
+    ok("but not where there is none", !r.choose(0, 0) && !r.choose(1, 39) && !r.choose(2, 0) && !r.choose(99, 0));
+    ok("which leaves it as it was", r.link() == "https://x.org/2");
+
+    r.size(30, 10, 30);
+    ok("still the same one when the page is folded again", r.link() == "https://x.org/2" &&
+       screen(r).find("<two >") != std::string::npos, screen(r));
+
+    reader q = of("<blockquote><p><a href=/1>a link in a quotation that goes on</a></blockquote>", 24);
+    q.next();
+    ok("one in a quotation is one, whatever is down its side", !q.next(), screen(q));
+
+    reader t = of("<table><tr><th>a<th>b<tr><td><a href=/1>x</a><td><a href=/2>y</a><tr><td><a href=/2>z</a><td>w</table>");
+    int n = 0;
+    while(t.next()) n++;
+    ok("and those in a table are each their own", n == 3, std::to_string(n));
+}
+
+static const char* const SITE =
+    "<header><p>logo<nav aria-label=Main><p><a href=/1>one</a><p><a href=/2>two</a><p><a href=/3>three</a></nav></header>"
+    "<nav aria-label=Contents><p><a href=#s>Section</a><p>b<p>c</nav>"
+    "<nav><a href=/up>up</a></nav>"
+    "<main><h1>Title</h1><p>text<h2 id=s>Section</h2><p>more</main>"
+    "<footer><h2>Us</h2><p>who<p id=where>where<p>when</footer>";
+
+static void folds() {
+    std::cout << "\nfolds:\n";
+
+    reader r = of(SITE, 40, 50);
+
+    ok("the menus are a row each, but not one of a single thing",
+       all(r) == "▸ Header (3 links)\n▸ Contents (1 link)\n\nup\n\nTitle\n═════\n\ntext\n\nSection\n───────\n\nmore\n\n▸ Footer\n",
+       all(r));
+
+    r.next();
+    ok("they are chosen as links are", screen(r, 1) == "<▸ Header (3 links)>\n" && r.link().empty(), screen(r, 1));
+    ok("and opened", r.unfold() && all(r).find("▾ Header\n\nlogo\n\n▸ Main (3 links)\n▸ Contents (1 link)\n") == 0, all(r));
+    ok("which leaves it chosen", screen(r, 1) == "<▾ Header>\n");
+    r.next();
+    ok("with another in it", r.unfold() &&
+       all(r).find("▾ Header\n\nlogo\n\n▾ Main\n\none\n\ntwo\n\nthree\n\n▸ Contents (1 link)\n") == 0, all(r));
+    ok("and closed", r.unfold() && all(r).find("▸ Main (3 links)\n") != std::string::npos);
+
+    const std::size_t rows = r.rows();
+    r.unfold_all();
+    ok("or all at once", all(r).find("▸") == std::string::npos && r.rows() > rows);
+    r.unfold_all();
+    ok("and back", all(r).find("▸ Header (3 links)\n▸ Contents") == 0, all(r));
+
+    ok("a link to what is in one opens it", r.go_to("where") && all(r).find("▾ Footer\n\nUs\n──\n\nwho\n\nwhere\n") != std::string::npos,
+       all(r));
+
+    std::string h;
+    for(const reader::heading& x : r.headings()) h += std::to_string(x.level) + x.text + " ";
+    ok("the headings are the page's, and not a menu's", h == "1Title 2Section ", h);
+
+    ok("a header with the title in it is not folded",
+       all(of("<header><h1>Title</h1><p>a<p>b<p>c</header><p>d")).find("Title") == 0);
+    ok("nor is what is all there is", all(of("<nav><p>a<p>b<p>c</nav>")) == "a\n\nb\n\nc\n");
+    ok("nor what is beside the text", all(of("<aside><p>a<p>b<p>c</aside><p>d")) == "a\n\nb\n\nc\n\nd\n");
+}
+
+static void headings() {
+    std::cout << "\nheadings:\n";
+
+    reader r = of("<p>before<h1>A</h1>" + paragraphs(20) + "<h2>B\n c</h2>" + paragraphs(20) + "<h2>D</h2>" + paragraphs(20));
+
+    ok("under none to begin with", r.under() == -1 && r.headings().size() == 3 && r.headings()[1].text == "B c");
+    r.go_to_heading(1);
+    ok("one can be gone to", row(r, r.top()) == "B c" && r.under() == 1, row(r, r.top()));
+    r.scroll(9);
+    ok("and is what is under it", r.under() == 1);
+    r.end();
+    ok("until the next", r.under() == 2);
+}
+
+static void looking() {
+    std::cout << "\nlooking for something:\n";
+
+    reader r = of("<p>The Spice must flow<p>one two three four five six seven SPICE must be here"
+                  + paragraphs(30) + "<blockquote>one two three four five the spice must</blockquote><nav><p>spice<p>b<p>c</nav>");
+
+    ok("capitals or not, across lines, and not in what is folded", r.find("spice  must ") == 3, std::to_string(r.found()));
+    ok("all of it, wherever it goes on", screen(r, 5).find("The {Spice must} flow\n") == 0 &&
+       screen(r, 5).find("seven {SPICE}\n{must} be here") != std::string::npos, screen(r, 5));
+    ok("it is at the first", r.finding() == 1);
+    ok("the next", r.again(true) && r.finding() == 2);
+    ok("and the next is gone to, past the side of a quotation", r.again(true) && r.finding() == 3 && r.top() > 20 &&
+       screen(r).find("{spice must}") != std::string::npos, screen(r));
+    ok("round again", r.again(true) && r.finding() == 1 && r.top() == 0);
+    ok("and backwards", r.again(false) && r.finding() == 3);
+
+    r.size(20, 10, 20);
+    ok("they are there at another width", r.found() == 3 && r.finding() == 3);
+
+    ok("from where the screen is", (r.home(), r.scroll(12), r.find("spice")) == 3 && r.finding() == 3,
+       std::to_string(r.finding()));
+    ok("what is not there is not", r.find("melange") == 0 && !r.again(true) && r.finding() == 0);
+    ok("nor is nothing", r.find("  ") == 0 && screen(r).find("{") == std::string::npos);
+}
+
+static void wide_code() {
+    std::cout << "\nwide code:\n";
+
+    reader r = of("<p>text<pre>0123456789abcdefghij你好xyz0123\nshort<a href=/1>x</a>            <a href=/2>far</a></pre>", 10, 10);
+
+    bool cut = false;
+
+    std::string s;
+    for(const reader::span& x : r.row(2, &cut)) s += x.text;
+    ok("as much as there is room for, and that there is more", s == "0123456789" && cut, s);
+
+    r.row(0, &cut);
+    ok("and not where there is not", !cut);
+
+    r.sideways(5);
+    ok("along", row(r, 2) == "56789abcde" && row(r, 3) == "x         ", row(r, 3));
+    r.sideways(16);
+    ok("half a wide one is a space", row(r, 2) == " 好xyz0123", row(r, 2));
+    r.sideways(100);
+    ok("no further than the end", row(r, 2) == " 好xyz0123", row(r, 2));
+    r.sideways(-100);
+    ok("and back", row(r, 2) == "0123456789");
+
+    ok("a link that is out of sight that way is gone to", r.next() && r.next() && screen(r).find("<far>") != std::string::npos,
+       screen(r));
+    r.sideways(-100);
+    ok("and so is what is found", r.find("好xyz") == 1 && screen(r).find("{好xyz}") != std::string::npos, screen(r));
+
+    r.sideways(-100);
+    r.size(10, 10, 60);
+    ok("it may use more room than text does", row(r, 2) == "0123456789abcdefghij你好xyz0123");
+}
+
+static void anything_at_all() {
+    std::cout << "\nanything at all:\n";
+
+    static const char* const PARTS[] = {
+        "<nav>", "</nav>", "<header>", "</header>", "<footer>", "</footer>", "<main>", "</main>", "<p>", "word ", "<a href=/x>",
+        "<a href=/y>", "</a>", "<h1>", "</h1>", "<h2 id=h>", "</h2>", "<table><tr><td>", "<td>", "</table>", "<pre>a\tb\n", "</pre>",
+        "<blockquote>", "</blockquote>", "<ul><li>", "</ul>", "你好 ", "a long run of words to be folded somewhere ", "<hr>", "<br>"
+    };
+
+    std::mt19937 random(398);
+    const auto up_to = [&random](std::size_t n) { return std::size_t(random() % n); };
+
+    int wrong = 0;
+    std::string why;
+
+    for(int i = 0; i < 1500; i++) {
+        std::string s;
+        for(std::size_t n = up_to(60); n-- > 0; ) s += PARTS[up_to(std::size(PARTS))];
+
+        std::size_t width = 8 + up_to(60), height = 1 + up_to(20);
+        reader r = of(s, width, height);
+
+        for(int k = 0; k < 40; k++) {
+            switch(up_to(14)) {
+            case 0: r.scroll(long(up_to(30)) - 15); break;
+            case 1: r.page(1); break;
+            case 2: r.end(); break;
+            case 3: case 4: r.next(); break;
+            case 5: r.previous(); break;
+            case 6: r.unfold(); break;
+            case 7: r.unfold_all(); break;
+            case 8: r.go_to("h"); break;
+            case 9: r.find(up_to(2) ? "word" : "of words to"); break;
+            case 10: r.again(up_to(2)); break;
+            case 11: width = 8 + up_to(60); height = 1 + up_to(20); r.size(width, height, width + up_to(20)); break;
+            case 12: r.choose(up_to(height), up_to(width)); break;
+            case 13: if(!r.headings().empty()) r.go_to_heading(up_to(r.headings().size())); break;
+            }
+
+            bool good = r.top() == 0 || r.top() + height <= r.rows();
+
+            const reader::place at = r.where();
+            const std::size_t top = r.top();
+            r.go(at);
+            good = good && r.top() == top;
+
+            int chosen = 0;
+            bool out_of_sight = false;
+            for(std::size_t q = 0; q < r.rows(); q++) {
+                std::size_t wide = 0;
+                bool cut = false;
+                for(const reader::span& x : r.row(q, &cut)) {
+                    wide += jlib::util::utf8_columns(x.text);
+                    chosen += x.chosen;
+                    good = good && (!x.chosen || x.link || x.fold);
+                }
+                good = good && wide <= width + 20;
+                out_of_sight = out_of_sight || cut;
+            }
+
+            good = good && (r.link().empty() || chosen > 0 || out_of_sight);
+
+            if(!good && wrong++ == 0) why = s + " at " + std::to_string(k);
+        }
+    }
+
+    ok("1,500 pages and sixty thousand things done to them", wrong == 0, std::to_string(wrong) + ", the first " + why);
+}
+
+int main() {
+    std::cout << std::unitbuf;
+
+    going_about();
+    staying_there();
+    links();
+    folds();
+    headings();
+    looking();
+    wide_code();
+    anything_at_all();
+
+    std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
+              << " failure(s)\n";
+
+    return failures ? 1 : 0;
+}

@@ -1,0 +1,310 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <jlib/apps/browser/screen.hh>
+
+#include <jlib/util/utf8.hh>
+
+#include <algorithm>
+#include <cstdlib>
+
+// Last: see harness/terminal.cc.
+#include <ncurses.h>
+
+namespace jlib {
+namespace apps {
+namespace browser {
+
+using util::utf8_columns;
+using util::utf8_decode;
+
+namespace {
+
+/** A line longer than this is hard to come back from the end of. */
+const int WIDEST = 100;
+
+/** The most of a string that goes in some columns. */
+std::string head(const std::string& s, std::size_t columns) {
+    std::size_t at = 0;
+
+    for(std::size_t b = 0, column = 0; b < s.size(); at = b) {
+        column += utf8_columns(utf8_decode(s, b));
+
+        if(column > columns) break;
+    }
+
+    return s.substr(0, at);
+}
+
+/** The same, saying so if that is not all of it. */
+std::string shortened(const std::string& s, std::size_t columns) {
+    return utf8_columns(s) <= columns ? s : columns < 4 ? head(s, columns) : head(s, columns - 3) + "...";
+}
+
+/** The end of a string, which is what somebody typing wants to see. */
+std::string tail(const std::string& s, std::size_t columns) {
+    std::size_t at = 0;
+
+    for(std::size_t over = utf8_columns(s); over > columns && at < s.size(); )
+        over -= utf8_columns(utf8_decode(s, at));
+
+    return s.substr(at);
+}
+
+/**
+ * For a terminal that has only ASCII, as many columns of it.
+ *
+ * And no control characters for any. A page's text has none, and neither do its
+ * links, but a URL here may be from a server and a message about one from it.
+ */
+std::string drawable(const std::string& s, bool boxes) {
+    std::string out;
+
+    for(std::size_t at = 0; at < s.size(); ) {
+        const std::size_t start = at;
+        const char32_t c = utf8_decode(s, at);
+
+        if(c < 0x20 || (c >= 0x7F && c < 0xA0)) { out += ' '; continue; }
+
+        if(boxes || c < 0x80) {
+            if(c == 0xFFFD) out += boxes ? "\xef\xbf\xbd" : "?";
+            else out.append(s, start, at - start);
+            continue;
+        }
+
+        switch(c) {
+        case U'│': out += '|'; break;
+        case U'─': case U'–': case U'—': out += '-'; break;
+        case U'═': out += '='; break;
+        case U'▸': out += '+'; break;
+        case U'▾': out += '-'; break;
+        case U'•': case U'◦': case U'▪': case U'·': out += '*'; break;
+        case U'“': case U'”': out += '"'; break;
+        case U'‘': case U'’': out += '\''; break;
+        default: out.append(utf8_columns(c), '?');
+        }
+    }
+
+    return out;
+}
+
+}
+
+screen::screen(bool colour, bool mouse) : terminal(mouse, true) {
+    if(colour && has_colors()) {
+        start_color();
+        use_default_colors();
+
+        // As juanaco has them: the terminal's own colours, and of those the
+        // bright ones where there are any.
+        const int bright = COLORS >= 16 ? 8 : 0;
+
+        init_pair(link_tone, short(COLOR_CYAN + bright), -1);
+        init_pair(code_tone, short(COLOR_GREEN + bright), -1);
+        init_pair(fold_tone, short(COLOR_MAGENTA + bright), -1);
+        init_pair(found_tone, COLOR_BLACK, COLOR_YELLOW);
+        init_pair(warn_tone, short(COLOR_RED + bright), -1);
+        init_pair(note_tone, COLORS >= 256 ? 245 : bright ? 8 : COLOR_YELLOW, -1);
+
+        m_colour = true;
+    }
+
+    layout();
+}
+
+void screen::layout() {
+    getmaxyx(stdscr, m_rows, m_cols);
+
+    if(m_cols < 1) m_cols = 1;
+    if(m_rows < 1) m_rows = 1;
+
+    erase();
+    refresh();
+}
+
+int screen::pane() const { return std::min(40, m_cols / 3); }
+
+std::size_t screen::page_columns(bool contents) const {
+    return std::size_t(std::max(1, std::min(WIDEST, m_cols - left(contents) - 1)));
+}
+
+std::size_t screen::page_room(bool contents) const {
+    return std::size_t(std::max(1, m_cols - left(contents) - 1));
+}
+
+std::size_t screen::page_rows() const { return std::size_t(std::max(1, m_rows - 4)); }
+
+void screen::put(int row, int column, const std::string& s) const {
+    if(row < 0 || row >= m_rows || column < 0 || column >= m_cols) return;
+
+    mvaddstr(row, column, drawable(head(s, std::size_t(m_cols - column)), m_boxes).c_str());
+}
+
+void screen::tone_on(tone t, unsigned also) const {
+    attrset(attr_t(also) | (m_colour && t != plain ? attr_t(COLOR_PAIR(t)) : attr_t(0)));
+}
+
+void screen::draw(const reader& r, const view& v) {
+    erase();
+
+    tone_on(plain, A_BOLD);
+    put(0, 1, shortened(v.title, std::size_t(std::max(1, m_cols - 2))));
+    attrset(A_NORMAL);
+
+    mvhline(1, 0, ACS_HLINE, m_cols);
+    mvhline(m_rows - 2, 0, ACS_HLINE, m_cols);
+
+    if(!v.contents || beside()) draw_page(r, v);
+    if(v.contents) draw_contents(r, v);
+
+    // Last, since it is where the cursor is left.
+    draw_bottom(v);
+
+    refresh();
+}
+
+void screen::draw_page(const reader& r, const view& v) const {
+    const int from = left(v.contents);
+
+    for(std::size_t i = 0; i < page_rows() && r.top() + i < r.rows(); i++) {
+        bool cut = false;
+        std::size_t column = 0;
+
+        for(const reader::span& s : r.row(r.top() + i, &cut)) {
+            unsigned also = 0;
+
+            if(s.looks & util::page::BOLD) also |= A_BOLD;
+#ifdef A_ITALIC
+            if(s.looks & util::page::ITALIC) also |= A_ITALIC;
+#endif
+            if(s.link) also |= A_UNDERLINE;
+            if(s.chosen || (s.found && !m_colour)) also |= A_REVERSE;
+
+            tone_on(s.found && !s.chosen ? found_tone : s.link ? link_tone : s.fold ? fold_tone :
+                    s.looks & util::page::PICTURE ? note_tone : s.looks & util::page::CODE ? code_tone : plain, also);
+
+            // Each where it belongs, so that a character the terminal thinks
+            // is of another width puts out one of them and not the row.
+            put(2 + int(i), from + int(column), s.text);
+
+            column += utf8_columns(s.text);
+        }
+
+        if(cut) {
+            tone_on(note_tone, A_BOLD);
+            put(2 + int(i), m_cols - 1, ">");
+        }
+
+        attrset(A_NORMAL);
+    }
+}
+
+std::size_t screen::first_heading(const reader& r, const view& v) const {
+    const std::size_t all = r.headings().size(), rows = page_rows();
+
+    if(all <= rows) return 0;
+
+    return std::min(all - rows, v.heading - std::min(v.heading, rows / 2));
+}
+
+void screen::draw_contents(const reader& r, const view& v) const {
+    const int wide = beside() ? pane() : m_cols - 1;
+
+    if(beside()) mvvline(2, wide, ACS_VLINE, int(page_rows()));
+
+    if(r.headings().empty()) {
+        tone_on(note_tone);
+        put(2, 1, head("No headings.", std::size_t(wide - 1)));
+        attrset(A_NORMAL);
+        return;
+    }
+
+    int least = 6;
+
+    for(const reader::heading& h : r.headings()) least = std::min(least, h.level);
+
+    const std::size_t first = first_heading(r, v);
+
+    for(std::size_t i = 0; i < page_rows() && first + i < r.headings().size(); i++) {
+        const reader::heading& h = r.headings()[first + i];
+        const int in = 1 + 2 * std::min(h.level - least, 4);
+
+        const bool here = first + i == v.heading;
+
+        tone_on(plain, here ? (v.in_contents ? A_REVERSE : A_BOLD) : 0);
+        put(2 + int(i), in, shortened(h.text, std::size_t(std::max(1, wide - in - 1))));
+    }
+
+    attrset(A_NORMAL);
+}
+
+void screen::draw_bottom(const view& v) const {
+    const int row = m_rows - 1;
+    const std::size_t room = std::size_t(std::max(1, m_cols - 2));
+
+    if(v.typing) {
+        const std::string before = v.typed.substr(0, v.caret);
+        const std::size_t asked = utf8_columns(v.asks);
+
+        // Room for the caret to be after the last of it.
+        const std::size_t left = room > asked + 1 ? room - asked - 1 : 1;
+        const std::string shown = tail(before, left);
+
+        tone_on(plain, A_BOLD);
+        put(row, 1, v.asks);
+        attrset(A_NORMAL);
+        put(row, 1 + int(asked), head(shown + v.typed.substr(v.caret), left));
+
+        curs_set(1);
+        move(row, std::min(m_cols - 1, 1 + int(asked + utf8_columns(shown))));
+
+        return;
+    }
+
+    const std::size_t at = utf8_columns(v.at);
+
+    tone_on(v.warns ? warn_tone : note_tone);
+    put(row, 1, shortened(v.says, room > at + 2 ? room - at - 2 : 1));
+
+    tone_on(note_tone);
+    if(room > at) put(row, 1 + int(room - at), v.at);
+    attrset(A_NORMAL);
+
+    curs_set(0);
+    move(row, 0);
+}
+
+int screen::heading_at(int row, int column, const reader& r, const view& v) const {
+    if(!v.contents || row < 2 || row >= 2 + int(page_rows()) || (beside() && column >= pane())) return -1;
+
+    const std::size_t at = first_heading(r, v) + std::size_t(row - 2);
+
+    return at < r.headings().size() ? int(at) : -1;
+}
+
+bool screen::on_page(int& row, int& column, const view& v) const {
+    row -= 2;
+    column -= left(v.contents);
+
+    return row >= 0 && row < int(page_rows()) && column >= 0 && (!v.contents || beside());
+}
+
+}
+}
+}

@@ -102,6 +102,21 @@ struct container {
     int within = -1;            ///< the container this one is in, or -1
 };
 
+/**
+ * A part of a page that is there for getting about in, and is on every page of
+ * its site: what HTML calls landmarks.
+ *
+ * Said and not acted on. Nothing here leaves one out, or folds it: that is for
+ * whoever shows it, and only options::main has an opinion.
+ */
+struct region {
+    enum class kind { navigation, header, footer, aside };
+
+    kind type = kind::navigation;
+    std::string label;          ///< what the page calls it, if it does
+    int within = -1;            ///< the region this one is in, or -1
+};
+
 struct cell {
     pieces text;
     int columns = 1;
@@ -115,10 +130,19 @@ struct block {
 
     pieces text;                ///< of any but a table and a rule
     int level = 0;              ///< a heading's
+
+    /**
+     * How much of a heading's text is the heading, in bytes, if a page has
+     * something else on the same line after it: a link to edit it, say. 0 if
+     * all of it is.
+     */
+    std::size_t own = 0;
+
     std::string language;       ///< code's, if the page says
     std::vector<std::vector<cell> > rows;
 
     int within = -1;            ///< in content::containers, or -1
+    int region = -1;            ///< in content::regions, or -1
     bool apart = false;         ///< whether there is a gap above it
 
     /** What a link to a part of this page may call this one. */
@@ -132,6 +156,7 @@ struct content {
 
     std::vector<block> blocks;
     std::vector<container> containers;
+    std::vector<region> regions;
     std::vector<std::string> links;     ///< whole ones, each once
 };
 
