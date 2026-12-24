@@ -102,6 +102,8 @@ HTML is not defined by a grammar, or by an implementation either. The WHATWG's s
 
 **It says which blocks are for getting about**, by the landmarks HTML has: `<nav>`, a page's own `<header>` and `<footer>`, and the roles that say the same. Nothing is left out or folded for it, since that is for whoever shows the page. jynx folds them.
 
+**A form can be sent.** `content::fields` has every control of a page, those that are not shown among them, and which form each belongs to. The tree is asked for that and not the tags round it, since a form written into a table is closed before anything is in it. `submit()` says what sending one comes to, a URL and what goes with it, and leaves the sending to whoever has a network.
+
 There is no suite for any of this, since there is no right answer. The test says what small pages come to, and for thousands of random ones that every word that went in comes out once and that no line is too wide. Whether a real page reads well is for somebody to look at.
 
 ## encoding, for pages from before UTF-8 won

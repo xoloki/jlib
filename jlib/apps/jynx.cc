@@ -34,8 +34,8 @@
  * Everything a browser is. There are no scripts, so a page that one of them
  * makes has nothing in it, and jynx says so and stops there: a development
  * server's empty `<div id="root">` is that, and `ssh -L` to a real browser is
- * still the answer to it. There is no layout, no pictures, no forms and no
- * cookies.
+ * still the answer to it. There is next to no layout, and there are no pictures
+ * and no cookies.
  *
  * On a terminal it is something to read in: browser/ is that, and what is here
  * is the options and the printing of one page.

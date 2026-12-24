@@ -27,6 +27,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace jlib {
@@ -440,6 +441,20 @@ public:
     /** A new node, joined to nothing. */
     node& create(node::kind k);
 
+    /**
+     * The form that a control belongs to: 4.10.18.3's form owner, or null.
+     *
+     * Not always one it is in. A `<form>` written straight into a `<table>` is
+     * closed again at once, and still has what comes after it. A control's own
+     * `form` attribute is not looked at, which is for whoever has the ids.
+     */
+    const node* form_of(const node* control) const {
+        const auto i = m_forms.find(control);
+        return i == m_forms.end() ? nullptr : i->second;
+    }
+
+    void form_of(const node* control, const node* form) { m_forms[control] = form; }
+
     /** How many there have been, those no longer in the tree among them. */
     std::size_t size() const { return m_nodes.size(); }
 
@@ -448,6 +463,7 @@ private:
     // down does not follow the tree. A million nested elements would otherwise
     // be a million nested destructors.
     std::deque<node> m_nodes;
+    std::unordered_map<const node*, const node*> m_forms;
     quirks m_mode = quirks::none;
 };
 

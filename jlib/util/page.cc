@@ -28,6 +28,7 @@
 #include <initializer_list>
 #include <map>
 #include <optional>
+#include <set>
 #include <string_view>
 
 namespace jlib {
@@ -172,6 +173,10 @@ long number_in(const node* n, std::string_view name, long otherwise) {
 
 // ---------------------------------------------------------------------------
 
+/** Of controls on one page, and of what there is to choose from in them. */
+const std::size_t MOST_FIELDS = 10000;
+const std::size_t MOST_OPTIONS = 50000;
+
 class reader {
 public:
     reader(const html::document& page, const css::computed& styles, const options& o)
@@ -194,6 +199,8 @@ public:
 
         if(title) m_out.title = clean(all_text(title, 4096));
         if(base) m_base = URL::resolve(m_base, *base->get("href"));
+
+        controls();
 
         const node* const main = o.main ? main_part() : nullptr;
 
@@ -220,6 +227,7 @@ private:
 
         unsigned looks = PLAIN;
         int link = -1;
+        int field = -1;
         int within = -1;
         int region = -1;
         int box = -1;
@@ -340,9 +348,9 @@ private:
 
     // -- Putting text down
 
-    void raw(std::string_view s, unsigned looks, int link) {
-        if(m_text.empty() || m_text.back().looks != looks || m_text.back().link != link)
-            m_text.push_back({ std::string(), looks, link });
+    void raw(std::string_view s, unsigned looks, int link, int field = -1) {
+        if(m_text.empty() || m_text.back().looks != looks || m_text.back().link != link || m_text.back().field != field)
+            m_text.push_back({ std::string(), looks, link, field });
 
         m_text.back().text += s;
         m_said += s.size();
@@ -359,7 +367,7 @@ private:
             if(!first) raw(" · ", PLAIN, -1);
         }
         else if(m_space && !first && !is_space(m_text.back().text.back()) && !m_opened) {
-            raw(" ", m_space_looks, m_space_link);
+            raw(" ", m_space_looks, m_space_link, m_space_field);
         }
 
         m_break = m_apiece = m_space = m_opened = false;
@@ -372,6 +380,7 @@ private:
         m_space = true;
         m_space_looks = PLAIN;
         m_space_link = -1;
+        m_space_field = -1;
     }
 
     void say(std::string_view s) { say(s, m_looks); }
@@ -381,11 +390,11 @@ private:
 
         owed();
 
-        if(!m_script) return raw(s, looks, m_link);
+        if(!m_script) return raw(s, looks, m_link, m_field);
 
         for(const char& c : s) {
             const std::string_view up = script(c, m_script == '^');
-            raw(up.empty() ? std::string_view(&c, 1) : up, looks, m_link);
+            raw(up.empty() ? std::string_view(&c, 1) : up, looks, m_link, m_field);
         }
     }
 
@@ -426,6 +435,7 @@ private:
                         m_space = true;
                         m_space_looks = m_looks;
                         m_space_link = m_link;
+                        m_space_field = m_field;
                     }
                 }
 
@@ -626,6 +636,7 @@ private:
         f.box = outside;
         f.looks = m_looks;
         f.link = m_link;
+        f.field = m_field;
         f.within = m_within;
         f.region = m_region;
         f.sectioned = m_sectioned;
@@ -678,6 +689,7 @@ private:
 
         m_looks = f.looks;
         m_link = f.link;
+        m_field = f.field;
         m_within = f.within;
         m_region = f.region;
         m_box = f.box;
@@ -847,6 +859,7 @@ private:
             f.after = ")";
         }
         else if(name == "button") {
+            m_field = control(n);
             say("[");
             m_opened = true;
             f.after = "]";
@@ -1092,41 +1105,15 @@ private:
             return true;
         }
 
-        if(name == "input") {
-            const std::string type = lower(value("type"));
+        if(one_of(name, { "input", "textarea", "select" })) {
+            const int before = m_field;
 
-            // One that is said to be a button is what opens a menu without a
-            // script, and there is a label beside it.
-            if(type == "checkbox" && value("role") == "button") return true;
+            m_field = control(n);
 
-            if(type == "checkbox") say(n->get("checked") ? "[x]" : "[ ]");
-            else if(type == "radio") say(n->get("checked") ? "(•)" : "( )");
-            else if(one_of(type, { "submit", "reset", "button", "image" })) {
-                std::string says = value(type == "image" ? "alt" : "value");
-
-                if(says.empty()) says = label(n);
-                if(says.empty() && type != "button" && type != "image")
-                    says = type == "reset" ? "Reset" : "Submit";
-                if(!says.empty()) say("[" + says + "]");
-            }
-            else {
-                field(value("value"), value("placeholder"));
-            }
-            return true;
-        }
-
-        if(name == "textarea") {
-            field(clean(all_text(n, 1024)), value("placeholder"));
-            return true;
-        }
-
-        if(name == "select") {
-            const node* chosen = nullptr;
-
-            for(const node* o = n->after(n); o; o = o->after(n))
-                if(o->is("option") && (!chosen || o->get("selected"))) chosen = o;
-
-            say("[" + (chosen ? clean(all_text(chosen, 1024)) : std::string()) + " ▾]");
+            // One too many to keep, on a page that is made of nothing else, is
+            // there and cannot be used.
+            say(shown_field(m_field >= 0 ? m_out.fields[std::size_t(m_field)] : field_of(n)));
+            m_field = before;
             return true;
         }
 
@@ -1136,7 +1123,11 @@ private:
 
             const std::string says = label(n);
 
-            if(!says.empty() && style.visible) say("[" + says + "]");
+            if(!says.empty() && style.visible) {
+                m_field = control(n);
+                say("[" + says + "]");
+                m_field = -1;
+            }
             return true;
         }
 
@@ -1161,8 +1152,215 @@ private:
         return false;
     }
 
-    void field(const std::string& value, const std::string& hint) {
-        say("[" + (!value.empty() ? value : !hint.empty() ? hint : std::string("____")) + "]");
+    // -- Forms
+
+    static std::string shown_field(const field& f) { return page::shown(f); }
+
+    int control(const node* n) const {
+        const auto i = m_controls.find(n);
+        return i == m_controls.end() ? -1 : i->second;
+    }
+
+    /** What a control is, but for its form and its label. */
+    static field field_of(const node* n, std::size_t most_options = 1000) {
+        typedef field::kind kind;
+
+        field f;
+
+        // Not cleaned: it is sent back to whoever wrote it.
+        const auto raw = [n](const char* a) {
+            const std::string* const v = n->get(a);
+            return v ? *v : std::string();
+        };
+
+        f.name = raw("name");
+        f.value = raw("value");
+        f.hint = clean(raw("placeholder"));
+        f.disabled = n->get("disabled") != nullptr;
+        f.method = lower(raw("formmethod"));
+
+        if(n->name == "textarea") {
+            f.type = kind::lines;
+            f.value = all_text(n, 1 << 20);
+            return f;
+        }
+
+        if(n->name == "select") {
+            f.type = kind::choice;
+            f.several = n->get("multiple") != nullptr;
+
+            bool any = false;
+
+            for(const node* o = n->after(n); o && f.options.size() < most_options; o = o->after(n)) {
+                if(!o->is("option")) continue;
+
+                const std::string text = clean(all_text(o, 1024));
+                const std::string* const v = o->get("value");
+
+                f.options.push_back({ v ? *v : text, text, o->get("selected") != nullptr, o->get("disabled") != nullptr });
+
+                // Of one that takes one, the last that says so.
+                if(f.options.back().on && !f.several && any)
+                    for(std::size_t i = 0; i + 1 < f.options.size(); i++) f.options[i].on = false;
+
+                any = any || f.options.back().on;
+            }
+
+            if(!any && !f.several)
+                for(field::option& o : f.options) if(!o.disabled) { o.on = true; break; }
+
+            return f;
+        }
+
+        const std::string type = lower(clean(raw("type")));
+
+        if(n->name == "button") {
+            f.type = type == "reset" ? kind::reset : type == "button" ? kind::button : kind::submit;
+            f.label = clean(all_text(n, 1024));
+            return f;
+        }
+
+        static const std::map<std::string, kind> TYPES = {
+            { "password", kind::password }, { "hidden", kind::hidden }, { "checkbox", kind::checkbox },
+            { "radio", kind::radio }, { "submit", kind::submit }, { "image", kind::image }, { "reset", kind::reset },
+            { "button", kind::button }, { "file", kind::file }
+        };
+
+        const auto t = TYPES.find(type);
+
+        f.type = t == TYPES.end() ? kind::text : t->second;
+        f.on = n->get("checked") != nullptr;
+
+        if((f.type == kind::checkbox || f.type == kind::radio) && !n->get("value")) f.value = "on";
+
+        // One that is said to be a button is what opens a menu without a
+        // script, and there is a label beside it. It is not a box to tick.
+        if(f.type == kind::checkbox && clean(raw("role")) == "button") f.type = kind::hidden, f.disabled = true;
+
+        if(f.type == kind::submit || f.type == kind::reset || f.type == kind::button || f.type == kind::image) {
+            f.label = clean(raw(f.type == kind::image ? "alt" : "value"));
+
+            if(f.label.empty()) f.label = label(n);
+            if(f.label.empty() && f.type == kind::submit) f.label = "Submit";
+            if(f.label.empty() && f.type == kind::reset) f.label = "Reset";
+        }
+
+        return f;
+    }
+
+    /** Every form, and every control, wherever they are. */
+    void controls() {
+        const node* const root = &m_page.root();
+
+        std::map<const node*, int> forms;
+        std::map<std::string, int> ids;             // of forms
+        std::set<int> searches;                     // and which say that they are one
+        std::map<std::string, std::string> labels;  // by what they are for
+        std::vector<std::pair<int, std::string> > elsewhere;
+
+        std::size_t options = MOST_OPTIONS;
+
+        // What is in a <fieldset disabled> is as well, up to here.
+        const node* off_until = nullptr;
+        bool off = false;
+
+        for(const node* n = root; n; n = n->after(root)) {
+            if(off && n == off_until) off = false;
+            if(n->type != node::kind::element || n->in != html::space::html) continue;
+
+            if(n->name == "form" && m_out.forms.size() < MOST_FIELDS) {
+                const auto get = [n](const char* a) {
+                    const std::string* const v = n->get(a);
+                    return v ? clean(*v) : std::string();
+                };
+
+                form f;
+
+                f.action = action(get("action"));
+                f.method = lower(get("method"));
+                f.encoding = lower(get("enctype"));
+
+                if(f.method.empty()) f.method = "get";
+
+                // Its role, or that of what it is all there is in.
+                for(const node* p = n; p && (p == n || p == n->parent); p = p->parent)
+                    if(const std::string* const r = p->get("role"); (r && lower(clean(*r)) == "search") || p->is("search"))
+                        searches.insert(int(m_out.forms.size()));
+
+                forms.emplace(n, int(m_out.forms.size()));
+                if(const std::string* const id = n->get("id")) ids.emplace(*id, int(m_out.forms.size()));
+                m_out.forms.push_back(std::move(f));
+            }
+            else if(n->name == "label") {
+                if(const std::string* const f = n->get("for")) labels.emplace(*f, clean(all_text(n, 256)));
+            }
+            else if(n->name == "fieldset" && n->get("disabled") && !off) {
+                off = true;
+                off_until = n->past(root);
+            }
+            else if(one_of(n->name, { "input", "select", "textarea", "button" }) && m_out.fields.size() < MOST_FIELDS) {
+                field f = field_of(n, options);
+
+                options -= std::min(options, f.options.size());
+                f.disabled = f.disabled || off;
+
+                if(const std::string* const a = n->get("formaction")) f.action = action(clean(*a));
+
+                const int at = int(m_out.fields.size());
+
+                if(const std::string* const by = n->get("form")) elsewhere.push_back({ at, *by });
+                else if(const auto i = forms.find(m_page.form_of(n)); i != forms.end()) f.form = i->second;
+
+                m_controls.emplace(n, at);
+                m_out.fields.push_back(std::move(f));
+            }
+        }
+
+        // What may come after what it is about.
+        for(const auto& e : elsewhere)
+            if(const auto i = ids.find(e.second); i != ids.end()) m_out.fields[std::size_t(e.first)].form = i->second;
+
+        std::map<const node*, std::string> around;
+
+        for(const auto& c : m_controls) {
+            field& f = m_out.fields[std::size_t(c.second)];
+
+            if(f.type == field::kind::text && f.form >= 0) {
+                const std::string* const type = c.first->get("type");
+
+                // By what it says, or by what they are nearly always called.
+                f.search = (type && lower(clean(*type)) == "search") || searches.count(f.form) ||
+                    one_of(lower(f.name), { "q", "query", "search", "search_query", "searchterm", "keyword", "keywords",
+                                            "terms", "s" });
+            }
+
+            if(!f.label.empty() || f.type == field::kind::hidden) continue;
+
+            if(const std::string* const v = c.first->get("aria-label")) f.label = clean(*v);
+
+            if(f.label.empty())
+                if(const std::string* const id = c.first->get("id"))
+                    if(const auto i = labels.find(*id); i != labels.end()) f.label = i->second;
+
+            // One it is in, if that is near.
+            const node* p = c.first->parent;
+
+            for(int up = 0; f.label.empty() && p && up < 8; up++, p = p->parent)
+                if(p->is("label")) {
+                    // Read once, however many there are in it.
+                    const auto known = around.try_emplace(p);
+                    if(known.second) known.first->second = clean(all_text(p, 256));
+                    f.label = known.first->second;
+                }
+
+            if(f.label.empty()) f.label = !f.hint.empty() ? f.hint : label(c.first);
+            if(f.label.empty()) f.label = clean(f.name);
+        }
+    }
+
+    /** Where a form is sent, which if it does not say is here. */
+    std::string action(const std::string& s) const {
+        return s.empty() ? m_out.where.substr(0, m_out.where.find('#')) : address(s);
     }
 
     /** A frame or a film: that it is there, and where. */
@@ -1449,6 +1647,7 @@ private:
 
     content m_out;
     std::map<std::string, int> m_links;
+    std::map<const node*, int> m_controls;      ///< in m_out.fields
 
     std::vector<frame> m_open;
     std::vector<list> m_lists;
@@ -1459,6 +1658,7 @@ private:
 
     unsigned m_looks = PLAIN;
     int m_link = -1;
+    int m_field = -1;
     /** A heading that is not a block: which, and where in m_text it ends. */
     int m_inline_level = 0;
     std::size_t m_inline_end = 0;
@@ -1475,6 +1675,7 @@ private:
     bool m_space = false;           ///< white space, if anything comes after it
     unsigned m_space_looks = PLAIN; ///< and what it was in
     int m_space_link = -1;
+    int m_space_field = -1;
     bool m_break = false;           ///< a new line, the same
     bool m_apiece = false;          ///< the next thing in a row, the same
     bool m_opened = false;          ///< just after a bracket, where no space goes
@@ -1497,11 +1698,11 @@ std::size_t columns_of(const pieces& all) {
     return n;
 }
 
-void add(pieces& to, const std::string& s, unsigned looks = PLAIN, int link = -1) {
+void add(pieces& to, const std::string& s, unsigned looks = PLAIN, int link = -1, int field = -1) {
     if(s.empty()) return;
 
-    if(!to.empty() && to.back().looks == looks && to.back().link == link) to.back().text += s;
-    else to.push_back({ s, looks, link });
+    if(!to.empty() && to.back().looks == looks && to.back().link == link && to.back().field == field) to.back().text += s;
+    else to.push_back({ s, looks, link, field });
 }
 
 /** One character, as far as where a line may end goes. */
@@ -1570,7 +1771,7 @@ std::vector<pieces> wrapped(pieces all, std::size_t width) {
             while(last < to && g[last].in == in) last++;
 
             add(one, plain_spaces(all[in].text.substr(g[from].begin, g[last - 1].end - g[from].begin)),
-                all[in].looks, all[in].link);
+                all[in].looks, all[in].link, all[in].field);
             from = last;
         }
 
@@ -1853,7 +2054,7 @@ std::vector<pieces> table_lines(const block& b, std::size_t width) {
                 std::size_t used = 0;
 
                 if(l < cells[k].size()) {
-                    for(const piece& p : cells[k][l]) add(one, p.text, p.looks, p.link);
+                    for(const piece& p : cells[k][l]) add(one, p.text, p.looks, p.link, p.field);
                     used = columns_of(cells[k][l]);
                 }
 
@@ -1892,7 +2093,7 @@ std::vector<pieces> split_lines(const pieces& all) {
         for(;;) {
             const std::size_t end = p.text.find('\n', at);
 
-            add(out.back(), p.text.substr(at, end == std::string::npos ? end : end - at), p.looks, p.link);
+            add(out.back(), p.text.substr(at, end == std::string::npos ? end : end - at), p.looks, p.link, p.field);
 
             if(end == std::string::npos) break;
 
@@ -2082,7 +2283,7 @@ private:
                         }
                     }
 
-                    add(one, plain_spaces(s2), p.looks | CODE, p.link);
+                    add(one, plain_spaces(s2), p.looks | CODE, p.link, p.field);
                 }
 
                 all.push_back(std::move(one));
@@ -2103,7 +2304,7 @@ private:
 
             one.from = i;
             add(one.text, l ? s.rest : s.first);
-            for(const piece& p : all[l]) add(one.text, p.text, p.looks, p.link);
+            for(const piece& p : all[l]) add(one.text, p.text, p.looks, p.link, p.field);
 
             out.push_back(std::move(one));
         }
@@ -2335,6 +2536,162 @@ std::vector<std::string> markdown_lines(const block& b, const content& c) {
 
 content read(const html::document& page, const css::computed& styles, const options& o) {
     return reader(page, styles, o).all();
+}
+
+std::string shown(const field& f) {
+    typedef field::kind kind;
+
+    // As much of it as is there to be recognised by.
+    const auto some = [](const std::string& s) {
+        std::string out;
+        std::size_t n = 0;
+
+        for(std::size_t at = 0; at < s.size(); ) {
+            utf8_append(out, utf8_decode(s, at));
+            if(++n == 40 && at < s.size()) return out + "…";
+        }
+
+        return out;
+    };
+
+    switch(f.type) {
+    case kind::hidden:      return "";
+    case kind::checkbox:    return f.on ? "[x]" : "[ ]";
+    case kind::radio:       return f.on ? "(•)" : "( )";
+    case kind::file:        return "[file]";
+
+    case kind::submit: case kind::image: case kind::reset: case kind::button:
+        return f.label.empty() ? "" : "[" + f.label + "]";
+
+    case kind::choice: {
+        std::string all;
+
+        for(const field::option& o : f.options) if(o.on) all += (all.empty() ? "" : ", ") + o.text;
+
+        return "[" + some(all) + " ▾]";
+    }
+
+    case kind::text: case kind::password: case kind::lines:
+        break;
+    }
+
+    std::string s = clean(f.value);
+
+    if(f.type == kind::password && !s.empty()) {
+        std::size_t n = 0;
+        for(std::size_t at = 0; at < s.size(); n++) utf8_decode(s, at);
+        s.assign(n, '*');
+    }
+
+    return "[" + (!s.empty() ? some(s) : !f.hint.empty() ? some(f.hint) : std::string("____")) + "]";
+}
+
+/** One name or value, as the URL Standard's urlencoded serializer has it. */
+static std::string urlencoded(const std::string& s, bool lines = false) {
+    static const char* const HEX = "0123456789ABCDEF";
+
+    std::string out;
+
+    for(std::size_t i = 0; i < s.size(); i++) {
+        const unsigned char c = (unsigned char)s[i];
+
+        if(c == ' ') out += '+';
+        else if((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '*' || c == '-' ||
+                c == '.' || c == '_')
+            out += char(c);
+        // "Normalize newlines", which over a wire are two characters.
+        else if(lines && (c == '\r' || c == '\n')) {
+            out += "%0D%0A";
+            if(c == '\r' && i + 1 < s.size() && s[i + 1] == '\n') i++;
+        }
+        else {
+            out += '%';
+            out += HEX[c >> 4];
+            out += HEX[c & 15];
+        }
+    }
+
+    return out;
+}
+
+submission submit(const content& c, const std::vector<field>& fields, int form, int pressed) {
+    typedef field::kind kind;
+
+    submission s;
+
+    if(form < 0 || std::size_t(form) >= c.forms.size()) {
+        s.problem = "it is not in a form, and is for a script to do something with";
+        return s;
+    }
+
+    const page::form& f = c.forms[std::size_t(form)];
+    const field* const button = pressed >= 0 ? &fields.at(std::size_t(pressed)) : nullptr;
+
+    const std::string method = button && !button->method.empty() ? button->method : f.method;
+
+    s.url = button && !button->action.empty() ? button->action : f.action;
+    s.post = method == "post";
+
+    if(method == "dialog") {
+        s.problem = "it only closes a dialog, which a script has to have opened";
+        return s;
+    }
+
+    // Whatever else it says is the ordinary one.
+    if(s.post && (f.encoding == "multipart/form-data" || f.encoding == "text/plain")) {
+        s.problem = "it wants to be sent as " + f.encoding + ", which jlib does not do";
+        return s;
+    }
+
+    std::string all;
+
+    const auto add = [&all](const std::string& name, const std::string& value) {
+        all += (all.empty() ? "" : "&") + urlencoded(name, true) + "=" + urlencoded(value, true);
+    };
+
+    for(std::size_t i = 0; i < fields.size(); i++) {
+        const field& one = fields[i];
+
+        if(one.form != form || one.disabled) continue;
+
+        switch(one.type) {
+        case kind::reset: case kind::button: case kind::file:
+            continue;
+
+        case kind::image:
+            // Where it was pressed, which is nowhere in particular.
+            if(int(i) == pressed) {
+                add(one.name.empty() ? "x" : one.name + ".x", "0");
+                add(one.name.empty() ? "y" : one.name + ".y", "0");
+            }
+            continue;
+
+        case kind::submit:
+            if(int(i) != pressed) continue;
+            break;
+
+        case kind::checkbox: case kind::radio:
+            if(!one.on) continue;
+            break;
+
+        case kind::choice:
+            if(!one.name.empty())
+                for(const field::option& o : one.options) if(o.on && !o.disabled) add(one.name, o.value);
+            continue;
+
+        case kind::text: case kind::password: case kind::lines: case kind::hidden:
+            break;
+        }
+
+        if(!one.name.empty()) add(one.name, one.value);
+    }
+
+    s.url.erase(std::min(s.url.size(), s.url.find('#')));
+
+    if(s.post) s.body = all;
+    else s.url = s.url.substr(0, s.url.find('?')) + "?" + all;
+
+    return s;
 }
 
 content plain(const std::string& text, const std::string& language) {

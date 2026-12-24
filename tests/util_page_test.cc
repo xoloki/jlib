@@ -420,6 +420,83 @@ static void side_by_side() {
     ok("and it is all in order", order == 0, std::to_string(order));
 }
 
+/** What sending the only form there is comes to: a URL, and what is sent to it. */
+static std::string sent(const std::string& s, int pressed = -1, const std::string& where = "https://x.org/d/p?q=1#f") {
+    page::options o;
+    o.base = where;
+
+    const page::content c = read(s, o);
+    const page::submission all = page::submit(c, c.fields, 0, pressed);
+
+    return !all.problem.empty() ? "cannot: " + all.problem : (all.post ? "POST " : "") + all.url + (all.post ? " " + all.body : "");
+}
+
+static void forms() {
+    std::cout << "\nforms:\n";
+
+    same("what is sent is all that has a name, in order, shown or not",
+         sent("<form action=/go><input name=a value=1><input type=hidden name=b value=2><input value=3><p style=display:none>"
+              "<input name=c value=4></p><textarea name=d>\n5\n6</textarea></form>") + "\n",
+         "https://x.org/go?a=1&b=2&c=4&d=5%0D%0A6\n");
+    same("but for what is turned off, or not on",
+         sent("<form action=/go><input name=a disabled value=1><fieldset disabled><input name=b value=1></fieldset>"
+              "<input type=checkbox name=c><input type=checkbox name=d checked><input type=radio name=e value=1>"
+              "<input type=radio name=e value=2 checked><input type=file name=f><input type=reset name=g value=r>"
+              "<button type=button name=h value=1>x</button><input name=i value=z></form>") + "\n",
+         "https://x.org/go?d=on&e=2&i=z\n");
+    same("a choice is what is on, and the first if nothing is",
+         sent("<form action=/go><select name=a><option value=1>x<option selected>two<option value=3 selected>y</select>"
+              "<select name=b><option disabled>no<option>first</select><select name=c multiple><option selected>p<option>q<option selected>r</select>"
+              "<select name=d multiple><option>n</select></form>") + "\n",
+         "https://x.org/go?a=3&b=first&c=p&c=r\n");
+
+    const std::string two = "<form action=/go><input name=q value=x><button name=how value=a>A</button>"
+        "<input type=submit name=how value=B><input type=image name=i alt=I><input type=submit value=C formaction=/other formmethod=post></form>";
+
+    ok("a button only if it was pressed", sent(two) == "https://x.org/go?q=x" && sent(two, 1) == "https://x.org/go?q=x&how=a" &&
+       sent(two, 2) == "https://x.org/go?q=x&how=B" && sent(two, 3) == "https://x.org/go?q=x&i.x=0&i.y=0", sent(two, 1));
+    ok("which may send it somewhere else", sent(two, 4) == "POST https://x.org/other q=x", sent(two, 4));
+
+    same("everything is in its place", sent("<form action='/go?old=1#there' method=POST><input name='a b&=' value='c+d/é*-._~'></form>") + "\n",
+         "POST https://x.org/go?old=1 a+b%26%3D=c%2Bd%2F%C3%A9*-._%7E\n");
+    ok("one that does not say goes to where it is", sent("<form><input name=a value=1></form>") == "https://x.org/d/p?a=1" &&
+       sent("<form method=post><input name=a value=1></form>") == "POST https://x.org/d/p?q=1 a=1");
+    ok("by what the page says its links are from", sent("<base href=/e/f><form action=g><input name=a value=1></form>") == "https://x.org/e/g?a=1");
+
+    same("one written into a table still has what is in the table",
+         sent("<table><form action=/go><tr><td><input name=a value=1><tr><td><input type=submit></form></table>") + "\n",
+         "https://x.org/go?a=1\n");
+    same("one that says whose it is is that one's, from anywhere",
+         sent("<input name=a value=1 form=f><form id=f action=/go></form><form id=g><input name=b value=2 form=f><input name=c value=3></form>") + "\n",
+         "https://x.org/go?a=1&b=2\n");
+
+    ok("what cannot be sent says why", sent("<form method=post enctype=multipart/form-data><input name=a></form>").find("cannot: ") == 0 &&
+       sent("<form method=dialog></form>").find("cannot: ") == 0 && page::submit(page::content(), {}, -1).problem != "");
+
+    page::options o;
+    o.base = "https://x.org/";
+
+    const page::content c = read(
+        "<label for=x>By  id</label><input id=x><label>Round it <input></label><input aria-label=Said><input placeholder=Hint><input name=last>"
+        "<form role=search><input name=n></form><input type=search name=m><form><input name=q></form><form><input type=search name=z></form>"
+        "<input type=password value=secret><p><input name=long value='" + times("x", 60) + "'>", o);
+
+    std::string labels;
+    for(const page::field& f : c.fields) labels += f.label + (f.search ? "!" : "") + ",";
+
+    ok("what they are called, and which are to search with", labels.find("By id,Round it,Said,Hint,last,n!,m,q!,z!,") == 0, labels);
+    ok("a password is not shown, nor all of what is long", lines("<input type=password value=secret>") == "[******]\n" &&
+       lines("<input value='" + times("x", 60) + "'>", 80) == "[" + times("x", 40) + "…]\n");
+
+    const page::content p = read("<p>a <input name=b value=c> <button>go <b>now</b></button>", o);
+    std::string which;
+    for(const page::piece& x : p.blocks.at(0).text) which += x.text + "=" + std::to_string(x.field) + ";";
+    ok("and the text knows which is which", which == "a =-1;[c]=0; =-1;[go =1;now=1;]=1;", which);
+
+    ok("ten thousand are enough", read(times("<input>", 12000)).fields.size() == 10000 &&
+       read("<select>" + times("<option>a", 60000) + "</select><select><option>b</select>").fields.at(1).options.empty());
+}
+
 static void as_markdown() {
     std::cout << "\nas Markdown:\n";
 
@@ -618,6 +695,7 @@ int main() {
     only_the_main_part();
     what_is_for_getting_about();
     side_by_side();
+    forms();
     as_markdown();
     a_part_at_a_time();
     a_strangers_words();

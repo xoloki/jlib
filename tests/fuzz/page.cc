@@ -124,6 +124,19 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         JLIB_FUZZ_CHECK(l.beside.empty() || before == l.beside_at, in);
     }
 
+    // Whatever is sent is a URL, and what goes with it, in ASCII.
+    for(const page::field& f : c.fields) {
+        JLIB_FUZZ_CHECK(f.form < int(c.forms.size()), in);
+        safe(page::shown(f), in);
+        safe(f.label, in);
+
+        const page::submission s = page::submit(c, c.fields, f.form, int(&f - c.fields.data()));
+
+        for(const char k : s.body) JLIB_FUZZ_CHECK(k > ' ' && k < 0x7F, in);
+        JLIB_FUZZ_CHECK(s.url.find('#') == std::string::npos, in);
+        JLIB_FUZZ_CHECK(!s.problem.empty() || s.post == (s.url.find('?') == std::string::npos) || s.post, in);
+    }
+
     // In parts, it gets to the end.
     std::size_t at = 0, parts = 0;
 

@@ -52,6 +52,7 @@ public:
         std::string asks;
         std::string typed;
         std::size_t caret = 0;
+        bool secret = false;        ///< a password: how much of it, and not what
 
         bool contents = false;      ///< whether they are open
         bool in_contents = false;   ///< whether the keys are for them

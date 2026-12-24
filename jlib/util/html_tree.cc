@@ -986,6 +986,11 @@ node* builder::element(const token& t, space in) {
 
     if(n.is("template")) n.content = &m_page.create(node::kind::contents);
 
+    // "Then associate": the last step of making an element for a token.
+    if(m_form && in == space::html && one_of(n.name, { "input", "select", "textarea", "button" }) &&
+       !in_template_contents())
+        m_page.form_of(&n, m_form);
+
     return &n;
 }
 

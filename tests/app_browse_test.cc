@@ -156,6 +156,19 @@ static std::string site(const httpserver::request& r) {
         return page("<title>The long one</title><h1>Long</h1><p><a href='#b9'>to b 9</a>" + paragraphs("a", 40) +
                     "<h2>Second</h2>" + paragraphs("b", 40) + "<h2>Third</h2>" + paragraphs("c", 40));
 
+    if(path == "/shop")
+        return page("<title>Shop</title><header><p>a<p>b<p>c<form action=/find><input type=search name=q><input name=near value=here><select name=in><option value=all>"
+                    "Everything<option value=b>Books<option value=t>Tapes</select></form></header><h1>Shop</h1>"
+                    "<form action=/find><p><input name=q placeholder=what></form>"
+                    "<form action=/enter method=post><p><input name=who placeholder=Name> <input type=password name=word placeholder=Word>"
+                    "<p><input type=checkbox name=stay> stay <select name=as><option value=1>Reader<option value=2>Writer<option value=3>Warden</select>"
+                    " <button name=go value=in>Enter</button></form>"
+                    "<p><button type=button>Script</button> <input type=file>");
+
+    if(path.compare(0, 6, "/find?") == 0) return page("<title>Found</title><p>asked " + path);
+
+    if(path == "/enter") return page("<title>In</title><p>got " + r.body);
+
     if(path == "/no") return page("<title>Just a moment...</title><p>prove your humanity", 403);
 
     if(path == "/changes") return page("<p>number " + std::to_string(++g_changes));
@@ -345,6 +358,87 @@ static void typing(const httpserver::server& s) {
     ok("done", j.ended() == 0);
 }
 
+static void filling_in(const httpserver::server& s) {
+    std::cout << "\nfilling in:\n";
+
+    jynx j({ s.url("/shop") });
+
+    j.shows("[what]");
+    ok("a header says what is in it", j.screen().shows("+ Header (a search box)"), j.dump());
+
+    j.keys("s");
+    ok("the search box is there, wherever it is", j.says("Search 127.0.0.1:"), j.dump());
+    j.keys("lynx & co\r");
+    ok("and is sent with the rest of its form", j.shows("asked /find?q=lynx+%26+co&near=here&in=all"), j.dump());
+
+    j.keys(BACK);
+    j.shows("[what]");
+    j.keys("\t\t");
+    ok("a field says what Enter does", j.says("Enter types into it: what"), j.dump());
+    j.keys("\r");
+    j.says("what: ");
+    j.keys("tea\r");
+    ok("one by itself is sent when it is filled in", j.shows("asked /find?q=tea"), j.dump());
+
+    j.keys(BACK);
+    ok("and is as it was left, on the way back", j.shows("[tea]"), j.dump());
+
+    j.keys("\t\r");
+    j.says("Name: ");
+    j.keys("joey\r");
+    ok("one of several is not", j.shows("[joey]") && j.says("Enter types into it: Word"), j.dump());
+    j.keys("\r");
+    j.says("Word: ");
+    j.keys("hunter2");
+    ok("a password is not to be seen", j.says("Word: *******"), j.dump());
+    j.keys("\r");
+    ok("nor when it is there", j.shows("[*******]") && j.terminal().seen().find("unter") == std::string::npos, j.dump());
+
+    ok("a box", j.says("Enter ticks it"), j.dump());
+    j.keys("\r");
+    ok("is ticked", j.shows("[x] stay"), j.dump());
+
+    j.keys("\t\r");
+    ok("a choice", j.says("Reader   (1 of 3"), j.dump());
+    j.keys("\x1bOB");
+    ok("is gone through", j.says("Writer   (2 of 3"), j.dump());
+    j.keys("ward");
+    ok("or typed", j.says("Warden   (3 of 3"), j.dump());
+    j.keys("\r");
+    ok("and made", j.shows("[Warden"), j.dump());
+
+    j.keys("\t");
+    ok("a button says where it sends it, and how", j.says("Enter sends it to 127.0.0.1:") && j.says("NOT ENCRYPTED"), j.dump());
+    j.keys("\r");
+    ok("and does", j.shows("got who=joey&word=hunter2&stay=on&as=3&go=in"), j.dump());
+
+    std::size_t sent = 0;
+    const auto count = [&] {
+        sent = 0;
+        for(const httpserver::request& r : s.requests()) sent += r.head.find("POST /enter ") == 0;
+        return sent;
+    };
+
+    j.keys("r");
+    ok("what comes back is not asked for again", j.says("would send that again") && count() == 1, j.dump());
+    j.keys(BACK);
+    j.shows("[joey]");
+    j.keys(FORWARD);
+    ok("nor by going back to it", j.shows("got who=joey") && count() == 1, std::to_string(sent));
+
+    j.keys(BACK);
+    j.shows("[joey]");
+    j.keys("o\x1bOA");
+    ok("nor is it among what was typed before", j.says("Go to:") && !j.screen().shows("hunter2"), j.dump());
+    j.keys(ESCAPE);
+
+    j.keys("\t\r");
+    ok("a button for a script says so", j.says("for a script") || j.says("does not send files"), j.dump());
+
+    j.keys("q");
+    j.ended();
+}
+
 static void contents(const httpserver::server& s) {
     std::cout << "\ncontents:\n";
 
@@ -457,6 +551,7 @@ int main() {
     what_goes_wrong(s);
     waiting(s);
     typing(s);
+    filling_in(s);
     contents(s);
     the_mouse(s);
     other_ways_in_and_out(s);

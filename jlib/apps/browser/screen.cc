@@ -194,9 +194,10 @@ void screen::draw_page(const reader& r, const view& v) const {
             if(s.looks & util::page::ITALIC) also |= A_ITALIC;
 #endif
             if(s.link) also |= A_UNDERLINE;
+            if(s.field) also |= A_BOLD;
             if(s.chosen || (s.found && !m_colour)) also |= A_REVERSE;
 
-            tone_on(s.found && !s.chosen ? found_tone : s.link ? link_tone : s.fold ? fold_tone :
+            tone_on(s.found && !s.chosen ? found_tone : s.link || s.field ? link_tone : s.fold ? fold_tone :
                     s.looks & util::page::PICTURE ? note_tone : s.looks & util::page::CODE ? code_tone : plain, also);
 
             // Each where it belongs, so that a character the terminal thinks
@@ -259,7 +260,11 @@ void screen::draw_bottom(const view& v) const {
     const std::size_t room = std::size_t(std::max(1, m_cols - 2));
 
     if(v.typing) {
-        const std::string before = v.typed.substr(0, v.caret);
+        const auto seen = [&v](const std::string& s) {
+            return v.secret ? std::string(utf8_columns(s), '*') : s;
+        };
+
+        const std::string before = seen(v.typed.substr(0, v.caret));
         const std::size_t asked = utf8_columns(v.asks);
 
         // Room for the caret to be after the last of it.
@@ -269,7 +274,7 @@ void screen::draw_bottom(const view& v) const {
         tone_on(plain, A_BOLD);
         put(row, 1, v.asks);
         attrset(A_NORMAL);
-        put(row, 1 + int(asked), head(shown + v.typed.substr(v.caret), left));
+        put(row, 1 + int(asked), head(shown + seen(v.typed.substr(v.caret)), left));
 
         curs_set(1);
         move(row, std::min(m_cols - 1, 1 + int(asked + utf8_columns(shown))));

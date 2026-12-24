@@ -69,12 +69,14 @@ public:
         http::Response response;
     };
 
-    /** Follow a URL to where it leads. */
-    answer get(const std::string& given, const std::string& accept, std::size_t most) {
+    /** Follow a URL to where it leads, with something to send to it or not. */
+    answer get(const std::string& given, const std::string& accept, std::size_t most,
+               const std::string* body = nullptr)
+    {
         std::string at = given;
 
         for(unsigned int hop = 0; ; hop++) {
-            http::Response r = once(at, accept, most);
+            http::Response r = once(at, accept, most, body);
 
             const std::string to = r.fields().get("Location");
 
@@ -89,6 +91,12 @@ public:
             std::string next = util::URL::resolve(without_fragment(at), to);
 
             if(hash != std::string::npos && next.find('#') == std::string::npos) next += at.substr(hash);
+
+            // 303 is for this, and 301 and 302 are taken for it. The others say
+            // to do the same again.
+            if(r.status() < 307) body = nullptr;
+            else if(body && origin_of(next) != origin_of(at))
+                throw error("what was sent to " + at + " is to be sent again to " + next + ", which is another site");
 
             at = next;
 
@@ -111,7 +119,7 @@ private:
         return std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(s));
     }
 
-    http::Response once(const std::string& at, const std::string& accept, std::size_t most) {
+    static util::URL parsed(const std::string& at) {
         util::URL url;
 
         try {
@@ -121,12 +129,24 @@ private:
             throw error("not a URL: " + at);
         }
 
+        return url;
+    }
+
+    static std::string origin_of(const util::URL& url) {
+        return url.get_protocol() + "://" + url.get_host() + ":" + url.get_port();
+    }
+
+    static std::string origin_of(const std::string& at) { return origin_of(parsed(at)); }
+
+    http::Response once(const std::string& at, const std::string& accept, std::size_t most, const std::string* body) {
+        const util::URL url = parsed(at);
+
         const std::string scheme = url.get_protocol();
 
         if(scheme != "https" && (scheme != "http" || m_o.https_only))
             throw error("not a URL that can be fetched: " + at);
 
-        const std::string origin = scheme + "://" + url.get_host() + ":" + url.get_port();
+        const std::string origin = origin_of(url);
 
         http::fields send;
 
@@ -139,6 +159,15 @@ private:
         // But not one from before there was anything to be careful of. A new
         // one is asked about, and an old one would not be.
         if(m_theirs && m_outside && m_inside.erase(origin)) c.reset();
+
+        // On one of its own, or if it failed it might be for having been open too
+        // long, and it could not be tried again to find out.
+        if(body) {
+            send.add("Content-Type", "application/x-www-form-urlencoded");
+            c = connect(url, origin, most);
+
+            return c->request("POST", url, send, *body);
+        }
 
         const bool again = c && c->live();
 
@@ -441,7 +470,7 @@ std::string refresh(const std::string& bytes, const std::string& where) {
 
 }
 
-page read(const std::string& url, const options& o) {
+static page fetched(const std::string& url, const std::string* body, const options& o) {
     session s(o);
 
     std::string at = url;
@@ -450,7 +479,7 @@ page read(const std::string& url, const options& o) {
         session::answer a;
 
         try {
-            a = s.get(at, "text/html,application/xhtml+xml,text/*;q=0.8,*/*;q=0.5", o.most);
+            a = s.get(at, "text/html,application/xhtml+xml,text/*;q=0.8,*/*;q=0.5", o.most, hop ? nullptr : body);
         }
         catch(error&) {
             throw;
@@ -484,6 +513,10 @@ page read(const std::string& url, const options& o) {
         return p;
     }
 }
+
+page read(const std::string& url, const options& o) { return fetched(url, nullptr, o); }
+
+page send(const std::string& url, const std::string& body, const options& o) { return fetched(url, &body, o); }
 
 page read(const std::string& bytes, const std::string& type, const std::string& where, const options& o) {
     session s(o);

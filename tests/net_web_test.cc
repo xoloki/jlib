@@ -368,6 +368,61 @@ static void being_refused() {
     ok("and one that is not does not", !web::read(s.url("/full")).scripts);
 }
 
+static void sending_a_form() {
+    std::cout << "\nsending a form:\n";
+
+    const std::string html = "Content-Type: text/html\r\n";
+    std::string elsewhere;
+
+    httpserver::server s([&](const httpserver::request& r) {
+        const std::string path = path_of(r);
+        const bool post = r.head.find("POST ") == 0;
+
+        if(path == "/303") return to("/end", 303);
+        if(path == "/302") return to("/end", 302);
+        if(path == "/307" && post) return to("/end", 307);
+        if(path == "/away") return to(elsewhere, 307);
+        if(path == "/meta") return httpserver::reply(200, "OK", "<meta http-equiv=refresh content='0; url=/end'>", html);
+
+        return httpserver::reply(200, "OK", "<p>" + r.head.substr(0, r.head.find(' ')) + " " + r.body, html);
+    });
+
+    httpserver::server other([&](const httpserver::request&) { return httpserver::reply(200, "OK", "<p>other", html); });
+    elsewhere = other.url();
+
+    ok("it gets there", text(web::send(s.url("/x"), "a=1&b=2")) == "POST a=1&b=2\n");
+    ok("saying what it is", s.requests().back().head.find("Content-Type: application/x-www-form-urlencoded\r\n") != std::string::npos &&
+       s.requests().back().head.find("Content-Length: 7\r\n") != std::string::npos, s.requests().back().head);
+    ok("a redirect after it is only followed", text(web::send(s.url("/303"), "a=1")) == "GET\n" && text(web::send(s.url("/302"), "a=1")) == "GET\n");
+    ok("and so is a page that is one", text(web::send(s.url("/meta"), "a=1")) == "GET\n");
+    ok("but for one that says to send it again", text(web::send(s.url("/307"), "a=1")) == "POST a=1\n");
+
+    std::string why;
+    try { web::send(s.url("/away"), "password=1"); }
+    catch(web::error& e) { why = e.what(); }
+
+    ok("which is not done for another site", why.find("another site") != std::string::npos && other.requests().empty(), why);
+
+    // One that takes it and says nothing. It may have done what it was asked.
+    std::atomic<int> times{0};
+
+    jlib::sys::server gone(jlib::sys::listener(0, "127.0.0.1"), [&](jlib::sys::socketstream& c, const jlib::sys::peer&) {
+        jlib::util::http::read_head(c, 65536);
+        times++;
+    });
+    gone.on_error([](const std::exception&, const jlib::sys::peer&) {});
+    std::thread running([&gone] { gone.run(); });
+
+    why.clear();
+    try { web::send("http://127.0.0.1:" + std::to_string(gone.port()) + "/", "pay=1"); }
+    catch(web::error& e) { why = e.what(); }
+
+    ok("it is not sent twice, whatever comes of it", !why.empty() && times == 1, std::to_string(times));
+
+    gone.stop();
+    running.join();
+}
+
 static void one_that_is_here_already() {
     std::cout << "\none that is here already:\n";
 
@@ -390,6 +445,7 @@ int main() {
     what_it_is_written_in();
     how_much();
     being_refused();
+    sending_a_form();
     one_that_is_here_already();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
