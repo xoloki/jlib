@@ -31,6 +31,7 @@ The title is at the top, and the bottom line says where the page is from, or whe
 | `c` | the contents: the page's headings, beside it if there is room |
 | `z` | open all the menus, or close them |
 | `>`, `<` | along, for code that is wider than the screen |
+| `K` | forget all cookies, and so whoever you have logged in as |
 | `?`, `q` | help, leave |
 
 **Menus are folded.** A page's menus, its header and its footer are the same on every page of a site, and come before what you came to read. Each is one row, `▸ Header (5 links)`, until you choose it and press Enter. Looking for words does not look in what is folded.
@@ -65,6 +66,7 @@ With `--dump` on a terminal there is bold and underlining, and links can be clic
 | `--https-only` | nothing over plain http, even if a page redirects there |
 | `--public-only` | nothing on this machine or this network |
 | `--timeout N` | seconds for a connection and for each read; 20 |
+| `--no-cookies` | keep none |
 | `--no-mouse` | leave the mouse to the terminal |
 
 Without `https://` in front, a name is a file if there is one of that name, and otherwise a site. `localhost` gets `http://`.
@@ -95,6 +97,8 @@ Of forty well-known sites tried in December 2026, thirty-two could be read, four
 
 **It may not go on for ever.** A page stops at 16 MB, its stylesheets together at another 16 MB, forty of them and 20 seconds, and redirects at ten. A server that sends slowly but never quite stops is the exception: there is no limit on the whole, and when reading, Escape is the way out.
 
+**One site may not use your login at another.** Cookies are kept in memory until jynx ends, and are never written down, so you are logged out by leaving, or by `K`. A cookie goes back only to whoever set it. A page's stylesheets neither send any nor leave any. A form on one site that is sent to another goes without your cookies there, unless that site has said that it wants them.
+
 ## What it does not do yet
 
-There are no cookies, so a site that needs them does not work. That is most of what has a password, for now. Forms cannot send files, and a button that is for a script does nothing. A box beside the text is as far as layout goes: a page in columns is read one column after another. There are no pictures; a picture's description is printed in its place. Stylesheets are fetched one after another, which on a page with forty takes a few seconds, and `--no-styles` is the way round that.
+Being logged in is not remembered from one time to the next. Forms cannot send files, and a button that is for a script does nothing. A box beside the text is as far as layout goes: a page in columns is read one column after another. There are no pictures; a picture's description is printed in its place. Stylesheets are fetched one after another, which on a page with forty takes a few seconds, and `--no-styles` is the way round that.

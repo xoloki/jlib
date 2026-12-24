@@ -34,8 +34,8 @@
  * Everything a browser is. There are no scripts, so a page that one of them
  * makes has nothing in it, and jynx says so and stops there: a development
  * server's empty `<div id="root">` is that, and `ssh -L` to a real browser is
- * still the answer to it. There is next to no layout, and there are no pictures
- * and no cookies.
+ * still the answer to it. There is next to no layout, and there are no
+ * pictures. Cookies are kept until it ends, and never written down.
  *
  * On a terminal it is something to read in: browser/ is that, and what is here
  * is the options and the printing of one page.
@@ -101,6 +101,7 @@ void usage(std::ostream& to) {
           "  --links         print it, number the links, and list where they go\n"
           "  --width N       columns to print; the terminal's up to 100, or 80\n"
           "  --plain         no bold, no colours, no links to click\n"
+          "  --no-cookies    keep none; otherwise they are kept until it ends\n"
           "  --no-mouse      leave the mouse to the terminal: dragging selects\n"
           "  --lang LANGS    which languages to ask for, \"en, de;q=0.5\"\n"
           "  --dark          say the screen is dark, for a page that asks\n"
@@ -163,6 +164,7 @@ int parse(int argc, char** argv, options& o) {
         if(a == "--help" || a == "-h") { usage(std::cout); return FINE; }
         else if(a == "--dump") o.dump = true;
         else if(a == "--no-mouse") o.mouse = false;
+        else if(a == "--no-cookies") o.web.jar.reset();
         else if(a == "--markdown") o.markdown = true;
         else if(a == "--main") o.web.main = true;
         else if(a == "--links") o.links = true;
@@ -301,6 +303,8 @@ void draw(const std::vector<page::line>& all, const page::content& c, std::ostre
 
 int main(int argc, char** argv) {
     options o;
+
+    o.web.jar = std::make_shared<jlib::net::cookies>();
 
     const int stop = parse(argc, argv, o);
 

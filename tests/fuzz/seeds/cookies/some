@@ -1,0 +1,5 @@
+a=1; Path=/; Secure; HttpOnly; SameSite=Lax
+b=2; Domain=.example.co.uk; Max-Age=100
+c=3; Expires=Sun, 06 Nov 2094 08:49:37 GMT
+__Host-d=4; Path=/; Secure
+e=5; Domain=co.uk
