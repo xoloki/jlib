@@ -39,6 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fakeroot \
         g++ \
         gdb \
+        git \
         make \
         autoconf \
         automake \

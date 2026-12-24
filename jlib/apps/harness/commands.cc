@@ -273,15 +273,15 @@ bool command(const std::string& line, state& s, transcript& t,
             return true;
         }
 
-        if(w[1] == "rounds" && w.size() > 2) {
-            s.rounds = unsigned(std::atoi(w[2].c_str()));
-            t.add(kind::note, "rounds " + std::to_string(s.rounds));
-            return true;
-        }
+        // By the same rule as the config and the flags (#511): this was
+        // atoi's, and `/mode rounds lots` meant none.
+        if((w[1] == "rounds" || w[1] == "attempts") && w.size() > 2) {
+            options unused;
 
-        if(w[1] == "attempts" && w.size() > 2) {
-            s.attempts = unsigned(std::atoi(w[2].c_str()));
-            t.add(kind::note, "attempts " + std::to_string(s.attempts));
+            const std::string why = apply({ w[1], w[2], "/mode" }, unused, s);
+
+            t.add(kind::note, why.empty() ? w[1] + " " + w[2] : why);
+
             return true;
         }
 

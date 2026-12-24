@@ -28,6 +28,8 @@
 
 #include <jlib/apps/harness/model.hh>
 
+#include <jlib/util/http.hh>
+
 #include <string>
 #include <vector>
 
@@ -135,6 +137,26 @@ bool read_key(const std::string& command, std::string& key, std::string& why);
  * http to anywhere else is readable by anyone on the path.
  */
 bool may_carry_key(const std::string& url, std::string& why);
+
+/** What every request carries: the key, and what `header` added (#521). */
+util::http::fields sent_with(const std::string& key, const header_fields& headers);
+
+/** A request for the list of models: where to, and with what. */
+struct listing_request {
+    std::string url;
+    util::http::fields send;
+};
+
+/**
+ * How to ask `url` for its models (#521).
+ *
+ * **Anthropic's list is its own API and not the OpenAI one**, though it is at
+ * the same path: it wants `anthropic-version`, which its chat endpoint does
+ * not, and answers twenty to a page. All of them are asked for, a thousand
+ * being its most, because `/model` refuses a name that is not on the list.
+ */
+listing_request ask_for_models(const std::string& url, const std::string& key,
+                               const header_fields& headers);
 
 }
 }

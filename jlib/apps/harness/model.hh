@@ -33,6 +33,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace jlib {
@@ -40,6 +41,9 @@ namespace apps {
 namespace juanaco {
 
 namespace oa = ai::openai;
+
+/** Header fields, by name and value. */
+typedef std::vector<std::pair<std::string, std::string> > header_fields;
 
 /** What a transcript entry is, which decides how it is drawn. */
 enum class kind {
@@ -391,6 +395,9 @@ struct options {
      */
     std::string key_command;
     std::string key;
+
+    /** What `header` added to every request (#521), once for each name. */
+    header_fields headers;
 
     /** `--resume` (#503), and the id after it if there was one; without, it
      *  is the session saved last. */

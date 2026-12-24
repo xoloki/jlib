@@ -28,6 +28,7 @@
 
 #include <jlib/apps/harness/jcode.hh>
 #include <jlib/apps/harness/model.hh>
+#include <jlib/apps/harness/settings.hh>
 
 #include <jlib/sys/relay.hh>
 
@@ -151,6 +152,7 @@ struct job {
     bool instructions_named = false;
 
     std::string key;                ///< see options::key; empty for none
+    header_fields headers;          ///< see options::headers
 
     std::size_t context = 8192;
     unsigned int tokens = 0;
@@ -227,8 +229,7 @@ std::vector<std::string> first_lines(const std::string& text, std::size_t most);
  */
 void work(sys::relay<event>& r, const job& j, confirmer& confirm);
 
-void list_models(sys::relay<event>& r, const std::string& url,
-                 const std::string& key, double timeout);
+void list_models(sys::relay<event>& r, const listing_request& ask, double timeout);
 
 }
 }

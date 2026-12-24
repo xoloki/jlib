@@ -170,6 +170,7 @@ TESTS = \
 	app_jcode_test \
 	app_markup_test \
 	app_session_test \
+	app_settings_test \
 	app_jcode_run_test \
 	app_jynx_run_test \
 	app_jserve_test \
@@ -536,6 +537,11 @@ app_markup_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_session_test_SOURCES  = app_session_test.cc $(top_srcdir)/jlib/apps/harness/session.cc
 app_session_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_session_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
+
+# What a setting may be, and what a request carries because of it (#511, #521).
+app_settings_test_SOURCES  = app_settings_test.cc $(top_srcdir)/jlib/apps/harness/settings.cc
+app_settings_test_CPPFLAGS = $(AM_CPPFLAGS)
+app_settings_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # jcode end to end: the program, against a scripted endpoint, with no model.
 app_jcode_run_test_SOURCES = app_jcode_run_test.cc scripted.hh

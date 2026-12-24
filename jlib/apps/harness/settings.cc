@@ -24,6 +24,7 @@
 #include <jlib/util/URL.hh>
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -47,6 +48,61 @@ bool whole_number(const std::string& v, unsigned long long& n) {
     n = std::strtoull(v.c_str(), 0, 10);
 
     return errno == 0;
+}
+
+/** Whether two names of header fields are one, which case does not decide. */
+bool same_field(const std::string& a, const std::string& b) {
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
+               return std::tolower(x) == std::tolower(y);
+           });
+}
+
+/**
+ * `Name: value` into `into`, over one of the same name, or why not (#521).
+ */
+std::string add_header(const std::string& text, header_fields& into) {
+    const std::size_t colon = text.find(':');
+
+    const std::string name = text.substr(0, colon);
+
+    // RFC 9110's token, which is all a name may be.
+    const bool token = !name.empty() &&
+        std::all_of(name.begin(), name.end(), [](unsigned char c) {
+            return std::isalnum(c) || (c && std::strchr("!#$%&'*+-.^_`|~", c));
+        });
+
+    if(colon == std::string::npos || !token)
+        return "header is Name: value, not '" + text + "'";
+
+    // A key in the file is a key anything here can read; see read_key().
+    for(const char* const secret : { "authorization", "proxy-authorization", "x-api-key", "cookie" })
+        if(same_field(name, secret))
+            return "header does not take " + name + ", which is a secret: "
+                   "key-command runs the program that prints the key";
+
+    // What the request is framed by, which a second one would contradict.
+    for(const char* const ours : { "host", "content-length", "content-type",
+                                   "transfer-encoding", "connection", "expect", "te",
+                                   "trailer", "upgrade", "accept-encoding" })
+        if(same_field(name, ours)) return "header does not take " + name + ", which juanaco sends itself";
+
+    const std::size_t from = text.find_first_not_of(" \t", colon + 1);
+
+    if(from == std::string::npos) return "header " + name + " has no value";
+
+    const std::string value = text.substr(from, text.find_last_not_of(" \t") - from + 1);
+
+    // A line break would be the start of another field, or of the body.
+    for(const unsigned char c : value)
+        if(c < ' ' || c == 0x7f) return "header " + name + " has a control character in it";
+
+    for(auto& h : into)
+        if(same_field(h.first, name)) { h.second = value; return ""; }
+
+    into.push_back({ name, value });
+
+    return "";
 }
 
 /** A directory as the filesystem names it, or empty if there is none. */
@@ -86,6 +142,8 @@ std::string apply(const setting& v, options& o, state& s) {
 
     if(n == "key-command") { o.key_command = v.value; return ""; }
 
+    if(n == "header") return add_header(v.value, o.headers);
+
     if(n == "instructions") {
         o.instructions = v.value;
         o.instructions_named = true;
@@ -105,6 +163,10 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "tokens" || n == "rounds" || n == "attempts") {
         if(!number(0xffffffffu))
             return n + " is a whole number, not '" + v.value + "'";
+
+        // None of either sends nothing, and was reported as the limit having
+        // been reached (#511). No tokens is the server's own limit.
+        if(u == 0 && n != "tokens") return n + " is at least 1";
 
         (n == "tokens" ? o.tokens : n == "rounds" ? s.rounds : s.attempts) =
             unsigned(u);
@@ -379,6 +441,35 @@ bool may_carry_key(const std::string& url, std::string& why) {
     }
 
     return false;
+}
+
+util::http::fields sent_with(const std::string& key, const header_fields& headers) {
+    util::http::fields out;
+
+    if(!key.empty()) out.add("Authorization", "Bearer " + key);
+
+    for(const auto& h : headers) out.add(h.first, h.second);
+
+    return out;
+}
+
+listing_request ask_for_models(const std::string& url, const std::string& key,
+                               const header_fields& headers)
+{
+    listing_request out{ url + "/models", sent_with(key, headers) };
+
+    std::string host;
+
+    try { host = util::URL(url).get_host(); }
+    catch(std::exception&) { return out; }    // which sending it will say
+
+    if(!same_field(host, "api.anthropic.com")) return out;
+
+    if(!out.send.has("anthropic-version")) out.send.add("anthropic-version", "2026-10-21");
+
+    out.url += "?limit=1000";
+
+    return out;
 }
 
 }

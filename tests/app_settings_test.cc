@@ -1,0 +1,165 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ */
+
+/**
+ * @file app_settings_test.cc
+ *
+ * juanaco's settings, without juanaco: which values are refused and in what
+ * words, and what a request carries because of them. That the program refuses
+ * them before curses, and sends them, is app_juanaco_test's.
+ */
+
+#include <jlib/apps/harness/settings.hh>
+
+#include <iostream>
+#include <string>
+
+using namespace jlib;
+using namespace jlib::apps;
+
+namespace {
+
+int failures = 0;
+
+void ok(const std::string& what, bool good, const std::string& detail = "") {
+    std::cout << (good ? "  ok   " : "  FAIL ") << what;
+
+    if(!good) { std::cout << ": " << detail; failures++; }
+
+    std::cout << "\n";
+}
+
+/** What `value` for `name` is refused with, or "" and it is applied to `o`. */
+std::string set(const std::string& name, const std::string& value,
+                juanaco::options& o, juanaco::state& s)
+{
+    return juanaco::apply({ name, value, "here" }, o, s);
+}
+
+void limits() {
+    std::cout << "rounds and attempts (#511):\n";
+
+    juanaco::options o;
+    juanaco::state s;
+
+    for(const std::string n : { "rounds", "attempts" }) {
+        const std::string none = set(n, "0", o, s);
+
+        ok(n + " of none is refused", none == n + " is at least 1", none);
+        ok("  and of something that is not a number",
+           set(n, "lots", o, s) == n + " is a whole number, not 'lots'");
+        ok("  and one is not", set(n, "1", o, s).empty());
+    }
+
+    ok("  and it was one that was taken", s.rounds == 1 && s.attempts == 1);
+    ok("no tokens is the server's own limit", set("tokens", "0", o, s).empty());
+}
+
+void headers() {
+    std::cout << "\nheader (#521):\n";
+
+    juanaco::options o;
+    juanaco::state s;
+
+    ok("a name and a value", set("header", "X-One:  a b ", o, s).empty() &&
+       o.headers.size() == 1 && o.headers[0].first == "X-One" && o.headers[0].second == "a b");
+
+    ok("  another beside it", set("header", "X-Two: http://a:1/", o, s).empty() &&
+       o.headers.size() == 2 && o.headers[1].second == "http://a:1/");
+
+    ok("  and one of the same name instead of it, whatever its case",
+       set("header", "x-one: c", o, s).empty() && o.headers.size() == 2 &&
+           o.headers[0].second == "c");
+
+    for(const std::string bad : { "", "X-One", ": a", "X One: a", "X-One\t: a", "X\xc3\xa9: a" })
+        ok("not a field: [" + bad + "]",
+           set("header", bad, o, s).find("header is Name: value") == 0, set("header", bad, o, s));
+
+    ok("no value", set("header", "X-One:  ", o, s) == "header X-One has no value");
+
+    ok("a line break in one, which would be another field",
+       set("header", "X-One: a\r\nX-Two: b", o, s).find("control character") != std::string::npos);
+
+    for(const std::string key : { "Authorization", "authorization", "x-api-key", "Cookie", "Proxy-Authorization" })
+        ok("a secret, and it is not repeated: " + key,
+           set("header", key + ": hunter2", o, s).find("key-command") != std::string::npos &&
+               set("header", key + ": hunter2", o, s).find("hunter2") == std::string::npos);
+
+    for(const std::string ours : { "Host", "Content-Length", "Transfer-Encoding", "content-type" })
+        ok("what the request is made with: " + ours,
+           set("header", ours + ": 1", o, s).find("juanaco sends itself") != std::string::npos);
+
+    ok("none of those was taken", o.headers.size() == 2);
+
+    const util::http::fields f = juanaco::sent_with("KEY", o.headers);
+
+    ok("a request has the key and the fields",
+       f.get("Authorization") == "Bearer KEY" && f.get("x-one") == "c" && f.size() == 3);
+
+    ok("  and with neither it has nothing", juanaco::sent_with("", {}).empty());
+}
+
+void listing() {
+    std::cout << "\nasking for the models (#521):\n";
+
+    const juanaco::listing_request a =
+        juanaco::ask_for_models("https://api.anthropic.com/v1", "KEY", {});
+
+    ok("Anthropic is sent its version, and asked for all of them",
+       a.send.get("anthropic-version") == "2026-10-21" &&
+           a.send.get("Authorization") == "Bearer KEY" &&
+           a.url == "https://api.anthropic.com/v1/models?limit=1000", a.url);
+
+    const juanaco::listing_request b = juanaco::ask_for_models(
+        "https://API.Anthropic.com/v1", "", { { "Anthropic-Version", "2023-06-01" } });
+
+    ok("  or the version that was set, once",
+       b.send.count("anthropic-version") == 1 && b.send.get("anthropic-version") == "2023-06-01");
+
+    for(const std::string url : { "http://127.0.0.1:8080/v1", "https://api.openai.com/v1",
+                                  "https://api.anthropic.com.example.net/v1",
+                                  "https://example.net/api.anthropic.com/v1", "not a url" }) {
+        const juanaco::listing_request c = juanaco::ask_for_models(url, "", {});
+
+        ok("nobody else is: " + url, c.send.empty() && c.url == url + "/models", c.url);
+    }
+
+    const std::vector<ai::openai::listing> l = ai::openai::listing::parse(
+        R"({"data":[{"id":"a","max_input_tokens":200000},{"id":"b","max_input_tokens":null},)"
+        R"({"id":"c","context_length":4096,"max_input_tokens":9},{"id":"d","max_input_tokens":-1}],)"
+        R"("has_more":false})");
+
+    ok("Anthropic's name for the context is read, and null is not known",
+       l.size() == 4 && l[0].context == 200000 && l[1].context == 0 &&
+           l[2].context == 4096 && l[3].context == 0);
+}
+
+}
+
+int main() {
+    limits();
+    headers();
+    listing();
+
+    std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": "
+              << failures << " failure(s)\n";
+
+    return failures ? 1 : 0;
+}

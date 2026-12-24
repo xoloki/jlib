@@ -150,6 +150,16 @@ struct script {
     std::string models_authorization;
 
     /**
+     * A field the listing must carry (#521), as Anthropic's must carry
+     * `anthropic-version`: without it the answer is a 400 that says so, and a
+     * line break and an escape in it, a server's text being anybody's. And
+     * what it was, the last time, in a listing and in a completion.
+     */
+    std::string models_need;
+    std::string models_sent;
+    std::string last_sent;
+
+    /**
      * Calls to answer the first round with (#499): any request whose
      * conversation has no tool result yet is answered with these, and one
      * that has is answered with `content`.
@@ -206,11 +216,18 @@ inline void serve(sys::socketstream& s, script& sc) {
         {
             sc.models_authorization = q.fields().get("Authorization");
 
-            const std::string list = ai::openai::models(sc.models, 0);
+            const bool enough = sc.models_need.empty() || q.fields().has(sc.models_need);
+
+            sc.models_sent = q.fields().get(sc.models_need);
+
+            const std::string list =
+                enough ? ai::openai::models(sc.models, 0)
+                       : "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"" +
+                             sc.models_need + ": header\\n\\u001b[31mis required\"}}";
 
             std::ostringstream out;
 
-            out << "HTTP/1.1 200 OK\r\n"
+            out << (enough ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 400 Bad Request\r\n")
                 << "Content-Type: application/json\r\n"
                 << "Content-Length: " << list.size() << "\r\n"
                 << "Connection: keep-alive\r\n\r\n" << list;
@@ -221,6 +238,7 @@ inline void serve(sys::socketstream& s, script& sc) {
         }
 
         sc.last_authorization = q.fields().get("Authorization");
+        sc.last_sent = q.fields().get(sc.models_need);
         sc.requests++;
         sc.last_body = body;
 

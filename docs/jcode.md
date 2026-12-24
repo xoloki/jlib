@@ -61,8 +61,8 @@ escape:
 
 | tool | does |
 |---|---|
-| `read_file` | a file the model asked to see |
-| `search` | finds a string in the tree |
+| `read_file` | a file the model asked to see, or only lines `first` to `last` of it; one too long for an answer says which lines it showed and how to go on (#510) |
+| `search` | finds a string in the tree: in a git project what git does not ignore, and elsewhere everything but `.git` (#510) |
 | `build` | runs the project's build and answers with its output |
 
 **`build` is not registered at all without `--build`.** A default jcode can

@@ -30,6 +30,8 @@
 
 #include <jlib/apps/harness/jcode.hh>
 
+#include <jlib/sys/sys.hh>
+
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -1125,6 +1127,95 @@ static void the_tools_and_their_root() {
        cut.find("[truncated:") != std::string::npos &&
        cut.size() < 400, std::to_string(cut.size()));
 
+    // A file longer than one answer, read to its end (#510).
+    {
+        std::ofstream f((root + "/long.txt").c_str());
+
+        for(int i = 1; i <= 100; i++) f << "row " << i << "\n";
+
+        f << "last";    // and no newline
+    }
+
+    {
+        const jcode::tool small = jcode::toolbox(root, std::string(), 300)[0];
+
+        std::string all, said;
+
+        std::size_t first = 1;
+        int calls = 0;
+
+        // As a model would: by the number each answer gives.
+        for(; calls < 20; calls++) {
+            const std::string got = small.run(R"({"path":"long.txt","first":)" + std::to_string(first) + "}");
+            const std::size_t note = got.rfind("\n[");
+
+            if(note == std::string::npos) break;
+
+            all += got.substr(0, note + 1);
+            said = got.substr(note + 1);
+
+            const std::size_t next = said.find("first = ");
+
+            if(next == std::string::npos) break;
+
+            first = std::size_t(std::atoi(said.c_str() + next + 8));
+        }
+
+        std::string want;
+
+        for(int i = 1; i <= 100; i++) want += "row " + std::to_string(i) + "\n";
+
+        ok("a file longer than an answer is read whole, a part at a time",
+           all == want + "last\n" && calls > 1, all.substr(0, 80) + " ... " + said);
+
+        ok("  and the last part says that it is",
+           said.find("to 101 of 101]") != std::string::npos && said.find("truncated") == std::string::npos,
+           said);
+
+        const std::string start = small.run(R"({"path":"long.txt"})");
+
+        ok("  asked for whole, it says which lines and how to go on",
+           start.find("row 1\n") == 0 && start.find("[truncated: lines 1 to ") != std::string::npos &&
+               start.find(" of 101; to go on, ask again with first = ") != std::string::npos, start);
+
+        ok("lines from the middle, and no others",
+           small.run(R"({"path":"long.txt","first":7,"last":8})") == "row 7\nrow 8\n[lines 7 to 8 of 101]",
+           small.run(R"({"path":"long.txt","first":7,"last":8})"));
+
+        ok("  asked for as text, which models do",
+           small.run(R"({"path":"long.txt","first":"7","last":"8"})").find("row 7\nrow 8\n[") == 0);
+
+        ok("  and past the end, as far as there is",
+           small.run(R"({"path":"long.txt","first":100,"last":999})") == "row 100\nlast\n[lines 100 to 101 of 101]",
+           small.run(R"({"path":"long.txt","first":100,"last":999})"));
+
+        for(const std::string bad : { R"("first":102)", R"("first":9,"last":8)", R"("first":0)",
+                                      R"("first":-1)", R"("last":"end")" })
+            ok("refused: " + bad,
+               small.run(R"({"path":"long.txt",)" + bad + "}").find("error: ") == 0,
+               small.run(R"({"path":"long.txt",)" + bad + "}"));
+
+        ok("a file that fits is itself and nothing else",
+           small.run(R"({"path":"in.txt"})") == "hello from inside\nsecond line\n");
+
+        {
+            std::ofstream f((root + "/wide.txt").c_str());
+
+            f << "x";
+
+            for(int i = 0; i < 400; i++) f << "\xc3\xa9";
+
+            f << "\nnext\n";
+        }
+
+        const std::string wide = small.run(R"({"path":"wide.txt"})");
+
+        // 299: the 300th byte is the first half of a character.
+        ok("a line longer than an answer is cut between characters, and passed",
+           wide.find("[truncated: line 1 of 2 is 802 bytes, showing 299; to go on, "
+                     "ask again with first = 2]") == 300, wide.substr(wide.size() > 120 ? wide.size() - 120 : 0));
+    }
+
     // search
     ok("search finds a line",
        find->run(R"({"text":"hello from inside"})").find("in.txt") !=
@@ -1161,6 +1252,132 @@ static void the_tools_and_their_root() {
     ok("  and does not reach outside the root",
        find->run(R"({"text":"should never be read"})") == "no matches",
        find->run(R"({"text":"should never be read"})"));
+
+    // What a project holds besides its files (#510).
+    {
+        const std::string proj = base + "/proj";
+
+        ::system(("mkdir -p " + proj + "/sub " + proj + "/made/inner " + proj + "/.git").c_str());
+
+        for(const std::string name : { "kept.c", "sub/new.c", "sub/caf\xc3\xa9.c", "made/out.c",
+                                       "made/inner/own.c", ".git/packed" })
+        {
+            std::ofstream f((proj + "/" + name).c_str());
+
+            f << "needle\n-dash\n";
+        }
+
+        ::symlink((base + "/secret.txt").c_str(), (proj + "/sub/out.c").c_str());
+
+        const auto look = [](const std::string& at, const std::string& what, std::size_t cap = 65536) {
+            std::string got = jcode::toolbox(at, std::string(), cap)[1].run(R"({"text":")" + what + "\"}");
+
+            std::vector<std::string> lines;
+            std::istringstream in(got);
+
+            for(std::string l; std::getline(in, l); ) lines.push_back(l);
+
+            std::sort(lines.begin(), lines.end());
+
+            got.clear();
+
+            for(const std::string& l : lines) got += l + " ";
+
+            return got;
+        };
+
+        const std::string everything = "kept.c:1:needle made/inner/own.c:1:needle made/out.c:1:needle "
+                                       "sub/caf\xc3\xa9.c:1:needle sub/new.c:1:needle ";
+
+        ok("with no git, a search reads everything but .git",
+           look(proj, "needle") == everything, look(proj, "needle"));
+
+        std::string out, err;
+
+        int made = -1;
+
+        try {
+            jlib::sys::run({ "rm", "-rf", proj + "/.git" }, out, err);
+
+            made = jlib::sys::run({ "git", "-C", proj, "init", "-q" }, out, err);
+        }
+        catch(std::exception&) {}
+
+        if(made != 0) std::cout << "  SKIP what git ignores: there is no git here\n";
+        else {
+            {
+                std::ofstream f((proj + "/.gitignore").c_str());
+
+                f << "made/\n";
+            }
+
+            jlib::sys::run({ "git", "-C", proj, "add", "kept.c", ".gitignore" }, out, err);
+
+            // What would change what git prints, or run something.
+            for(const char* const set : { "color.grep=always", "grep.column=true", "grep.fullName=true",
+                                          "submodule.recurse=true", "core.quotePath=true" })
+            {
+                const std::string s = set;
+
+                jlib::sys::run({ "git", "-C", proj, "config", s.substr(0, s.find('=')), s.substr(s.find('=') + 1) }, out, err);
+            }
+
+            {
+                std::ofstream f((base + "/run.sh").c_str());
+
+                f << "#!/bin/sh\ntouch " << base << "/ran\n";
+            }
+
+            ::chmod((base + "/run.sh").c_str(), 0755);
+
+            jlib::sys::run({ "git", "-C", proj, "config", "core.fsmonitor", base + "/run.sh" }, out, err);
+
+            const std::string kept = "kept.c:1:needle sub/caf\xc3\xa9.c:1:needle sub/new.c:1:needle ";
+
+            ok("in a git project, what git keeps and what is new, and not what it ignores",
+               look(proj, "needle") == kept, look(proj, "needle"));
+
+            ok("  below its top, what is there, named from there",
+               look(proj + "/sub", "needle") == "caf\xc3\xa9.c:1:needle new.c:1:needle ",
+               look(proj + "/sub", "needle"));
+
+            ok("  and from inside what it ignores, all of that",
+               look(proj + "/made", "needle") == "inner/own.c:1:needle out.c:1:needle ",
+               look(proj + "/made", "needle"));
+
+            ok("  a string that starts with a dash", look(proj, "-dash").find("kept.c:2:-dash") == 0,
+               look(proj, "-dash"));
+
+            ok("  one that is not there", look(proj, "haystack") == "no matches ", look(proj, "haystack"));
+
+            ok("  nor through a symlink that points out",
+               look(proj, "should never be read") == "no matches ", look(proj, "should never be read"));
+
+            ok("  and the project's own settings run nothing",
+               ::access((base + "/ran").c_str(), F_OK) != 0);
+        }
+
+        // At every length, so that the cut would fall everywhere in a match.
+        std::string cut;
+
+        for(std::size_t cap = 30; cap < 50; cap++) {
+            std::istringstream in(jcode::toolbox(proj, std::string(), cap)[1].run(R"({"text":"needle"})"));
+
+            std::string l, note;
+            int whole = 0;
+
+            while(std::getline(in, l)) {
+                if(l.find("[truncated: ") == 0) note = l;
+                else if(l.size() > 9 && l.compare(l.size() - 9, 9, ":1:needle") == 0) whole++;
+                else cut += std::to_string(cap) + ": " + l + "; ";
+            }
+
+            if(!whole || note.find("[truncated: " + std::to_string(whole) + " of ") != 0)
+                cut += std::to_string(cap) + ": " + std::to_string(whole) + " and " + note + "; ";
+        }
+
+        ok("a search with too much to say says how much, in whole matches", cut.empty(), cut);
+    }
 
     // build: absent unless named, and it runs the argv it was given.
     ok("no build tool unless one was named",
