@@ -463,6 +463,8 @@ int main(int argc, char** argv) {
 
         s.conversation = was.conversation;
 
+        for(std::vector<ai::message>& prompt : s.conversation) jcode::reword(prompt);
+
         all.push_back({ "format", was.format, where });
         all.push_back({ "loop", was.loop ? "on" : "off", where });
 

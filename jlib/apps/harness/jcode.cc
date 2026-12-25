@@ -2009,6 +2009,39 @@ reply gather(const std::vector<std::string>& replies,
 namespace {
 
 /**
+ * What stands where a result was (#550).
+ *
+ * **That it was there, and was read.** This said that the result was "not
+ * repeated: call again", and a model had nothing else to go by: that is what
+ * its call had answered. A careful one concluded that it had never seen the
+ * file, said that what it had told somebody about it was made up, and read it
+ * all again. It had been right.
+ */
+std::string result_note(const std::string& bytes, bool read) {
+    return "[the result was here, " + bytes + " bytes, and you " +
+           (read ? "had read it when you wrote what follows; it was taken out afterwards to save "
+                   "room. Call again for it as it is now]"
+                 : "were stopped before you could read it. Call again for it]");
+}
+
+/** The first turn after the last thing the model said: a result from there on
+ *  never reached it, the prompt having been stopped. */
+std::size_t unread_from(const std::vector<ai::message>& turns) {
+    std::size_t at = turns.size();
+
+    while(at && turns[at - 1].role != "assistant") at--;
+
+    return at;
+}
+
+/** And where an edit was, for a person too, who sees it in a resumed
+ *  session. */
+std::string edit_note(const std::string& name, bool wrote) {
+    return "[a complete edit to " + name + " was here, and was " + (wrote ? "" : "not ") +
+           "written to the file; it was taken out afterwards to save room]";
+}
+
+/**
  * A reply with its edit blocks replaced by a line saying what each was --
  * see remember(). What counts as an edit is what parse() counts: in a reply
  * with search/replace blocks those, and its fences are prose; otherwise its
@@ -2090,11 +2123,7 @@ std::string elide(const std::string& text,
         const bool wrote =
             std::find(written.begin(), written.end(), name) != written.end();
 
-        const std::string note =
-            "[an edit to " + name + " was here" +
-            (wrote ? ", and was written; it is not repeated, because the file "
-                     "has changed since]"
-                   : ", and was not written]");
+        const std::string note = edit_note(name, wrote);
 
         // Three hunks on one file are one edit, said once.
         if(kept.empty() || kept.back() != note) kept.push_back(note);
@@ -2132,6 +2161,8 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
 
     bool first = true;
 
+    const std::size_t unread = unread_from(ended);
+
     for(const ai::message& m : ended) {
         if(m.role == "system") continue;
 
@@ -2143,15 +2174,77 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
         }
         else if(m.role == "assistant")
             k.content = elide(m.content, written, known);
-        else if(m.role == "tool")
-            k.content = "[an earlier result of " +
-                        std::to_string(m.content.size()) +
-                        " bytes, not repeated: call again for it as it is now]";
+        // **A refusal is kept**: it is a line, it does not go stale the way a
+        // file does, and without it the same thing is asked for again.
+        else if(m.role == "tool" && !(m.content.compare(0, 7, "error: ") == 0 && m.content.size() < 500))
+            k.content = result_note(std::to_string(m.content.size()),
+                                    std::size_t(&m - &ended[0]) < unread);
 
         out.push_back(k);
     }
 
     return out;
+}
+
+std::string about_earlier() {
+    // Not that it was right: that it was not made up. A model has to be able
+    // to find that it was wrong.
+    return "\n\nThis conversation goes back over earlier requests. What was read and what was "
+           "changed for them has been taken out since, to save room, and a line in brackets is "
+           "where it was. What you said then you said with all of it in front of you, so that "
+           "you cannot see it now is no reason to doubt it, though the files may have changed "
+           "since. Read a file again when you need what is in it now, and not to check that "
+           "you had read it.\n";
+}
+
+void reword(std::vector<ai::message>& turns) {
+    const auto between = [](const std::string& l, const std::string& from, const std::string& to,
+                            std::string& what) {
+        if(l.size() <= from.size() + to.size() || l.compare(0, from.size(), from) != 0 ||
+           l.compare(l.size() - to.size(), to.size(), to) != 0)
+            return false;
+
+        what = l.substr(from.size(), l.size() - from.size() - to.size());
+
+        return true;
+    };
+
+    const std::size_t unread = unread_from(turns);
+
+    for(ai::message& m : turns) {
+        std::string what;
+
+        if(m.role == "tool") {
+            if(between(m.content, "[an earlier result of ",
+                       " bytes, not repeated: call again for it as it is now]", what) &&
+               what.find_first_not_of("0123456789") == std::string::npos)
+                m.content = result_note(what, std::size_t(&m - &turns[0]) < unread);
+
+            continue;
+        }
+
+        if(m.role != "assistant" || m.content.find("[an edit to ") == std::string::npos) continue;
+
+        std::string out;
+
+        for(std::size_t at = 0; at <= m.content.size(); ) {
+            const std::size_t nl = std::min(m.content.find('\n', at), m.content.size());
+
+            std::string l = m.content.substr(at, nl - at);
+
+            if(between(l, "[an edit to ", " was here, and was not written]", what)) l = edit_note(what, false);
+            else if(between(l, "[an edit to ", " was here, and was written; it is not repeated, because the "
+                                               "file has changed since]", what)) l = edit_note(what, true);
+
+            out += l;
+
+            if(nl < m.content.size()) out += '\n';
+
+            at = nl + 1;
+        }
+
+        m.content = out;
+    }
 }
 
 std::vector<ai::message> fit(const std::vector<std::vector<ai::message> >& earlier,

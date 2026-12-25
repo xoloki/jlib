@@ -209,9 +209,12 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     // jcode::fit() for why a prompt goes whole or not at all.
     std::size_t forgotten = 0, carried_cost = 0;
 
+    // What the system turn then says of it comes out of the same budget.
+    const std::string aside = j.earlier.empty() ? std::string() : jcode::about_earlier();
+    const std::size_t spent = plan.estimate + jcode::estimate_tokens(aside);
+
     const std::vector<ai::message> earlier =
-        jcode::fit(j.earlier,
-                   j.context > plan.estimate ? j.context - plan.estimate : 0,
+        jcode::fit(j.earlier, j.context > spent ? j.context - spent : 0,
                    forgotten, carried_cost);
 
     if(forgotten)
@@ -526,7 +529,8 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     // them, and the turns alternate the way every chat template expects.
     std::vector<ai::message> opening;
 
-    opening.push_back({ plan.turns.front().first, plan.turns.front().second });
+    opening.push_back({ plan.turns.front().first,
+                        plan.turns.front().second + (earlier.empty() ? std::string() : aside) });
 
     opening.insert(opening.end(), earlier.begin(), earlier.end());
 
