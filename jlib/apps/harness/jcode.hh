@@ -816,6 +816,18 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
                                   const std::vector<std::string>& known);
 
 /**
+ * What the system turn adds when there is an earlier conversation (#550): what
+ * the lines that remember() leaves mean. Once, so that each can be short.
+ */
+std::string about_earlier();
+
+/**
+ * Give a prompt from a session saved before #550 the lines that remember()
+ * would leave now. The old ones read as if nothing had ever been there.
+ */
+void reword(std::vector<ai::message>& turns);
+
+/**
  * The earlier prompts that fit `budget` tokens, newest kept first (#461).
  *
  * Each element of `earlier` is one prompt's remember(), oldest first; what

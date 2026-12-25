@@ -2774,6 +2774,108 @@ int main() {
     }
 
     {
+        // **What a model is told of what it read before** (#550). A session
+        // resumed the day after had one disown two answers, because all that
+        // it could see of its reads was that they were "not repeated".
+        std::cout << "\nwhat was read, in the prompts after (#550):\n";
+
+        tests::tree tr;
+
+        tr.put("a.cc", "CONTENT_OF_A\n");
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--yes", "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto ask = [&](tests::pty& p, const std::string& prompt) {
+            const int n = sc.requests + 1;
+
+            p.send(prompt + "\r");
+
+            until(p, [&sc, n](const tests::vt& v) {
+                return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 20.0);
+
+            return sc.last_body;
+        };
+
+        const auto quit = [](tests::pty& p) {
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        };
+
+        const std::string ABOUT = "you said with all of it in front of you";
+        const std::string READ = "[the result was here, 13 bytes, and you had read it";
+
+        sc.calls = { { "c1", "read_file", R"({"path":"a.cc"})" }, { "c2", "read_file", R"({"path":".git/x"})" } };
+        sc.content = "It has CONTENT.";
+
+        ::mkdir((tr.path + "/.git").c_str(), 0700);
+        tr.put(".git/x", "x\n");
+
+        {
+            std::unique_ptr<tests::pty> p = start({});
+
+            const std::string first = ask(*p, "one that was read for");
+
+            ok("a first prompt has the file, and nothing about earlier ones",
+               first.find("CONTENT_OF_A") != std::string::npos && first.find(ABOUT) == std::string::npos, first);
+
+            const std::string second = ask(*p, "and another");
+
+            ok("the next is told that it was there and was read",
+               second.find("CONTENT_OF_A") == std::string::npos && second.find(READ) != std::string::npos, second);
+
+            ok("  what that means, once, in the system turn",
+               second.find(ABOUT) != std::string::npos && second.find(ABOUT) == second.rfind(ABOUT) &&
+                   second.find(ABOUT) < second.find("one that was read for"), second);
+
+            ok("  and what it was refused", second.find("is not allowed here") != std::string::npos, second);
+
+            quit(*p);
+
+            // The same session as juanaco used to write it.
+            std::string out, err;
+
+            sys::run({ "sh", "-c",
+                       "for f in $(grep -rl 'one that was read for' \"$0\"); do "
+                       "sed -E 's/\\[the result was here, ([0-9]+) bytes[^]]*\\]/[an earlier result of \\1 bytes, "
+                       "not repeated: call again for it as it is now]/' \"$f\" > \"$f.x\" && "
+                       "grep -c 'not repeated: call again' \"$f.x\" && mv \"$f.x\" \"$f\"; done",
+                       home.path + "/data" }, out, err);
+
+            ok("a session with the old words in it", out == "1\n", out + err);
+
+            p = start({ "--resume" });
+
+            const std::string later = ask(*p, "the day after");
+
+            ok("  is sent with the new ones", later.find(READ) != std::string::npos &&
+               later.find("not repeated") == std::string::npos && later.find(ABOUT) != std::string::npos, later);
+
+            p->send("/new\r");
+
+            until(*p, [](const tests::vt& v) { return v.shows("a fresh conversation"); }, 5.0);
+
+            ok("  and after /new there is nothing earlier to tell of",
+               ask(*p, "afresh").find(ABOUT) == std::string::npos);
+
+            quit(*p);
+        }
+
+        sc.calls.clear();
+    }
+
+    {
         std::cout << "\nlimits of none (#511), and header (#521):\n";
 
         tests::tree tr;
@@ -3460,7 +3562,7 @@ int main() {
         ok("  and the first reply's prose", second.find("Here you go.") != std::string::npos);
 
         ok("  with its edit said, not sent again",
-           second.find("an edit to hello.cc was here, and was written") !=
+           second.find("a complete edit to hello.cc was here, and was written") !=
                std::string::npos);
 
         // The file appears once, as it is now -- not again as it was, in

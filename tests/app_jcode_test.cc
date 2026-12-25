@@ -1706,7 +1706,7 @@ static void a_conversation_carries_over() {
                said.find("Let me check util.") != std::string::npos, said);
 
         ok("  its edit is a line saying it was written, not the file again",
-           said.find("[an edit to main.cc was here, and was written") !=
+           said.find("[a complete edit to main.cc was here, and was written to the file;") !=
                    std::string::npos &&
                said.find("int a = 2;") == std::string::npos &&
                said.find("\nmain.cc\n") == std::string::npos,
@@ -1715,10 +1715,87 @@ static void a_conversation_carries_over() {
         ok("  the call is kept, so the model sees what it asked for",
            kept.size() == 4 && kept[1].tool_calls.size() == 1);
 
-        ok("  and its result is a line saying how long it was",
+        ok("  and its result is a line saying how long it was, and that it was read (#550)",
            kept.size() == 4 && kept[2].role == "tool" &&
-               kept[2].content.find("500 bytes, not repeated") != std::string::npos,
+               kept[2].content.find("[the result was here, 500 bytes, and you had read it") == 0 &&
+               kept[2].content.find('\n') == std::string::npos,
            kept.size() == 4 ? kept[2].content : "");
+    }
+
+    {
+        // A refusal, which a model that is not told of it asks for again.
+        const auto kept = [](const std::string& result) {
+            return jcode::remember({ { "user", "x" }, { "assistant", "" }, { "tool", result }, { "assistant", "So." } },
+                                   "x", {}, KNOWN)[2].content;
+        };
+
+        const std::string no = "error: reading \".git/config\" is not allowed here";
+
+        ok("a refusal is kept as it was", kept(no) == no, kept(no));
+        ok("  and not a file that begins like one", kept("error: " + std::string(5000, 'x')).find("[the result was") == 0);
+        ok("  nor something short that is not one", kept("exit 0\n").find("[the result was here, 7 bytes") == 0,
+           kept("exit 0\n"));
+    }
+
+    {
+        // Stopped at the limit with two results that never went out, after
+        // one that did.
+        const std::vector<ai::message> kept = jcode::remember(
+            { { "user", "x" }, { "assistant", "" }, { "tool", "read" }, { "assistant", "" },
+              { "tool", "unread" }, { "tool", "neither" } }, "x", {}, KNOWN);
+
+        ok("a result that never reached the model is not said to have been read",
+           kept.size() == 6 && kept[2].content.find("you had read it") != std::string::npos &&
+               kept[4].content.find("you were stopped before you could read it") != std::string::npos &&
+               kept[5].content.find("you were stopped before you could read it") != std::string::npos,
+           kept.size() == 6 ? kept[4].content : "");
+    }
+
+    {
+        // As a session saved before #550 has them, word for word.
+        std::vector<ai::message> old{
+            { "user", "[an edit to a.cc was here, and was not written]" },
+            { "assistant", "I read it.\n[an edit to a b.cc was here, and was written; it is not repeated, because the "
+                           "file has changed since]\nAnd\n[an edit to c.cc was here, and was not written]\n[an edit to "
+                           "nothing we wrote]" },
+            { "tool", "[an earlier result of 39728 bytes, not repeated: call again for it as it is now]" },
+            { "tool", "[an earlier result of many bytes, not repeated: call again for it as it is now]" },
+            { "tool", "error: no" },
+            { "assistant", "Then I read another." },
+            { "tool", "[an earlier result of 12 bytes, not repeated: call again for it as it is now]" },
+        };
+
+        const std::vector<ai::message> was = old;
+
+        jcode::reword(old);
+
+        ok("an old session's results are told of in the new words",
+           old[2].content == jcode::remember({ { "user", "x" }, { "tool", std::string(39728, 'x') }, { "assistant", "" } },
+                                                "x", {}, KNOWN)[1].content,
+           old[2].content);
+
+        ok("  and its edits, in the middle of what was said",
+           old[1].content.find("I read it.\n[a complete edit to a b.cc was here, and was written to the file;") == 0 &&
+               old[1].content.find("]\nAnd\n[a complete edit to c.cc was here, and was not written to the file;") !=
+                   std::string::npos &&
+               old[1].content.rfind("\n[an edit to nothing we wrote]") == old[1].content.size() - 30, old[1].content);
+
+        ok("  and one that it was stopped before reading says that",
+           old[6].content == "[the result was here, 12 bytes, and you were stopped before you could read it. "
+                             "Call again for it]", old[6].content);
+
+        ok("  and nothing else is touched", old[0].content == was[0].content && old[3].content == was[3].content &&
+           old[4].content == was[4].content);
+
+        std::vector<ai::message> again = old;
+
+        jcode::reword(again);
+
+        bool same = true;
+
+        for(std::size_t i = 0; i < old.size(); i++) if(again[i].content != old[i].content) same = false;
+
+        ok("  nor is it done twice", same);
     }
 
     {
@@ -1727,7 +1804,7 @@ static void a_conversation_carries_over() {
 
         ok("an edit that was not written says so",
            kept.size() == 4 &&
-               kept[1].content.find("[an edit to main.cc was here, and was not written]") !=
+               kept[1].content.find("[a complete edit to main.cc was here, and was not written to the file;") !=
                    std::string::npos,
            kept.size() == 4 ? kept[1].content : "");
     }
@@ -1746,8 +1823,8 @@ static void a_conversation_carries_over() {
 
         std::size_t notes = 0;
 
-        for(std::size_t at = said.find("[an edit to main.cc"); at != std::string::npos;
-            at = said.find("[an edit to main.cc", at + 1))
+        for(std::size_t at = said.find("[a complete edit to main.cc"); at != std::string::npos;
+            at = said.find("[a complete edit to main.cc", at + 1))
             notes++;
 
         ok("two hunks on one file are one line", notes == 1, said);
