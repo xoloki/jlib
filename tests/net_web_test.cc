@@ -26,6 +26,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -134,6 +137,15 @@ static void a_page_and_its_stylesheets() {
     std::string many;
     for(int i = 0; i < 100; i++) many += "<link rel=stylesheet href=/" + std::to_string(i) + ".css>";
 
+    httpserver::server u(of({
+        { "/", sent("<link rel=stylesheet href=a.css><style>@import 'c.css';</style><p class=x>x<p class=y>y") },
+        { "/a.css", sent("@import 'b.css'; .x { display: block }", css) },
+        { "/b.css", sent(".x { display: none } .y { display: none }", css) },
+        { "/c.css", sent("@import 'b.css'; .y { display: block }", css) }
+    }));
+
+    ok("what is imported comes before what imports it, and only once", text(web::read(u.url())) == "x\n\ny\n", text(web::read(u.url())));
+
     httpserver::server t(of({ { "/", sent(many + "<p>still here") } }));
 
     p = web::read(t.url());
@@ -202,7 +214,7 @@ static void what_may_be_connected_to() {
     web::options o;
 
     const auto first = [&o] {
-        auto n = std::make_shared<int>(0);
+        auto n = std::make_shared<std::atomic<int> >(0);
         o.outside = [n](const jlib::sys::address&) { return (*n)++ == 0; };
     };
 
@@ -243,7 +255,8 @@ static void a_connection_is_kept() {
 
                 const std::string path = path_of(r);
 
-                c << (path == "/" ? sent("<link rel=stylesheet href=1.css><link rel=stylesheet href=2.css><p>text")
+                c << (path == "/" ? sent("<link rel=stylesheet href=1.css><p>text")
+                      : path == "/two" ? sent("<link rel=stylesheet href=1.css><link rel=stylesheet href=2.css><p>text")
                       : path == "/there" ? to(elsewhere)
                       : path == "/back" ? sent("<p>secret")
                       : sent("", "text/css")) << std::flush;
@@ -260,8 +273,18 @@ static void a_connection_is_kept() {
 
     const std::string got = text(web::read(at + "/"));
 
-    ok("a page and two stylesheets are one connection", got == "text\n" && connections == 1 && requests == 3,
+    ok("a page and its stylesheet are one connection", got == "text\n" && connections == 1 && requests == 2,
        std::to_string(connections) + " and " + std::to_string(requests));
+
+    // This server sees to one connection at a time, so whoever has it has to
+    // let go before the other can be heard.
+    const auto start = std::chrono::steady_clock::now();
+    web::read(at + "/two");
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+    ok("and two of them are not waited for by each other", requests == 5 && took < 5, std::to_string(requests) + " in " + std::to_string(took));
+
+    requests = 0;
 
     // Out, and back in: the way in is still open, and may not be used.
     httpserver::server out([&at](const httpserver::request&) { return to(at + "/back"); });
@@ -273,7 +296,7 @@ static void a_connection_is_kept() {
 
     const std::string why = error_of(at + "/there", o);
 
-    ok("but not for coming back in from outside", why.find("not allowed") != std::string::npos && requests == 4, why);
+    ok("but not for coming back in from outside", why.find("not allowed") != std::string::npos && requests == 1, why);
 
     s.stop();
     running.join();
@@ -423,6 +446,166 @@ static void sending_a_form() {
     running.join();
 }
 
+/** A server that answers several at once, and says how many it had. */
+class busy {
+public:
+    typedef std::function<std::string(const std::string& path)> handler;
+
+    explicit busy(handler h, int threads = 16)
+        : m_handler(std::move(h)),
+          m_server(jlib::sys::listener(0, "127.0.0.1"), [this](jlib::sys::socketstream& c, const jlib::sys::peer&) { serve(c); },
+                   jlib::sys::tls_context(), of(threads))
+    {
+        m_server.on_error([](const std::exception&, const jlib::sys::peer&) {});
+        m_thread = std::thread([this] { m_server.run(); });
+    }
+
+    ~busy() { m_server.stop(); m_thread.join(); }
+
+    std::string url(const std::string& path = "/") const { return "http://127.0.0.1:" + std::to_string(m_server.port()) + path; }
+
+    std::atomic<int> connections{0}, now{0}, most{0}, asked{0};
+
+    /** Wait until so many are being asked for at once, and no longer than that takes. */
+    void until(int n) {
+        for(int i = 0; i < 1000 && most < n; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+private:
+    static jlib::sys::server::policy of(int threads) {
+        jlib::sys::server::policy p;
+        p.threads = (unsigned int)threads;
+        return p;
+    }
+
+    void serve(jlib::sys::socketstream& c) {
+        connections++;
+
+        try {
+            for(;;) {
+                httpserver::request r;
+                r.head = jlib::util::http::read_head(c, 65536);
+
+                const int n = ++now;
+                asked++;
+                for(int was = most; n > was && !most.compare_exchange_weak(was, n); ) {}
+
+                const std::string s = m_handler(path_of(r));
+                now--;
+                c << s << std::flush;
+            }
+        }
+        catch(std::exception&) {}
+    }
+
+    handler m_handler;
+    jlib::sys::server m_server;
+    std::thread m_thread;
+};
+
+static void several_at_once() {
+    std::cout << "\nseveral at once:\n";
+
+    std::string links;
+    for(int i = 0; i < 20; i++) links += "<link rel=stylesheet href=/" + std::to_string(i) + ".css>";
+
+    busy* self = nullptr;
+
+    // Each says something else of the same, and the first of them come last.
+    busy s([&](const std::string& path) {
+        if(path == "/") return sent(links + "<p>text");
+
+        const int i = std::atoi(path.c_str() + 1);
+
+        self->until(6);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20 - i));
+
+        return sent(i == 19 ? "p { display: block }" : "p { display: none }", "text/css");
+    });
+    self = &s;
+
+    const web::page p = web::read(s.url());
+
+    ok("six, and no more than that", s.most == 6 && s.connections == 6, std::to_string(s.most) + " on " + std::to_string(s.connections));
+    ok("each once", s.asked == 21, std::to_string(s.asked));
+    ok("and what they say is in the order of the page", text(p) == "text\n", text(p));
+
+    busy one([](const std::string& path) {
+        return path == "/" ? sent("<link rel=stylesheet href=/a.css><p>text") : sent("", "text/css");
+    });
+
+    web::read(one.url());
+    ok("one comes by the connection there is", one.connections == 1, std::to_string(one.connections));
+}
+
+static void the_next_page() {
+    std::cout << "\nthe next page:\n";
+
+    typedef web::shelf::clock clock;
+
+    std::atomic<int> version{1};
+
+    busy s([&](const std::string& path) {
+        if(path == "/a.css") return sent("@import '/b.css'; .a { display: none }", "text/css");
+        if(path == "/b.css") return sent(version == 1 ? ".b { display: none }" : "", "text/css");
+        if(path == "/gone.css") return httpserver::reply(404, "No", "", "Content-Type: text/css\r\n");
+        return sent("<link rel=stylesheet href=/a.css><link rel=stylesheet href=/gone.css><p class=a>a<p class=b>b<p>c");
+    });
+
+    web::options o;
+    o.sheets = std::make_shared<web::shelf>();
+
+    ok("the first has all it asks for", text(web::read(s.url("/1"), o)) == "c\n" && s.asked == 4 && o.sheets->size() == 2,
+       std::to_string(s.asked) + ", " + std::to_string(o.sheets->size()));
+
+    version = 2;
+    ok("the next only what was not there", text(web::read(s.url("/2"), o)) == "c\n" && s.asked == 6, std::to_string(s.asked));
+
+    o.afresh = true;
+    ok("unless it is asked for again", text(web::read(s.url("/2"), o)) == "b\n\nc\n" && s.asked == 10, std::to_string(s.asked));
+
+    // The page is outside, by its being the first that is connected to, and what
+    // is on the shelf was had by somebody who is not.
+    web::options p;
+    p.sheets = o.sheets;
+    auto n = std::make_shared<std::atomic<int> >(0);
+    p.outside = [n](const jlib::sys::address&) { return (*n)++ == 0; };
+
+    httpserver::server elsewhere([&](const httpserver::request&) { return sent("<link rel=stylesheet href=" + s.url("/a.css") + "><p class=a>a"); });
+
+    ok("what somebody here had is not for somebody there", text(web::read(elsewhere.url(), p)) == "a\n");
+
+    // A page of ours has a stylesheet from outside, and that asks for one of ours.
+    httpserver::server inside(of({ { "/secret.css", sent("p { display: none }", "text/css") } }));
+    httpserver::server far(of({ { "/far.css", sent("@import '" + inside.url("/secret.css") + "';", "text/css") } }));
+    httpserver::server mine(of({ { "/", sent("<link rel=stylesheet href=" + far.url("/far.css") + "><p>text") } }));
+
+    web::options q;
+    auto k = std::make_shared<std::atomic<int> >(0);
+    q.outside = [k](const jlib::sys::address&) { return (*k)++ == 1; };
+
+    ok("nor is what a stylesheet from there asks for from here", text(web::read(mine.url(), q)) == "text\n" && inside.requests().empty() &&
+       far.requests().size() == 1, std::to_string(inside.requests().size()));
+
+    web::shelf few(100);
+    const auto of = [](std::size_t bytes) {
+        auto x = std::make_shared<web::sheet>();
+        x->text = std::string(bytes, 'x');
+        return x;
+    };
+    const clock::time_point now = clock::now();
+
+    few.put("a", of(40), now);
+    few.put("b", of(40), now);
+    few.find("a", now);
+    few.put("c", of(40), now);
+    ok("there is room for so much, and the longest unused go", few.find("a", now) && !few.find("b", now) && few.find("c", now) && few.size() == 2);
+    few.put("d", of(101), now);
+    few.put("a", of(60), now);
+    ok("or do not come, and one is there once", few.size() == 2 && !few.find("d", now) && few.find("a", now)->text.size() == 60);
+    ok("for ten minutes", few.find("a", now + std::chrono::minutes(9)) && !few.find("a", now + std::chrono::minutes(10)) && few.size() == 1);
+}
+
 static void keeping_cookies() {
     std::cout << "\nkeeping cookies:\n";
 
@@ -484,6 +667,8 @@ int main() {
     being_refused();
     sending_a_form();
     keeping_cookies();
+    several_at_once();
+    the_next_page();
     one_that_is_here_already();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures

@@ -26,10 +26,14 @@
 #include <jlib/util/css.hh>
 #include <jlib/util/page.hh>
 
+#include <chrono>
 #include <cstddef>
 #include <exception>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace jlib {
 namespace net {
@@ -63,7 +67,8 @@ namespace net {
  *
  * No scripts, so a page that is made by one comes back with nothing in it:
  * page::scripts says that is what has happened. No cookies, unless it is given
- * somewhere to keep them: options::jar. No cache.
+ * somewhere to keep them: options::jar. No cache, but for stylesheets if there is
+ * somewhere for those: options::sheets.
  */
 namespace web {
 
@@ -75,6 +80,47 @@ public:
     virtual const char* what() const noexcept { return m_msg.c_str(); }
 protected:
     std::string m_msg;
+};
+
+/** A stylesheet as it came, and what it asks for in its turn. */
+struct sheet {
+    std::string text;                       ///< in UTF-8
+    std::string where;                      ///< where it was in the end
+    std::vector<util::css::source> imports;
+    bool outside = false;                   ///< see options::outside
+};
+
+/**
+ * Stylesheets that have been fetched, for the next page of a site to have them
+ * without asking. In memory, and may be used by several threads.
+ *
+ * jlib: for ten minutes, whatever a site says about it. They hardly change, and
+ * what one is wrong about is which text is shown.
+ */
+class shelf {
+public:
+    typedef std::chrono::steady_clock clock;
+
+    /** @param most how many bytes of them. Past that, the longest unused go */
+    explicit shelf(std::size_t most = 32 << 20) : m_most(most) {}
+
+    std::shared_ptr<const sheet> find(const std::string& url, clock::time_point now = clock::now());
+    void put(const std::string& url, std::shared_ptr<const sheet> s, clock::time_point now = clock::now());
+
+    std::size_t size() const;
+
+private:
+    struct one {
+        std::shared_ptr<const sheet> what;
+        clock::time_point since;
+        unsigned long used = 0;
+    };
+
+    mutable std::mutex m_lock;
+    std::map<std::string, one> m_all;
+    std::size_t m_most;
+    std::size_t m_bytes = 0;
+    unsigned long m_count = 0;
 };
 
 struct options {
@@ -92,7 +138,12 @@ struct options {
     /** Whether to have nothing to do with http, a redirect to it included. */
     bool https_only = false;
 
-    /** Which addresses may be connected to. Any, if there is nothing here. */
+    /**
+     * Which addresses may be connected to. Any, if there is nothing here.
+     *
+     * Stylesheets are fetched several at a time, so this and `outside` may be
+     * asked by several threads at once.
+     */
     sys::address_check allow = sys::address_check();
 
     /**
@@ -103,6 +154,12 @@ struct options {
 
     /** Whether to fetch stylesheets, which is most of the requests. */
     bool styles = true;
+
+    /** Where to keep them for the next page. They are not, if there is nothing here. */
+    std::shared_ptr<shelf> sheets;
+
+    /** Whether to fetch them again all the same, as for a page asked for again. */
+    bool afresh = false;
 
     std::string user_agent = http::default_user_agent();
 

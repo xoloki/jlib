@@ -180,6 +180,9 @@ static std::string site(const httpserver::request& r) {
 
     if(path == "/no") return page("<title>Just a moment...</title><p>prove your humanity", 403);
 
+    if(path == "/styled" || path == "/styled2") return page("<title>Styled</title><link rel=stylesheet href=/s.css><p>text <a href=/styled2>next</a>");
+    if(path == "/s.css") return httpserver::reply(200, "OK", "p { color: red }", "Content-Type: text/css\r\n");
+
     if(path == "/changes") return page("<p>number " + std::to_string(++g_changes));
 
     if(path == "/slow") {
@@ -362,6 +365,20 @@ static void typing(const httpserver::server& s) {
     ok("a page can be had again", j.shows("number 2"), j.dump());
     j.keys(BACK);
     ok("which is not another place", j.shows("The long one"), j.dump());
+
+    const auto styles = [&s] {
+        std::size_t n = 0;
+        for(const httpserver::request& r : s.requests()) n += r.head.find("GET /s.css ") == 0;
+        return n;
+    };
+
+    j.keys("o" + s.url("/styled") + "\r");
+    j.shows("text next");
+    j.keys("\t\r");
+    ok("the next page of a site has the stylesheets of the first", j.says("/styled2") && styles() == 1, std::to_string(styles()));
+    j.keys("r");
+    j.terminal().settle(0.5);
+    ok("and `r` asks for them again", j.says("/styled2") && styles() == 2, std::to_string(styles()));
 
     j.keys("q");
     ok("done", j.ended() == 0);
