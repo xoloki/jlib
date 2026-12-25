@@ -105,6 +105,7 @@ TESTS = \
 	net_web_test \
 	net_cookies_test \
 	sys_address_test \
+	sys_box_test \
 	sys_cutoff_test \
 	net_websocket_test \
 	net_http_server_test \
@@ -349,6 +350,9 @@ net_same_address_test_LDADD     = $(JNET_LA)
 
 net_email_multipart_test_SOURCES = net_email_multipart_test.cc
 net_email_multipart_test_LDADD   = $(JNET_LA)
+
+sys_box_test_SOURCES            = sys_box_test.cc
+sys_box_test_LDADD              = $(JSYS_LA)
 
 sys_run_test_SOURCES            = sys_run_test.cc
 sys_run_test_LDADD              = $(JSYS_LA) $(JUTIL_LA)

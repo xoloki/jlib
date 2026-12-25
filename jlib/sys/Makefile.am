@@ -2,7 +2,7 @@ AM_CPPFLAGS = -I$(top_srcdir) $(OPENSSL_CFLAGS) $(REACTOR_CPPFLAGS)
 
 lib_LTLIBRARIES = libjsys.la
 libjsys_la_SOURCES = tfstream.cc sys.cc Directory.cc Servent.cc pipe.cc listener.cc \
-                     tls.cc server.cc \
+                     tls.cc server.cc box.cc \
                      reactor.cc reactor_backend.cc reactor_poll.cc \
                      async_reader.cc async_writer.cc async_tls.cc
 libjsys_la_LDFLAGS = -version-info $(LIBJ_SO_VERSION) -release $(JLIB_RELEASE) -no-undefined
@@ -11,7 +11,7 @@ libjsys_la_LDFLAGS = -version-info $(LIBJ_SO_VERSION) -release $(JLIB_RELEASE) -
 libjsys_la_LIBADD = $(PTHREAD_LIBS) $(OPENSSL_LIBS)
 
 libjsysincludedir = $(includedir)/jlib-$(JLIB_RELEASE)/jlib/sys
-libjsysinclude_HEADERS = tfstream.hh address.hh cutoff.hh socketstream.hh sslstream.hh proxystream.hh \
+libjsysinclude_HEADERS = tfstream.hh address.hh box.hh cutoff.hh socketstream.hh sslstream.hh proxystream.hh \
                          listener.hh tls.hh server.hh reactor.hh task.hh await.hh async_reader.hh async_writer.hh async_tls.hh \
                          sslproxystream.hh serialstream.hh pstream.hh \
                          sys.hh Directory.hh auto.hh sync.hh ringbuffer.hh Servent.hh \
