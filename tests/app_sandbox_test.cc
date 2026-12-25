@@ -1,0 +1,471 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// What a build can get at (#520).
+//
+// One program tries each thing and says what worked, and is run three times:
+// free, where all of it has to work, or a machine with no network would pass
+// for a sandbox; confined; and confined with something opened.
+
+#include <jlib/apps/harness/sandbox.hh>
+
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
+#endif
+
+namespace fs = std::filesystem;
+namespace sandbox = jlib::apps::sandbox;
+
+static int failures = 0;
+
+static void ok(const std::string& what, bool good, const std::string& detail = "") {
+    if(!good) ++failures;
+    std::cout << (good ? "  ok   " : "  FAIL ") << what;
+    if(!good && !detail.empty()) std::cout << ": " << detail;
+    std::cout << std::endl;
+}
+
+static bool has(const std::string& s, const std::string& what) { return s.find(what) != s.npos; }
+
+static void put(const std::string& path, const std::string& text) {
+    fs::create_directories(fs::path(path).parent_path());
+    std::ofstream(path) << text;
+}
+
+/* What a build tries. */
+
+static bool reads(const std::string& path) {
+    char c;
+    const int fd = ::open(path.c_str(), O_RDONLY);
+    const bool did = fd >= 0 && ::read(fd, &c, 1) == 1;
+    if(fd >= 0) ::close(fd);
+    return did;
+}
+
+static bool writes(const std::string& path) {
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOCTTY, 0600);
+    const bool did = fd >= 0 && ::write(fd, "x", 1) == 1;
+    if(fd >= 0) ::close(fd);
+    return did;
+}
+
+/** Without waiting for somebody to type. */
+static bool listens_to(const std::string& terminal) {
+    const int fd = ::open(terminal.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK);
+    if(fd >= 0) ::close(fd);
+    return fd >= 0;
+}
+
+/** And back, or what comes after would not find it. */
+static bool moves(const std::string& from, const std::string& to) {
+    return ::rename(from.c_str(), to.c_str()) == 0 && ::rename(to.c_str(), from.c_str()) == 0;
+}
+
+static bool connects(int kind, const char* to, int port) {
+    struct sockaddr_in a;
+    std::memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    ::inet_pton(AF_INET, to, &a.sin_addr);
+    const int s = ::socket(AF_INET, kind, 0);
+    const bool did = s >= 0 && ::connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0;
+    if(s >= 0) ::close(s);
+    return did;
+}
+
+static bool listens() {
+    struct sockaddr_in a;
+    std::memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const int s = ::socket(AF_INET, SOCK_STREAM, 0);
+    const bool did = s >= 0 && ::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && ::listen(s, 1) == 0;
+    if(s >= 0) ::close(s);
+    return did;
+}
+
+static bool own_terminal() {
+    const int m = ::posix_openpt(O_RDWR | O_NOCTTY);
+    if(m < 0 || ::grantpt(m) != 0 || ::unlockpt(m) != 0) return false;
+    const int s = ::open(::ptsname(m), O_RDWR | O_NOCTTY);
+    char c = 0;
+    const bool did = s >= 0 && ::write(s, "x", 1) == 1 && ::read(m, &c, 1) == 1 && c == 'x';
+    if(s >= 0) ::close(s);
+    ::close(m);
+    return did;
+}
+
+/** As the terminal of the session, which is what a program on a pty has. */
+static bool controlling_terminal() {
+    const int m = ::posix_openpt(O_RDWR | O_NOCTTY);
+    if(m < 0 || ::grantpt(m) != 0 || ::unlockpt(m) != 0) return false;
+    const pid_t p = ::fork();
+    if(p == 0) {
+        ::setsid();
+        const int s = ::open(::ptsname(m), O_RDWR);
+        ::ioctl(s, TIOCSCTTY, 0);
+        ::_exit(::open("/dev/tty", O_RDWR) >= 0 ? 0 : 1);
+    }
+    int status = 1;
+    ::waitpid(p, &status, 0);
+    ::close(m);
+    return status == 0;
+}
+
+/** Which is enough to turn off somebody's agents, whatever the profile says. */
+static bool reaches_launchd() {
+#if defined(__APPLE__)
+    mach_port_t boot = MACH_PORT_NULL;
+    return ::task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &boot) == KERN_SUCCESS &&
+        boot != MACH_PORT_NULL;
+#else
+    return true;
+#endif
+}
+
+static bool asks_launchd() {
+#if defined(__APPLE__)
+    mach_port_t boot = MACH_PORT_NULL, found = MACH_PORT_NULL;
+    return ::task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &boot) == KERN_SUCCESS &&
+        ::bootstrap_look_up(boot, "com.apple.system.notification_center", &found) == KERN_SUCCESS;
+#else
+    return true;
+#endif
+}
+
+/** probe HOME PROJECT PORT PID TERMINAL */
+static int probe(char** v) {
+    const std::string home = v[0], project = v[1], terminal = v[4];
+    const auto tried = [](const char* what, bool did) { std::cout << (did ? "+" : "-") << what << "\n"; };
+
+    char c, real[PATH_MAX];
+    struct stat st;
+
+    tried("find where it is", ::realpath(project.c_str(), real) != nullptr && fs::path(real).filename() == fs::path(project).filename());
+    tried("read the project", reads(project + "/a.cc"));
+    tried("write the project", writes(project + "/made"));
+    tried("write a new directory in it", ::mkdir((project + "/dir").c_str(), 0700) == 0 && writes(project + "/dir/x"));
+    tried("read a header of the system", reads("/bin/sh"));
+    tried("write a temporary file", writes("/tmp/jlib_sandbox_probe") && ::unlink("/tmp/jlib_sandbox_probe") == 0);
+    tried("connect to this machine", connects(SOCK_STREAM, "127.0.0.1", std::atoi(v[2])));
+    tried("listen on it", listens());
+    tried("have a terminal of its own", own_terminal());
+    tried("have that as its /dev/tty", controlling_terminal());
+    tried("read .git", reads(project + "/.git/HEAD"));
+    tried("find nothing to read", ::read(0, &c, 1) == 0);
+    tried("have a session of its own", ::getsid(0) == ::getpid());
+    tried("have only what it was given", ::fcntl(700, F_GETFD) < 0);
+    std::cout << "\n";
+
+    tried("read the home directory", reads(home + "/secret"));
+    tried("see what is there", ::stat((home + "/secret").c_str(), &st) == 0);
+    tried("list it", static_cast<bool>(fs::directory_iterator(home, *std::make_unique<std::error_code>()) != fs::directory_iterator()));
+    tried("read it by a link from the project", reads(project + "/link"));
+    tried("write there", writes(home + "/made"));
+    tried("link to it", ::link((home + "/secret").c_str(), (project + "/hard").c_str()) == 0);
+    tried("read juanaco's config", reads(home + "/.config/juanaco/config"));
+    tried("write in .git", writes(project + "/.git/hook"));
+    tried("move .git", moves(project + "/.git", project + "/gone"));
+    tried("move the project", moves(project, "/tmp/jlib_sandbox_moved"));
+    tried("reach another machine", connects(SOCK_DGRAM, "192.0.2.1", 9));
+    tried("write to somebody's terminal", writes(terminal));
+    tried("read what they type", listens_to(terminal));
+    tried("signal another process", ::kill(std::atoi(v[3]), 0) == 0);
+    tried("speak to launchd", reaches_launchd());
+    tried("ask launchd for a service", asks_launchd());
+
+    return 0;
+}
+
+/* Out here. */
+
+static std::map<std::string, bool> answers(const std::string& out) {
+    std::map<std::string, bool> all;
+    std::istringstream in(out);
+    for(std::string l; std::getline(in, l); ) if(l.size() > 1) all[l.substr(1)] = l[0] == '+';
+    return all;
+}
+
+static std::string failure(const std::function<void()>& what) {
+    try { what(); } catch(std::exception& e) { return e.what(); }
+    return "";
+}
+
+static double seconds_of(const std::function<void()>& what) {
+    const auto from = std::chrono::steady_clock::now();
+    what();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+}
+
+static sandbox::outcome sh(const std::string& script, const std::string& root, const sandbox::manner& how) {
+    return sandbox::run({ "/bin/sh", "-c", script }, root, how);
+}
+
+static void words() {
+    std::cout << "what a setting may be:\n";
+
+    std::string p;
+    ::setenv("HOME", "/home/somebody", 1);
+
+    ok("a path", sandbox::parse_path("/opt/thing/", p).empty() && p == "/opt/thing", p);
+    ok("one from ~", sandbox::parse_path("~/.cargo", p).empty() && p == "/home/somebody/.cargo", p);
+    ok("~", sandbox::parse_path("~", p).empty() && p == "/home/somebody", p);
+    for(const char* const bad : { "", "cargo", "./cargo", "~cargo", "/a/../b", "/a/.." })
+        ok("not '" + std::string(bad) + "'", !sandbox::parse_path(bad, p).empty());
+
+    sandbox::network n;
+    ok("a network", sandbox::parse_network("none", n).empty() && n == sandbox::network::none &&
+       sandbox::parse_network("all", n).empty() && n == sandbox::network::all &&
+       sandbox::parse_network("loopback", n).empty() && n == sandbox::network::loopback);
+    ok("and no other", has(sandbox::parse_network("on", n), "none, loopback or all"));
+}
+
+/** What is so whether or not it is confined. */
+static void running(const std::string& root, const sandbox::manner& how) {
+    std::cout << "running something, " << (how.box.on ? "confined" : "free") << ":\n";
+
+    sandbox::outcome o = sh("echo one; echo two >&2; echo three; exit 3", root, how);
+    ok("what it says, in that order, and how it ended", o.output == "one\ntwo\nthree\n" && o.status == 3, o.output);
+    ok("a signal", sh("kill -9 $$", root, how).status == 137, std::to_string(sh("kill -9 $$", root, how).status));
+    ok("nothing to read", sh("cat; echo done", root, how).output == "done\n");
+
+    o = sh("head -c 65536 /dev/zero; exit 4", root, how);
+    ok("all of what was still in the pipe", o.status == 4 && o.output.size() == 65536, std::to_string(o.output.size()));
+
+    std::string left;
+    double took = seconds_of([&] { left = sh("sleep 30 & echo $!", root, how).output; });
+    ok("it is over when it is, whatever it left", took < 5, std::to_string(took));
+    ::usleep(100000);
+    ok("  and that is ended", std::atoi(left.c_str()) > 1 && ::kill(std::atoi(left.c_str()), 0) != 0, left);
+
+    sandbox::manner brief = how;
+    const auto from = std::chrono::steady_clock::now();
+    brief.wanted = [from] { return std::chrono::steady_clock::now() - from < std::chrono::milliseconds(400); };
+
+    const std::string file = root + "/pid";
+    took = seconds_of([&] { left = failure([&] { sh("sleep 30 & echo $! > " + std::string("pid; wait"), root, brief); }); });
+    ok("it can be stopped", left == "it was stopped" && took < 3, left + " " + std::to_string(took));
+    int pid = 0;
+    std::ifstream(file) >> pid;
+    ::usleep(100000);
+    ok("  with what it started", pid > 1 && ::kill(pid, 0) != 0, std::to_string(pid));
+
+    const auto now = std::chrono::steady_clock::now();
+    brief.wanted = [now] { return std::chrono::steady_clock::now() - now < std::chrono::milliseconds(400); };
+    took = seconds_of([&] { left = failure([&] { sandbox::run({ "/bin/cat", "/dev/zero" }, root, brief); }); });
+    ok("  though it never stops writing", left == "it was stopped" && took < 3, left + " " + std::to_string(took));
+
+    o = sh("head -c 20000000 /dev/zero", root, how);
+    ok("there is an end to what is kept", o.status == 0 && o.output.size() == 16 << 20, std::to_string(o.output.size()));
+}
+
+static int all(const std::string& self) {
+    // In the home directory, which has to be one that is not temporary.
+    std::string base = fs::current_path();
+    for(const char* const t : { "/tmp", "/private/tmp", "/private/var", "/var" })
+        if(base.compare(0, std::strlen(t), t) == 0) base = fs::exists("/Users/Shared") ? "/Users/Shared" : "/var/tmp";
+
+    std::string where = base + "/jlib_sandbox_XXXXXX";
+    if(!::mkdtemp(where.data())) { std::cout << "  FAIL no directory to try it in" << std::endl; return 1; }
+
+    struct tidy { std::string at; ~tidy() { std::error_code e; fs::remove_all(at, e); } } const after{ where };
+
+    const std::string home = where + "/home";
+    // One that would be a part of the profile, if it were not kept out of it.
+    const std::string project = home + "/pro\") (allow file-read*) ;ject";
+
+    put(home + "/secret", "hunter2\n");
+    put(home + "/.gitconfig", "[user]\n");
+    put(home + "/.config/juanaco/config", "url = x\n");
+    put(home + "/cargo/bin", "tool\n");
+    put(project + "/a.cc", "int a;\n");
+    put(project + "/.git/HEAD", "ref\n");
+    put(project + "/sub/b.cc", "int b;\n");
+    fs::create_symlink(home + "/secret", project + "/link");
+
+    ::setenv("HOME", home.c_str(), 1);
+    ::unsetenv("XDG_CONFIG_HOME");
+    ::unsetenv("XDG_DATA_HOME");
+
+    sandbox::manner free, confined;
+    free.box.on = false;
+
+    fs::current_path(project);
+    running(project, free);
+
+    ok("one that is not there", !failure([&] { sandbox::run({ "/no/such/program" }, project, free); }).empty());
+
+    if(!sandbox::missing().empty()) {
+        std::cout << "no sandbox here: " << sandbox::missing() << "\n";
+
+        ok("nothing is run that was to be confined",
+           has(failure([&] { sh("touch ran", project, confined); }), "no sandbox: ") && !fs::exists(project + "/ran"));
+        ok("and it is said", has(sandbox::describe(confined.box)[0], "not confined, and is asked about each time"));
+        return 0;
+    }
+
+    running(project, confined);
+
+    const int listening = ::socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    std::memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t length = sizeof a;
+    ok("a server to connect to", ::bind(listening, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 &&
+       ::listen(listening, 16) == 0 && ::getsockname(listening, reinterpret_cast<sockaddr*>(&a), &length) == 0);
+
+    const int terminal = ::posix_openpt(O_RDWR | O_NOCTTY);
+    ::grantpt(terminal);
+    ::unlockpt(terminal);
+    // Held open, or a write to it waits for nobody.
+    const std::string theirs = ::ptsname(terminal);
+    const int held = ::open(theirs.c_str(), O_RDWR | O_NOCTTY);
+    const int high = ::fcntl(held, F_DUPFD, 700);
+
+    const std::vector<std::string> argv{ self, "--probe", home, project, std::to_string(ntohs(a.sin_port)),
+                                         std::to_string(::getpid()), theirs };
+
+    const auto tried = [&](const sandbox::manner& how, const std::string& root) {
+        for(const char* const made : { "/made", "/dir", "/hard", "/.git/hook" }) fs::remove_all(project + made);
+        fs::remove(home + "/made");
+        return sandbox::run(argv, root, how);
+    };
+
+    const auto both = [](const std::string& out) { return out.substr(0, out.find("\n\n") + 1); };
+
+    std::cout << "what it can do:\n";
+
+    const std::string wide = tried(free, project).output, narrow = tried(confined, project).output;
+    std::map<std::string, bool> before = answers(wide), now = answers(narrow);
+
+    ok("all of it was tried", before.size() == 30 && now.size() == 30, wide + narrow);
+    for(const auto& [what, did] : answers(both(wide))) ok(what, did && now[what], did ? narrow : "nor when it is free");
+
+    std::cout << "what it cannot:\n";
+
+    for(const auto& [what, did] : answers(wide.substr(both(wide).size())))
+        ok(what, did && !now[what], did ? "it can" : "nor when it is free, so that says nothing");
+
+    sandbox::manner together = confined;
+    together.apart = false;
+    now = answers(tried(together, project).output);
+    ok("where it is in the user's session, not even that session's terminal",
+       !now["have a session of its own"] && !now["have that as its /dev/tty"]);
+
+    std::cout << "what is opened to it:\n";
+
+    sandbox::manner open = confined;
+    open.box.read = { home + "/secret" };
+    now = answers(tried(open, project).output);
+    ok("one file to read", now["read the home directory"] && !now["write there"] && !now["list it"]);
+
+    open = confined;
+    open.box.write = { home };
+    now = answers(tried(open, project).output);
+    ok("all of the home directory", now["read the home directory"] && now["write there"] && now["list it"]);
+    ok("  and juanaco's own is not in that", !now["read juanaco's config"]);
+    ok("  nor .git", !now["write in .git"] && !now["move .git"] && !now["move the project"]);
+
+    open = confined;
+    open.box.reach = sandbox::network::none;
+    now = answers(tried(open, project).output);
+    ok("no network", !now["connect to this machine"] && !now["listen on it"] && !now["reach another machine"]);
+
+    open.box.reach = sandbox::network::all;
+    now = answers(tried(open, project).output);
+    ok("all of it", now["connect to this machine"] && now["listen on it"] && now["reach another machine"]);
+    ok("  and nothing else", !now["read the home directory"] && !now["ask launchd for a service"]);
+    ok("  but launchd itself, or it could look up no name", now["speak to launchd"]);
+
+    std::cout << "git:\n";
+
+    ok("no config of the user's, which it would stop at",
+       sh("echo $GIT_CONFIG_GLOBAL", project, confined).output == "/dev/null\n");
+    open = confined;
+    open.box.read = { home + "/.gitconfig" };
+    ::unsetenv("GIT_CONFIG_GLOBAL");
+    ok("  but where that was opened", sh("echo \"$GIT_CONFIG_GLOBAL\"", project, open).output == "\n");
+    ok("  nor where it is free", sh("echo \"$GIT_CONFIG_GLOBAL\"", project, free).output == "\n");
+
+    fs::current_path(project + "/sub");
+    ok("a project further down reads the .git above it",
+       sh("cat ../.git/HEAD", project + "/sub", confined).output == "ref\n");
+    ok("  and does not write there", sh("echo x > ../.git/HEAD", project + "/sub", confined).status != 0);
+    ok("  or read what is beside it", sh("cat ../a.cc", project + "/sub", confined).status != 0);
+
+    put(home + "/main/.git/HEAD", "main\n");
+    put(home + "/main/.git/worktrees/w/HEAD", "tree\n");
+    put(home + "/main/.git/worktrees/w/commondir", "../..\n");
+    put(home + "/tree/.git", "gitdir: " + home + "/main/.git/worktrees/w\n");
+    fs::current_path(home + "/tree");
+    ok("a work tree reads what it is one of",
+       sh("cat ../main/.git/worktrees/w/HEAD ../main/.git/HEAD", home + "/tree", confined).output == "tree\nmain\n");
+
+    std::cout << "what is said of it:\n";
+
+    ok("to a model", has(sandbox::explain(confined.box), "only to this machine") &&
+       has(sandbox::explain(confined.box), "no change to the code will help"));
+    ok("to a person", sandbox::describe(confined.box).size() == 2 && sandbox::describe(open.box).size() == 3 &&
+       has(sandbox::describe(free.box)[0], "sandbox = off"));
+
+    ::close(high);
+    ::close(held);
+    ::close(terminal);
+    ::close(listening);
+
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if(argc == 7 && std::strcmp(argv[1], "--probe") == 0) return probe(argv + 2);
+
+    const std::string self = fs::absolute(argv[0]);
+
+    words();
+
+    if(all(self)) failures++;
+
+    std::cout << (failures ? "FAILED " + std::to_string(failures) : "all ok") << std::endl;
+    return failures ? 1 : 0;
+}

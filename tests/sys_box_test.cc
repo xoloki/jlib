@@ -29,6 +29,8 @@
 
 #include <jlib/sys/box.hh>
 
+#include "confined.hh"
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -447,6 +449,13 @@ int main(int argc, char** argv) {
     const std::string first = outcome("echo", "x");
 
     if(has(first, "unavailable: ")) {
+        // Which is what it is to say there, and all that can be tried of it.
+        if(tests::confined()) {
+            std::cout << "SKIP: this is in a sandbox, and macOS has no box inside of one: test it outside"
+                      << std::endl;
+            return 77;
+        }
+
 #if defined(__APPLE__) || defined(__linux__)
         std::cout << "  FAIL there should be one here: " << first << std::endl;
         return 1;

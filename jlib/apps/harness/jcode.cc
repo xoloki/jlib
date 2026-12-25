@@ -826,6 +826,14 @@ std::string from_root(const std::string& root, const std::string& path) {
 std::string refused(const guard& may, rules::act what, const std::string& target,
                     rules::ruling r)
 {
+    // Allowed to run in a sandbox is not allowed to run without one.
+    const bool loose = what == rules::act::run && may.how.box.on && !sandbox::missing().empty();
+
+    if(loose && r.says == rules::answer::allow) {
+        r.says = rules::answer::ask;
+        r.why = "it would not be confined: " + sandbox::missing();
+    }
+
     const std::string doing = std::string(what == rules::act::read ? "reading " :
                                           what == rules::act::edit ? "editing " : "running ") +
                               "\"" + target + "\"";
@@ -842,24 +850,26 @@ std::string refused(const guard& may, rules::act what, const std::string& target
 
     if(leak) {
         r.says = rules::answer::ask;
-        r.why = known.secrets.back() + " was read in this session, and a build could send it anywhere";
+        r.why = known.secrets.back() + " was read in this session" +
+                (!loose && may.how.box.on && may.how.box.reach != sandbox::network::all
+                     ? "" : ", and a build could send it anywhere");
     }
 
     if(r.says == rules::answer::allow) return std::string();
 
     const std::string one = std::string(rules::spell(what)) + " " + target;
 
-    if(!leak && known.granted.count(one)) return std::string();
+    if(!leak && !loose && known.granted.count(one)) return std::string();
 
     if(!may.ask)
         return "error: " + doing + " needs somebody's permission, and there is nobody to ask. "
                "Go on without it.";
 
-    const consent c = may.ask(what, target, r.why, !leak);
+    const consent c = may.ask(what, target, r.why, !leak && !loose);
 
     if(c == consent::yes || c == consent::always) {
         if(leak) known.built = true;
-        else if(c == consent::always) known.granted.insert(one);
+        else if(c == consent::always && !loose) known.granted.insert(one);
 
         if(may.remembered && (leak || c == consent::always)) may.remembered();
 
@@ -1386,21 +1396,27 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                             ") and answer with its output.";
             t.parameters = R"({"type":"object","properties":{}})";
 
-            t.run = [argv, build, cap, may](const std::string&) -> std::string {
+            t.run = [argv, build, cap, may, root](const std::string&) -> std::string {
                 const std::string no = refused(may, rules::act::run, build,
                                                may.gate.judge(rules::act::run, build));
 
                 if(!no.empty()) return no;
 
-                std::string got, err;
-
                 try {
-                    const int status = sys::run(argv, got, err);
+                    // Yes to one that is not confined is yes to that.
+                    sandbox::manner how = may.how;
+
+                    if(!sandbox::missing().empty()) how.box.on = false;
+
+                    const sandbox::outcome o = sandbox::run(argv, root, how);
 
                     // Reported rather than swallowed: a build that failed is
-                    // the answer the model asked for.
-                    return capped("exit " + std::to_string(status) + "\n" +
-                                  got + err, cap);
+                    // the answer the model asked for. And where it ran, or it
+                    // would try to mend what is not broken: at the top, where
+                    // it is not what is cut off.
+                    return capped("exit " + std::to_string(o.status) + "\n" +
+                                  (o.status && how.box.on ? sandbox::explain(how.box) + "\n" : "") +
+                                  o.output, cap);
                 }
                 catch(std::exception& e) {
                     return std::string("error: could not run the build: ") +

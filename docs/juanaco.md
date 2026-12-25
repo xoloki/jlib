@@ -247,6 +247,9 @@ loop = on
 | `timeout` | `--timeout` | 600 |
 | `build` | `--build` | none |
 | `loop` | `--loop`, `--no-loop` | off; `/mode build` |
+| `sandbox` | `--sandbox`, `--no-sandbox` | on, see [below](#where-a-build-runs) |
+| `sandbox-read`, `sandbox-write` | the same | none; a path, once for each |
+| `network` | `--network` | `loopback`; `none` or `all` |
 | `format` | `--format` | `hunks`; `/mode whole` |
 | `rounds` | `--rounds` | none, which is no limit; `/mode rounds` |
 | `price` | `--price` | none; `MODEL IN OUT`, once for each model |
@@ -293,11 +296,11 @@ loop = on
 | edit | asked about; with `yes`, allowed |
 | edit `AGENTS.md`, `CLAUDE.md`, or the file `instructions` names | asked about, `yes` or not |
 | read or edit anything in `.git/`, or juanaco's own config and sessions | denied, whatever else is said |
-| run the build that `build` names | allowed |
+| run the build that `build` names | allowed, where it is confined; asked about each time where it cannot be |
 
 The files you name yourself, on the command line or with `/add`, are yours to send and are not asked about.
 
-**This is not a sandbox.** It decides what juanaco does for a model. A build does whatever the tree tells it to, and with `yes` and `loop` both on a model can write a program and have it run, which no rule here sees. #520 is for that.
+**This is not a sandbox.** It decides what juanaco does for a model. A build does whatever the tree tells it to, and with `yes` and `loop` both on a model can write a program and have it run, which no rule here sees. What bounds that is [where a build runs](#where-a-build-runs).
 
 ### Rules of your own
 
@@ -337,7 +340,7 @@ They are in the file and not flags: `--ask` was taken, and what holds a model ba
 
 ### After a secret has been read
 
-**A build is asked about, whatever was allowed before**, once the model has read something that may be a secret: `run make? .env was read in this session, and a build could send it anywhere`. Two things that are each fine are not when they come in that order. It is asked once, and again when the model has changed a file since, which is something new to run, or has read another secret.
+**A build is asked about, whatever was allowed before**, once the model has read something that may be a secret: `run make? .env was read in this session`. Two things that are each fine are not when they come in that order. It is asked once, and again when the model has changed a file since, which is something new to run, or has read another secret.
 
 A secret counts as read however it came: agreed to, let through by an `allow`, shown by a search that may, or offered by you with `/add`. It is part of the conversation, so it is saved with the session, by name, and comes back with `--resume`; `/new` leaves it behind. This is one question at the moment it is most worth asking, and not a proof: a model could be told the same secret another way.
 
@@ -355,6 +358,43 @@ unattended = on
 ```
 
 It is refused above the sections and there is no flag for it, because there it would be an answer about projects you were not thinking of. jcode does not ask: its `--yes` and `--build` are both on the one command that they are about.
+
+### Where a build runs
+
+**In the operating system's own sandbox** (#520), `harness/sandbox.hh`, on macOS. jcode's does as well.
+
+| | |
+| --- | --- |
+| the project | read and written, but for `.git`, which is only read: a hook in it is a program that git would run later, outside |
+| the temporary directories | read and written |
+| compilers, headers and all else outside of your home directory | read |
+| the rest of your home directory | nothing, not even what is there |
+| this machine | connected to and listened on, for tests that have a server |
+| other machines | not reached, and no name is looked up, which can carry something out by itself |
+| the Keychain, and opening or starting anything outside of the sandbox | refused |
+| the GPU | none: it is reached through the same services |
+
+It has no input, a session of its own and so not your terminal, and what it leaves running is ended with it. Escape ends it at once.
+
+What a project needs beyond that is for its section:
+
+```
+[~/src/rusty]
+build = cargo build
+sandbox-read = ~/.cargo
+sandbox-read = ~/.rustup
+network = all
+```
+
+- **`sandbox-write` can be read as well.** Neither opens juanaco's own config and sessions, or the project's `.git`.
+- **`network = all` leaves a little more open than the network.** No name can be looked up on macOS without speaking to `launchd`, so such a build can do that, and could turn off an agent of yours. It can still not start one. Apple's `curl` knows fewer certificates in there than outside.
+- **git has none of your settings**, because it stops altogether when it may not read `~/.gitconfig`. `sandbox-read = ~/.gitconfig` gives them back.
+- **It is macOS that says no**, and to a program that is "Operation not permitted". So when a build fails, the first line that the model gets says where it ran and what it cannot do there, or it would set about mending code that is not broken.
+- **A build inside of one cannot make another.** macOS does not allow it, so what has a sandbox of its own fails in there. jlib's tests of `sys::box` and of Metal say so and are skipped.
+
+**Where there is no sandbox, a build is asked about every time**, whatever allows it, and `a` is not an answer. That is Linux, so far, and juanaco run in a sandbox itself. `sandbox = off` is how you say that you accept it; then it is not asked about, and the opening notes say so each time.
+
+**What it does not do.** It can read whatever else is outside of your home directory: another disk, say. It does not know the `deny` and `ask` rules, so a build can read a file in the project that the model may not, and can write `AGENTS.md`. And `sandbox-exec`, which it is made with, has been marked as deprecated for years, though macOS itself goes on using it. If it goes, builds are asked about.
 
 ### What is said
 

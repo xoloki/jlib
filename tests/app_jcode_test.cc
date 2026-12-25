@@ -1392,11 +1392,18 @@ static void the_tools_and_their_root() {
     }
 
     // build: absent unless named, and it runs the argv it was given.
+    //
+    // Not confined, or where there is no sandbox somebody would have to be
+    // asked, and that is not what this is about (#520).
+    jcode::guard free;
+
+    free.how.box.on = false;
+
     ok("no build tool unless one was named",
        jcode::toolbox(root).size() == 3);
 
     const std::vector<jcode::tool> with =
-        jcode::toolbox(root, "echo built-ok");
+        jcode::toolbox(root, "echo built-ok", 65536, free);
 
     ok("  and one when it was", with.size() == 4, std::to_string(with.size()));
 
@@ -1415,7 +1422,7 @@ static void the_tools_and_their_root() {
     }
 
     // A build that fails is an answer, not an error.
-    const std::vector<jcode::tool> bad = jcode::toolbox(root, "false");
+    const std::vector<jcode::tool> bad = jcode::toolbox(root, "false", 65536, free);
 
     for(const jcode::tool& t : bad)
         if(t.name == "build")
@@ -1425,7 +1432,7 @@ static void the_tools_and_their_root() {
     // **No shell.**  A command with a shell operator is argv, so the operator
     // is an argument rather than a second command.
     const std::vector<jcode::tool> shell =
-        jcode::toolbox(root, "echo one && echo two");
+        jcode::toolbox(root, "echo one && echo two", 65536, free);
 
     for(const jcode::tool& t : shell)
         if(t.name == "build")
@@ -3253,6 +3260,10 @@ static void rules_held() {
 
     jcode::guard may;
 
+    // What is asked about is the same on every system then; the sandbox has
+    // its own further down.
+    may.how.box.on = false;
+
     may.ask = [&](rules::act what, const std::string& target, const std::string& why, bool l) {
         asked.push_back(std::string(rules::spell(what)) + " " + target + ": " + why);
         lasting = l;
@@ -3607,6 +3618,43 @@ static void rules_held() {
         asked.clear();
 
         ok("  but it is after another", build() && asked.size() == 1);
+
+        // To be confined, which it can be here or not (#520).
+        {
+            fresh();
+            may.how.box.on = true;
+            may.memory->granted.insert("run echo built");
+
+            const bool sandbox = jlib::apps::sandbox::missing().empty();
+
+            ok(sandbox ? "in a sandbox it is not asked about" : "with no sandbox it is, whatever was agreed to",
+               build() && asked.size() == (sandbox ? 0 : 1) && (sandbox || !lasting), std::to_string(asked.size()));
+
+            build();
+
+            ok("  nor the second time, or as well", asked.size() == (sandbox ? 0 : 2), std::to_string(asked.size()));
+
+            const std::string failed = tool("build", "false").run("{}");
+
+            ok("  one that fails says where it ran, if it was there",
+               failed.compare(0, 7, "exit 1\n") == 0 && (failed.find("[This ran in a sandbox: ") == 7) == sandbox,
+               failed);
+
+            asked.clear();
+            tool("read_file").run(R"({"path":".env"})");
+            asked.clear();
+            build();
+
+            once(sandbox ? "run echo built: .env was read in this session"
+                         : "run echo built: .env was read in this session, and a build could send it anywhere");
+
+            may.how.box.on = false;
+
+            fresh();
+            put("id_rsa", "KEY\n");
+            tool("read_file").run(R"({"path":"id_rsa"})");
+            build();
+        }
 
         // Written through the same guard.
         const auto write = [&](const std::string& text) {

@@ -3,7 +3,7 @@
 AM_CPPFLAGS = -I$(top_srcdir) \
 	$(GPGME_CFLAGS) $(GPGERROR_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
-EXTRA_DIST = audio_test.hh certificate.hh mailserver.hh httpserver.hh pty.hh vt.hh \
+EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh httpserver.hh pty.hh vt.hh \
              scripted.hh html5lib wpt css-parsing-tests css-browser image
 
 JSYS_LA   = $(top_builddir)/jlib/sys/libjsys.la
@@ -174,6 +174,7 @@ TESTS = \
 	app_jcode_test \
 	app_markup_test \
 	app_rules_test \
+	app_sandbox_test \
 	app_session_test \
 	app_settings_test \
 	app_jcode_run_test \
@@ -351,7 +352,7 @@ net_same_address_test_LDADD     = $(JNET_LA)
 net_email_multipart_test_SOURCES = net_email_multipart_test.cc
 net_email_multipart_test_LDADD   = $(JNET_LA)
 
-sys_box_test_SOURCES            = sys_box_test.cc
+sys_box_test_SOURCES            = sys_box_test.cc confined.hh
 sys_box_test_LDADD              = $(JSYS_LA)
 
 sys_run_test_SOURCES            = sys_run_test.cc
@@ -550,7 +551,8 @@ util_utf8_test_SOURCES  = util_utf8_test.cc
 # because jcode is an app, and this is the same arrangement jserve.hh has.
 app_jcode_test_SOURCES  = app_jcode_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
                           $(top_srcdir)/jlib/apps/harness/listing.cc \
-                          $(top_srcdir)/jlib/apps/harness/rules.cc
+                          $(top_srcdir)/jlib/apps/harness/rules.cc \
+                          $(top_srcdir)/jlib/apps/harness/sandbox.cc
 app_jcode_test_CPPFLAGS = $(AM_CPPFLAGS)
 # jcode::parse reads tool calls out of a reply now (#316), so it needs
 # ai::openai and therefore libjai.
@@ -564,6 +566,11 @@ app_markup_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_rules_test_SOURCES  = app_rules_test.cc $(top_srcdir)/jlib/apps/harness/rules.cc
 app_rules_test_CPPFLAGS = $(AM_CPPFLAGS)
 
+# What a build can get at (#520), tried by a program that is run both ways.
+app_sandbox_test_SOURCES  = app_sandbox_test.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc \
+                            $(top_srcdir)/jlib/apps/harness/rules.cc
+app_sandbox_test_CPPFLAGS = $(AM_CPPFLAGS)
+
 # Where juanaco keeps its sessions (#503).  A turn is stored as ai::openai
 # writes one, so it needs libjai.
 app_session_test_SOURCES  = app_session_test.cc $(top_srcdir)/jlib/apps/harness/session.cc
@@ -572,7 +579,8 @@ app_session_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # What a setting may be, and what a request carries because of it (#511, #521).
 app_settings_test_SOURCES  = app_settings_test.cc $(top_srcdir)/jlib/apps/harness/settings.cc \
-                             $(top_srcdir)/jlib/apps/harness/rules.cc
+                             $(top_srcdir)/jlib/apps/harness/rules.cc \
+                             $(top_srcdir)/jlib/apps/harness/sandbox.cc
 app_settings_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_settings_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
@@ -612,10 +620,10 @@ ai_engine_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
 ai_gguf_test_SOURCES  = ai_gguf_test.cc  kquant_values.hh
 ai_gguf_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
-ai_transformer_test_SOURCES  = ai_transformer_test.cc
+ai_transformer_test_SOURCES  = ai_transformer_test.cc confined.hh
 ai_transformer_test_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
 ai_transformer_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
 
-ai_backend_test_SOURCES  = ai_backend_test.cc
+ai_backend_test_SOURCES  = ai_backend_test.cc confined.hh
 ai_backend_test_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
 ai_backend_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)

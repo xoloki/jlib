@@ -74,6 +74,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     // tool is registered only when a command was named (see jcode::toolbox),
     // so the two have to agree here rather than in the builder.
     j.build = s.build ? o.build : std::string();
+    j.box = o.box;
 
     j.context = o.context;
     j.tokens = o.tokens;
@@ -155,6 +156,10 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     jcode::guard may;
 
     may.gate = j.gate;
+    may.how.box = j.box;
+
+    // Escape ends a build, and all that it started, and does not wait for it.
+    may.how.wanted = [&r]() { return r.wanted(); };
 
     *may.memory = j.memory;
 

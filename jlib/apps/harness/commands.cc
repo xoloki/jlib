@@ -563,6 +563,9 @@ bool command(const std::string& line, state& s, transcript& t,
 
         for(const std::string& l : gate_of(o).describe()) t.add(kind::note, "  " + l);
 
+        if(!o.build.empty())
+            for(const std::string& l : sandbox::describe(o.box)) t.add(kind::note, "  " + l);
+
         for(const std::string& g : s.memory.granted)
             t.add(kind::note, "  agreed to until /new: " + g);
 

@@ -261,9 +261,16 @@ const ruling& stricter(const ruling& a, const ruling& b) {
     return int(b.says) > int(a.says) || (b.says == a.says && a.why.empty()) ? b : a;
 }
 
-gate::gate() {
-    add_private(m_private, "XDG_CONFIG_HOME", "/.config");
-    add_private(m_private, "XDG_DATA_HOME", "/.local/share");
+std::vector<std::string> own_directories() {
+    std::vector<std::string> all;
+
+    add_private(all, "XDG_CONFIG_HOME", "/.config");
+    add_private(all, "XDG_DATA_HOME", "/.local/share");
+
+    return all;
+}
+
+gate::gate() : m_private(own_directories()) {
 
     // Not `id_*`, which is half of anybody's id_map.cc.
     for(const char* const secret : { ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx",

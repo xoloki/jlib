@@ -2453,7 +2453,7 @@ int main() {
 
             sc.content = "a.cc\n```\nb\n```\n\ndocs/x.md\n```\nnew\n```\n";
 
-            std::unique_ptr<tests::pty> p = start({ "--build", "echo building", "--loop" });
+            std::unique_ptr<tests::pty> p = start({ "--no-sandbox", "--build", "echo building", "--loop" });
 
             const std::string q = asks(*p, "change them");
 
@@ -2606,9 +2606,136 @@ int main() {
             quit(*p);
         }
 
+        // **What was agreed to is a build that is confined** (#520). In a
+        // sandbox itself juanaco has none to offer, which is how the other
+        // half is tried on macOS; elsewhere there is none to begin with.
+        {
+            const std::string confiner = "/usr/bin/sandbox-exec";
+            const bool sandbox = std::system((confiner + " -p '(version 1)(allow default)' /usr/bin/true "
+                                              "2>/dev/null").c_str()) == 0;
+
+            ::mkdir((tr.path + "/.git").c_str(), 0700);
+            tr.put(".git/HEAD", "ref\n");
+
+            ok("there is a .git to keep it from", tr.get(".git/HEAD") == "ref\n");
+
+            tr.put("build.sh", "echo $$ > " + tr.path + "/pid\n"
+                               "echo x > " + tr.path + "/built\n"
+                               "echo x > " + tr.path + "/.git/hook || exit 1\n"
+                               "test ! -e " + tr.path + "/slow || sleep 60\n");
+
+            const std::vector<std::string> flags = { "--build", "sh " + tr.path + "/build.sh", "--loop" };
+
+            sc.calls = { { "c1", "build", "{}" } };
+            sc.calls_each_prompt = true;
+            sc.content = "Done.";
+
+            if(sandbox) {
+                std::unique_ptr<tests::pty> p = start(flags);
+
+                ok("a build that is confined is not asked about, nor said to be",
+                   !shown(*p).shows("not confined") && asks(*p, "build it").empty() &&
+                       tr.get("built") == "x\n" && tr.get(".git/hook").empty(), shown(*p).dump());
+
+                ok("  the model is told where it ran, when it failed",
+                   sc.last_body.find("exit 1") != std::string::npos &&
+                       sc.last_body.find("[This ran in a sandbox: ") != std::string::npos,
+                   sc.last_body.substr(0, 300));
+
+                ok("/rules says that it is", says(*p, "/rules", "a build is confined: "), shown(*p).dump());
+
+                quit(*p);
+
+                std::vector<std::string> open = flags;
+
+                open.insert(open.end(), { "--network", "none", "--sandbox-read", "/opt/thing" });
+
+                p = start(open);
+
+                ok("  and what is opened to it", says(*p, "/rules", "it may read /opt/thing") &&
+                   shown(*p).shows("has no network"), shown(*p).dump());
+
+                quit(*p);
+            }
+
+            {
+                std::vector<std::string> argv = flags;
+
+                argv.insert(argv.begin(), { prog, "--url", url, "--root", tr.path, "--instructions", "" });
+
+                // One that denies nothing does not count as one.
+                if(sandbox) argv.insert(argv.begin(), { confiner, "-p", "(version 1)(allow default)"
+                                                                        "(deny file-read* (literal \"/none\"))" });
+
+                std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+                until(*p, [](const tests::vt& v) { return v.shows("juanaco.  /help"); }, 10.0);
+
+                ok("with no sandbox to be had it says so at the start", shown(*p).shows("a build is not confined, and"),
+                   shown(*p).dump());
+
+                tr.put("built", "");
+
+                std::string q = asks(*p, "build it");
+
+                ok("  and asks, though it is the build that was named",
+                   q.find("? run sh ") == 0 && q.find("it would not be confined: ") != std::string::npos &&
+                       q.find("[a]") == std::string::npos && tr.get("built").empty(), q + shown(*p).dump());
+
+                p->send("y");
+                next(*p, q, sc.requests + 1);
+
+                ok("  yes runs it", tr.get("built") == "x\n", shown(*p).dump());
+
+                ok("  and the next one is asked about again", asks(*p, "again").find("? run sh ") == 0,
+                   shown(*p).dump());
+
+                answer(*p, "n");
+                quit(*p);
+            }
+
+            {
+                std::vector<std::string> free = flags;
+
+                free.push_back("--no-sandbox");
+
+                std::remove((tr.path + "/.git/hook").c_str());
+
+                std::unique_ptr<tests::pty> p = start(free);
+
+                ok("with --no-sandbox it is said, and not asked about", shown(*p).shows("sandbox = off") &&
+                   asks(*p, "build it").empty() && tr.get(".git/hook") == "x\n", shown(*p).dump());
+
+                // It has started when there is a pid.
+                tr.put("slow", "x\n");
+                std::remove((tr.path + "/pid").c_str());
+
+                p->send("and wait\r");
+
+                until(*p, [&](const tests::vt&) { return !tr.get("pid").empty(); }, 10.0);
+
+                const int pid = std::atoi(tr.get("pid").c_str());
+
+                p->send("\x1b");
+
+                until(*p, [&](const tests::vt&) { return pid > 1 && ::kill(pid, 0) != 0; }, 10.0);
+
+                ok("Escape ends a build, and does not wait for it", pid > 1 && ::kill(pid, 0) != 0 &&
+                   (until(*p, [](const tests::vt& v) { return v.shows("cancelled --"); }, 10.0),
+                    shown(*p).shows("cancelled --")), std::to_string(pid) + shown(*p).dump());
+
+                quit(*p);
+            }
+
+            std::remove((tr.path + "/slow").c_str());
+
+            sc.calls.clear();
+            sc.calls_each_prompt = false;
+        }
+
         {
             // Read, and then built, in one prompt.
-            std::unique_ptr<tests::pty> p = start({ "--build", "echo building", "--loop" });
+            std::unique_ptr<tests::pty> p = start({ "--no-sandbox", "--build", "echo building", "--loop" });
 
             sc.calls = { { "c1", "read_file", R"({"path":".env"})" }, { "c2", "build", "{}" } };
             sc.calls_each_prompt = true;
@@ -2648,7 +2775,7 @@ int main() {
             // Back again, it has still read it, and nothing is agreed to.
             sc.calls = { { "c1", "build", "{}" } };
 
-            p = start({ "--build", "echo building", "--loop", "--resume" });
+            p = start({ "--no-sandbox", "--build", "echo building", "--loop", "--resume" });
 
             ok("a resumed session has still read it",
                asks(*p, "build it").find("? run echo building? .env was read") == 0, shown(*p).dump());
@@ -2664,7 +2791,7 @@ int main() {
 
             quit(*p);
 
-            p = start({ "--build", "echo building", "--loop", ".env" });
+            p = start({ "--no-sandbox", "--build", "echo building", "--loop", ".env" });
 
             ok("one that you offer it is read as well",
                asks(*p, "build it").find("? run echo building? .env was read") == 0, shown(*p).dump());
@@ -2677,7 +2804,7 @@ int main() {
         }
 
         {
-            const std::vector<std::string> both = { "--yes", "--build", "echo building", "--loop" };
+            const std::vector<std::string> both = { "--yes", "--no-sandbox", "--build", "echo building", "--loop" };
             const std::string QUESTION = "? with --yes and the build on, a model can write code and run it";
 
             writes("a.cc", "one");
@@ -2736,7 +2863,7 @@ int main() {
             // Turned on later.
             writes("a.cc", "five");
 
-            p = start({ "--yes", "--build", "echo building" });
+            p = start({ "--yes", "--no-sandbox", "--build", "echo building" });
 
             ok("with the build off there is nothing to ask", asks(*p, "go").empty(), shown(*p).dump());
 
@@ -4527,7 +4654,7 @@ int main() {
         // counts as success and the attempts end whether or not Escape
         // stopped the worker -- so the request count below could not fail.
         tests::pty p({ prog, "--url", url, "--root", tr.path,
-                       "--build", "false", "a.cc", "b.cc" }, ROWS, COLS);
+                       "--no-sandbox", "--build", "false", "a.cc", "b.cc" }, ROWS, COLS);
 
         until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
 

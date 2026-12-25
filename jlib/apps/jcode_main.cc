@@ -65,6 +65,7 @@ namespace oa = jlib::ai::openai;
 namespace http = jlib::net::http;
 namespace jcode = jlib::apps::jcode;
 namespace rules = jlib::apps::rules;
+namespace sandbox = jlib::apps::sandbox;
 namespace util = jlib::util;
 
 namespace {
@@ -156,6 +157,9 @@ struct options {
 
     bool dry_run = false;
     bool yes = false;
+
+    /** Where the build runs, and what is open to it there (#520). */
+    sandbox::settings box;
 };
 
 void usage(std::ostream& o, const char* me) {
@@ -183,6 +187,12 @@ void usage(std::ostream& o, const char* me) {
       << "                  spaces and run without a shell; also run\n"
       << "                  after writing, to say whether it still\n"
       << "                  builds; without this it cannot run anything\n"
+      << "  --no-sandbox    let the build do anything that you can; without\n"
+      << "                  it the build runs confined, or is asked about\n"
+      << "                  each time where there is no sandbox\n"
+      << "  --sandbox-read PATH, --sandbox-write PATH\n"
+      << "                  open this to it as well as the project\n"
+      << "  --network N     none, loopback (default) or all, for the build\n"
       << "  --attempts N    how many times to write, build and try\n"
       << "                  again on what the build said (default 3;\n"
       << "                  needs --build, and never reverts)\n"
@@ -229,6 +239,23 @@ bool parse_args(int argc, char** argv, options& o, std::string& request,
             }
         }
         else if(a == "--build" && has_next) o.build = argv[++i];
+        else if(a == "--sandbox") o.box.on = true;
+        else if(a == "--no-sandbox") o.box.on = false;
+        else if((a == "--sandbox-read" || a == "--sandbox-write" || a == "--network") && has_next) {
+            std::string path;
+
+            const std::string value = argv[++i];
+            const std::string why = a == "--network" ? sandbox::parse_network(value, o.box.reach)
+                                                     : sandbox::parse_path(value, path);
+
+            if(!why.empty()) {
+                std::cerr << "jcode: " << a << " " << why << "\n";
+
+                return false;
+            }
+
+            if(a != "--network") (a == "--sandbox-read" ? o.box.read : o.box.write).push_back(path);
+        }
         else if(a == "--attempts" && has_next) {
             o.attempts = unsigned(std::atoi(argv[++i]));
 
@@ -323,6 +350,10 @@ int main(int argc, char** argv) {
 
     may.gate.allow_edits(o.yes);
     may.gate.name_build(o.build);
+
+    // In the session of its terminal, for Ctrl-C to end the both of them.
+    may.how.box = o.box;
+    may.how.apart = false;
 
     may.ask = [](rules::act what, const std::string& target, const std::string& why, bool) {
         return confirm(std::string("jcode: ") + rules::spell(what) + " " + target + "?" +

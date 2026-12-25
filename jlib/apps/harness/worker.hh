@@ -147,6 +147,7 @@ struct job {
     std::string model;
     std::string root;
     std::string build;      ///< empty when /mode build is off, or none given
+    sandbox::settings box;  ///< where it runs (#520)
 
     std::string instructions;       ///< see options::instructions
     bool instructions_named = false;

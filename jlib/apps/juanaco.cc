@@ -248,7 +248,9 @@ void absorb(const event& e, state& s, transcript& t) {
  * edit is not asked about, and neither is the build.
  */
 bool can_run_its_own(const options& o, const state& s) {
+    // Where there is no sandbox to be had it is asked about in any case.
     return o.yes && s.build && !o.build.empty() &&
+           (!o.box.on || jlib::apps::sandbox::missing().empty()) &&
            gate_of(o).judge(jlib::apps::rules::act::run, o.build).says ==
                jlib::apps::rules::answer::allow;
 }
@@ -279,6 +281,14 @@ void usage(std::ostream& o, const char* me) {
       << "                  whitespace; no shell is involved\n"
       << "  --loop          run it between attempts (/mode build on);\n"
       << "                  --no-loop does not\n"
+      << "  --no-sandbox    let the build do anything that you can; without it\n"
+      << "                  it runs confined, or is asked about each time where\n"
+      << "                  there is no sandbox; --sandbox confines it\n"
+      << "  --sandbox-read PATH, --sandbox-write PATH\n"
+      << "                  open this to it as well; as often as there are\n"
+      << "                  paths. It has the project and the temporary\n"
+      << "                  directories, and of your home directory no more\n"
+      << "  --network N     none, loopback (default) or all, for the build\n"
       << "  --format F      whole or hunks (default hunks)\n"
       << "  --rounds N      tool-call rounds a prompt may use, or none, which\n"
       << "                  is the default\n"
@@ -338,7 +348,8 @@ int main(int argc, char** argv) {
 
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
-        "rounds", "attempts", "instructions", "key-command", "header", "price", 0
+        "rounds", "attempts", "instructions", "key-command", "header", "price",
+        "sandbox-read", "sandbox-write", "network", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a
@@ -348,6 +359,7 @@ int main(int argc, char** argv) {
         { "--stream", "stream", "on" }, { "--no-stream", "stream", "off" },
         { "--loop", "loop", "on" },     { "--no-loop", "loop", "off" },
         { "--color", "color", "on" },   { "--no-color", "color", "off" },
+        { "--sandbox", "sandbox", "on" }, { "--no-sandbox", "sandbox", "off" },
         { "--mouse", "mouse", "on" },   { "--no-mouse", "mouse", "off" },
         { 0, 0, 0 }
     };
@@ -594,6 +606,10 @@ int main(int argc, char** argv) {
     if(!o.yes)
         t.add(kind::note, "every write is asked about first; --yes skips the "
                           "asking");
+
+    // Only when it is not as one would expect; /rules has it either way.
+    if(!o.build.empty() && (!o.box.on || !jlib::apps::sandbox::missing().empty()))
+        for(const std::string& l : jlib::apps::sandbox::describe(o.box)) t.add(kind::note, l);
 
     if(!store) t.add(kind::note, "this session will not be saved: " + no_store);
 

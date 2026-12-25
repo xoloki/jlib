@@ -36,7 +36,7 @@
  * ## It is not a sandbox
  *
  * It decides what jcode does for a model. A build is allowed or not, and what
- * the build then does is not seen from here: that is #520.
+ * the build then does is not seen from here: that is sandbox.hh (#520).
  */
 
 #include <set>
@@ -191,6 +191,9 @@ private:
     bool m_edits = false;
     std::string m_build;
 };
+
+/** Where juanaco keeps its config and its sessions, each by every name it has. */
+std::vector<std::string> own_directories();
 
 /** The one of the two that lets less through. */
 const ruling& stricter(const ruling& a, const ruling& b);
