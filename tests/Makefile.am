@@ -4,7 +4,7 @@ AM_CPPFLAGS = -I$(top_srcdir) \
 	$(GPGME_CFLAGS) $(GPGERROR_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
 EXTRA_DIST = audio_test.hh certificate.hh mailserver.hh httpserver.hh pty.hh vt.hh \
-             scripted.hh html5lib wpt css-parsing-tests css-browser
+             scripted.hh html5lib wpt css-parsing-tests css-browser image
 
 JSYS_LA   = $(top_builddir)/jlib/sys/libjsys.la
 JUTIL_LA  = $(top_builddir)/jlib/util/libjutil.la
@@ -162,6 +162,7 @@ TESTS = \
 	util_css_test \
 	util_page_test \
 	util_encoding_test \
+	util_image_test \
 	util_json_test \
 	util_http_test \
 	util_http_async_test \
@@ -478,6 +479,9 @@ app_browse_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENS
 
 app_jynx_run_test_SOURCES = app_jynx_run_test.cc httpserver.hh pty.hh
 app_jynx_run_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+util_image_test_SOURCES = util_image_test.cc
+util_image_test_LDADD   = $(JUTIL_LA) $(OPENSSL_LIBS)
 
 util_encoding_test_SOURCES = util_encoding_test.cc
 util_encoding_test_LDADD   = $(JUTIL_LA)
