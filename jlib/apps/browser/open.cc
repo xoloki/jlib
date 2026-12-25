@@ -68,11 +68,8 @@ std::string file_of(const std::string& url) {
                                            : url.find_first_of("?#") - 7));
 }
 
-net::web::page open(const std::string& url, const net::web::options& o) {
-    const std::string path = file_of(url);
-
-    if(path.empty()) return net::web::read(url, o);
-
+/** All that is in a file. */
+static std::string slurp(const std::string& path) {
     struct stat st;
 
     // Asked again: a link in one file may be to what is not one.
@@ -82,7 +79,24 @@ net::web::page open(const std::string& url, const net::web::options& o) {
 
     if(!in) throw net::web::error("cannot read " + path);
 
-    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+}
+
+net::web::file picture(const std::string& url, const net::web::page& from, const net::web::options& o) {
+    const std::string path = file_of(url);
+
+    if(path.empty()) return net::web::picture(url, from, o);
+    if(file_of(from.url).empty()) throw net::web::error("that is a file on this machine, and the page is not");
+
+    return { url, "", slurp(path) };
+}
+
+net::web::page open(const std::string& url, const net::web::options& o) {
+    const std::string path = file_of(url);
+
+    if(path.empty()) return net::web::read(url, o);
+
+    const std::string bytes = slurp(path);
 
     return net::web::read(bytes, "", url, o);
 }

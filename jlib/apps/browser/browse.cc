@@ -19,10 +19,12 @@
 
 #include <jlib/apps/browser/browse.hh>
 #include <jlib/apps/browser/open.hh>
+#include <jlib/apps/browser/pictures.hh>
 #include <jlib/apps/browser/reader.hh>
 #include <jlib/apps/browser/screen.hh>
 #include <jlib/apps/harness/input.hh>
 
+#include <jlib/net/cookies.hh>
 #include <jlib/util/URL.hh>
 
 #include <algorithm>
@@ -63,6 +65,7 @@ const char* const HELP =
     "  Enter            follow the link, or open the menu; so does a click\n"
     "                   In a form: type into it, tick it, choose from it, press it\n"
     "  z                open all the menus, or close them\n"
+    "  i                show the picture that is chosen, or in the link that is\n"
     "\n"
     "Going places\n"
     "  o                a new address            e              change this one\n"
@@ -94,6 +97,11 @@ struct errand {
     std::string url;
     std::shared_ptr<const std::string> body;    ///< of a form, to be sent there
 
+    /** Which picture this is for, of what page, or none. */
+    int picture = -1;
+    std::shared_ptr<reader> view;
+    util::image::picture pixels;
+
     /** To end it with, if nobody wants it any more. */
     const std::shared_ptr<sys::cutoff> cut = std::make_shared<sys::cutoff>();
 
@@ -105,7 +113,7 @@ struct errand {
 
 /** An error without the names of what it came through on its way here. */
 std::string plainly(std::string s) {
-    for(const std::string& layer : { "web error: ", "http error: ", "socket exception: " })
+    for(const std::string& layer : { "web error: ", "image error: ", "http error: ", "socket exception: " })
         if(s.compare(0, layer.size(), layer) == 0) s.erase(0, layer.size());
 
     return s;
@@ -135,6 +143,52 @@ std::shared_ptr<errand> send(const std::string& url, const web::options& o,
                 std::lock_guard<std::mutex> hold(e->lock);
 
                 e->page = std::move(p);
+                e->error = std::move(error);
+                e->done = true;
+            }
+
+            g_running--;
+        }).detach();
+    }
+    catch(std::exception& x) {
+        g_running--;
+        e->error = x.what();
+        e->done = true;
+    }
+
+    return e;
+}
+
+/** As send(), of a picture in a page. */
+std::shared_ptr<errand> send_for(int which, std::shared_ptr<const web::page> page, std::shared_ptr<reader> view,
+                                 const web::options& o, const elsewhere& decoder)
+{
+    auto e = std::make_shared<errand>();
+
+    e->url = page->content.pictures[std::size_t(which)].url;
+    e->picture = which;
+    e->view = std::move(view);
+
+    g_running++;
+
+    web::options mine = o;
+    mine.cut = e->cut;
+
+    try {
+        std::thread([e, page, o = std::move(mine), decoder] {
+            util::image::picture p;
+            std::string error;
+
+            try {
+                // Larger than any window here, and small to be sent back.
+                p = decode(browser::picture(e->url, *page, o).bytes, 400, 300, decoder, e->cut.get());
+            }
+            catch(std::exception& x) { error = plainly(x.what()); }
+
+            {
+                std::lock_guard<std::mutex> hold(e->lock);
+
+                e->pixels = std::move(p);
                 e->error = std::move(error);
                 e->done = true;
             }
@@ -195,7 +249,10 @@ std::string fragment(const std::string& url) {
 
 class browser {
 public:
-    browser(const web::options& o, bool colour, bool mouse) : m_o(o), m_screen(colour, mouse) {
+    browser(const web::options& o, const elsewhere& pictures, bool colour, bool mouse)
+        : m_o(o), m_pictures(pictures), m_screen(colour, mouse)
+    {
+        m_o.pictures = true;
         m_o.sheets = std::make_shared<web::shelf>();
     }
 
@@ -212,7 +269,7 @@ private:
         bool sent = false;          ///< it is the answer to a form, and not to be asked for again
     };
 
-    enum class want { go, again, back };
+    enum class want { go, again, back, picture };
     enum class ask { nothing, address, words, text, choice };
 
     visit made(const std::string& url, web::page p);
@@ -227,6 +284,9 @@ private:
     void to(std::size_t which);
     void follow();
     void anyway();
+
+    void look_at(int picture);
+    std::string about_picture(int picture, bool in_link);
 
     void use(int field);
     void submit(int form, int pressed);
@@ -249,6 +309,7 @@ private:
     reader& view() { return *m_visits[m_at].view; }
 
     web::options m_o;
+    const elsewhere m_pictures;
     screen m_screen;
     screen::view m_view;
 
@@ -357,6 +418,13 @@ void browser::arrived() {
     std::shared_ptr<errand> e;
     e.swap(m_errand);
 
+    if(e->picture >= 0) {
+        if(!e->error.empty()) say("No picture: " + e->error, true);
+        else e->view->open_picture(e->picture, std::move(e->pixels));
+
+        return;
+    }
+
     const std::string name = fragment(e->url);
 
     if(!e->error.empty()) {
@@ -386,6 +454,9 @@ void browser::arrived() {
         const std::string at = fragment(m_visits[m_at].url);
 
         if(!at.empty() && !refused) view().go_to(at);
+
+        // A page that is nothing but a picture is there for that.
+        if(p.type.compare(0, 6, "image/") == 0) view().next();
     }
     else {
         const reader::place at = m_which == m_at && m_visits[m_at].view ? view().where() : m_visits[m_which].at;
@@ -578,9 +649,42 @@ void browser::chose(const std::string&) {
     view().fill(m_filling, f);
 }
 
+std::string browser::about_picture(int which, bool in_link) {
+    if(view().is_open(which)) return in_link ? "i closes the picture" : "Enter closes the picture";
+
+    const visit& v = m_visits[m_at];
+    const std::string& url = v.page->content.pictures.at(std::size_t(which)).url;
+
+    // Whose it is, before it is asked for: they are told of whoever does.
+    const auto site = [](const std::string& u) {
+        const std::string h = host_of(u);
+        return net::cookies::site(h.substr(0, h.rfind(':')));
+    };
+
+    const bool theirs = site(url) != site(v.url);
+
+    return std::string(in_link ? "i" : "Enter") + " shows the picture, from " + host_of(url) + (theirs ? ", ANOTHER SITE" : "");
+}
+
+/** Have a picture shown, or put away if it is. */
+void browser::look_at(int which) {
+    if(view().is_open(which)) return view().close_picture(which);
+
+    if(!m_pictures) return say("There is no way to decode a picture safely here, so jynx does not", true);
+
+    const visit& v = m_visits[m_at];
+
+    drop();
+    m_errand = send_for(which, v.page, v.view, m_o, m_pictures);
+    m_want = want::picture;
+    m_since = std::chrono::steady_clock::now();
+    m_waited = -1;
+}
+
 void browser::follow() {
     if(view().unfold()) return;
     if(view().field() >= 0) return use(view().field());
+    if(view().link().empty() && view().picture() >= 0) return look_at(view().picture());
 
     const std::string to = view().link();
 
@@ -791,6 +895,11 @@ void browser::key(int c) {
     case terminal::BACK_TAB: if(!view().previous()) say("No links before this"); break;
     case '\r': case '\n': case terminal::ENTER: follow(); break;
     case 'z': view().unfold_all(); break;
+
+    case 'i':
+        if(view().picture() >= 0) look_at(view().picture());
+        else say("No picture is chosen: Tab goes to the next");
+        break;
     case 'a': anyway(); break;
 
     case 'c': open_contents(); break;
@@ -877,7 +986,10 @@ void browser::draw() {
     if(m_errand) m_view.says = host_of(m_errand->url) + "... " + std::to_string(std::max(0L, m_waited)) + "s   Escape stops";
     else if(!m_says.empty()) { m_view.says = m_says; m_view.warns = m_warns; }
     else if(view().field() >= 0) m_view.says = about_field(view().field());
-    else if(!view().link().empty()) m_view.says = view().link();
+    else if(!view().link().empty())
+        // Whose the picture is comes first, since the end is what is cut off.
+        m_view.says = (view().picture() >= 0 ? about_picture(view().picture(), true) + "   " : "") + view().link();
+    else if(view().picture() >= 0) m_view.says = about_picture(view().picture(), false);
     else m_view.says = v.url == HELP_URL ? "Left goes back" : ours(v.url) ? "o goes somewhere, q leaves" : v.url;
 
     const std::size_t rows = view().rows(), below = view().below();
@@ -994,7 +1106,7 @@ int browse(const start& from, const web::options& o, bool colour, bool mouse) {
     int status;
 
     {
-        browser b(o, colour, mouse);
+        browser b(o, from.pictures, colour, mouse);
         status = b.run(from);
     }
 

@@ -49,6 +49,7 @@
 #include <jlib/apps/browser/browse.hh>
 #include <jlib/apps/browser/open.hh>
 #include <jlib/net/web.hh>
+#include <jlib/sys/box.hh>
 #include <jlib/util/page.hh>
 #include <jlib/util/utf8.hh>
 
@@ -57,6 +58,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -67,6 +69,7 @@
 namespace browser = jlib::apps::browser;
 namespace css = jlib::util::css;
 namespace page = jlib::util::page;
+namespace sys = jlib::sys;
 namespace web = jlib::net::web;
 
 namespace {
@@ -224,8 +227,31 @@ bool coloured(const options& o) {
 }
 
 #ifdef JYNX_TUI
+/** The one thing that is done in a box. */
+const char* const DECODE = "picture";
+
 int steer(const options& o) {
     browser::start from;
+
+    sys::box::limits most;
+
+    // A JPEG of as many pixels as one may have, 120 million, wants some 1.6 GB
+    // on the way, and what comes back is no larger than a window.
+    most.memory = std::size_t(2048) << 20;
+    most.output = std::size_t(1) << 20;
+    most.time = std::chrono::seconds(20);
+
+    bool boxes = true;
+
+    // Asked before any picture is: where there is no box none is to be fetched,
+    // since it could not be shown. Whatever is made of nothing, it was in one.
+    try { sys::box::run(DECODE, "", most); }
+    catch(const sys::box::unavailable&) { boxes = false; }
+    catch(const sys::box::error&) {}
+
+    if(boxes) from.pictures = [most](const std::string& asked, sys::cutoff* cut) {
+        return sys::box::run(DECODE, asked, most, cut);
+    };
 
     if(o.what == "-") {
         from.url = "stdin:";
@@ -306,6 +332,11 @@ void draw(const std::vector<page::line>& all, const page::content& c, std::ostre
 }
 
 int main(int argc, char** argv) {
+#ifdef JYNX_TUI
+    // First of all: in a box this is where it goes another way.
+    sys::box::serve(argc, argv, { { DECODE, [](const std::string& asked) { return browser::decoded(asked); } } });
+#endif
+
     options o;
 
     o.web.jar = std::make_shared<jlib::net::cookies>();

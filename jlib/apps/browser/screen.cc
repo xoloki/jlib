@@ -22,7 +22,9 @@
 #include <jlib/util/utf8.hh>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 // Last: see harness/terminal.cc.
 #include <ncurses.h>
@@ -123,6 +125,13 @@ screen::screen(bool colour, bool mouse) : terminal(mouse, true) {
         init_pair(note_tone, COLORS >= 256 ? 245 : bright ? 8 : COLOR_YELLOW, -1);
 
         m_colour = true;
+
+        // Terminals say that they have all of them, if they do, in a place of
+        // its own: what terminfo has to say ends at 256.
+        const char* const all = std::getenv("COLORTERM");
+
+        m_shades = all && (std::strstr(all, "truecolor") || std::strstr(all, "24bit")) ? shades::all
+            : COLORS >= 256 ? shades::many : shades::few;
     }
 
     layout();
@@ -134,8 +143,94 @@ void screen::layout() {
     if(m_cols < 1) m_cols = 1;
     if(m_rows < 1) m_rows = 1;
 
+    // All of it again, whatever was written over.
+    m_painted.clear();
+    clearok(stdscr, TRUE);
+
     erase();
     refresh();
+}
+
+/** Something to write before a letter for it to be of a colour, or on one. */
+std::string screen::colour(const std::uint8_t* c, bool behind) const {
+    const std::string which = behind ? "48;" : "38;";
+
+    if(m_shades == shades::all) return which + "2;" + std::to_string(c[0]) + ";" + std::to_string(c[1]) + ";" + std::to_string(c[2]);
+
+    // The 256: six of each, or 24 greys, whichever is nearer.
+    static const int STEPS[6] = { 0, 95, 135, 175, 215, 255 };
+
+    int six[3], off = 0;
+
+    for(int k = 0; k < 3; k++) {
+        six[k] = 0;
+        for(int i = 1; i < 6; i++) if(std::abs(STEPS[i] - c[k]) < std::abs(STEPS[six[k]] - c[k])) six[k] = i;
+        off += (STEPS[six[k]] - c[k]) * (STEPS[six[k]] - c[k]);
+    }
+
+    const int grey = std::max(0, std::min(23, ((c[0] + c[1] + c[2]) / 3 - 3) / 10)), level = 8 + 10 * grey;
+    int grey_off = 0;
+
+    for(int k = 0; k < 3; k++) grey_off += (level - c[k]) * (level - c[k]);
+
+    return which + "5;" + std::to_string(grey_off < off ? 232 + grey : 16 + 36 * six[0] + 6 * six[1] + six[2]);
+}
+
+std::string screen::strip_of(const reader& r, const view& v, std::size_t row) const {
+    std::string out;
+
+    if((v.contents && !beside()) || r.top() + row >= r.rows()) return out;
+
+    for(const reader::strip& s : r.strips(r.top() + row)) {
+        const util::image::picture& p = *s.of;
+
+        std::size_t column = std::size_t(left(v.contents)) + s.column;
+        std::string before;
+
+        out += "\033[" + std::to_string(row + 3) + ";" + std::to_string(column + 1) + "H";
+
+        for(std::size_t x = 0; x < p.width && column + 1 < std::size_t(m_cols); x++, column++) {
+            static const std::uint8_t NOTHING[4] = {};
+
+            const std::uint8_t* const top = &p.rgba[(s.row * 2 * p.width + x) * 4];
+            const std::uint8_t* const bottom = s.row * 2 + 1 < p.height ? top + p.width * 4 : NOTHING;
+
+            const bool a = top[3] >= 128, b = bottom[3] >= 128;
+
+            if(m_shades == shades::none || m_shades == shades::few) {
+                // By how much light there is in it, as it was done on paper.
+                static const std::string LIGHT = " .:-=+*#%@";
+
+                const auto light = [](const std::uint8_t* c) { return (c[0] * 3 + c[1] * 6 + c[2]) * c[3] / 2550; };
+                out += LIGHT[std::size_t(((light(top) + light(bottom)) * 9 + 255) / 510)];
+                continue;
+            }
+
+            std::string now, what;
+
+            if(!m_boxes) {
+                // One to a cell, where there are no half ones.
+                std::uint8_t c[3];
+                for(int k = 0; k < 3; k++) c[k] = std::uint8_t(a && b ? (top[k] + bottom[k]) / 2 : a ? top[k] : bottom[k]);
+
+                now = a || b ? colour(c, true) : "0";
+                what = " ";
+            }
+            else if(a && b) { now = colour(top, false) + ";" + colour(bottom, true); what = "▀"; }
+            else if(a) { now = "0;" + colour(top, false); what = "▀"; }
+            else if(b) { now = "0;" + colour(bottom, false); what = "▄"; }
+            else { now = "0"; what = " "; }
+
+            if(now != before) out += "\033[" + now + "m";
+
+            before = now;
+            out += what;
+        }
+
+        out += "\033[0m";
+    }
+
+    return out;
 }
 
 int screen::pane() const { return std::min(40, m_cols / 3); }
@@ -176,7 +271,43 @@ void screen::draw(const reader& r, const view& v) {
     // Last, since it is where the cursor is left.
     draw_bottom(v);
 
+    // What is over what curses has, and has to be put there again if either is
+    // not what it was. And if not, not, or it would flicker at every key.
+    std::vector<std::pair<std::string, std::string> > now(page_rows());
+    std::string all;
+
+    m_painted.resize(now.size());
+
+    for(std::size_t i = 0; i < now.size(); i++) {
+        now[i].first = strip_of(r, v, i);
+
+        if(now[i].first.empty() && m_painted[i].first.empty()) continue;
+
+        const int row = 2 + int(i);
+
+        for(int c = 0; c < m_cols; c++) {
+            const chtype k = mvinch(row, c);
+            now[i].second.append(reinterpret_cast<const char*>(&k), sizeof k);
+        }
+
+        if(now[i] == m_painted[i]) continue;
+
+        wredrawln(stdscr, row, 1);
+        all += now[i].first;
+    }
+
+    // The cursor was moved by the looking.
+    if(v.typing) draw_bottom(v);
+    else move(m_rows - 1, 0);
+
     refresh();
+
+    if(!all.empty()) {
+        std::fputs(("\0337" + all + "\0338").c_str(), stdout);
+        std::fflush(stdout);
+    }
+
+    m_painted.swap(now);
 }
 
 void screen::draw_page(const reader& r, const view& v) const {
@@ -194,10 +325,10 @@ void screen::draw_page(const reader& r, const view& v) const {
             if(s.looks & util::page::ITALIC) also |= A_ITALIC;
 #endif
             if(s.link) also |= A_UNDERLINE;
-            if(s.field) also |= A_BOLD;
+            if(s.field || s.picture) also |= A_BOLD;
             if(s.chosen || (s.found && !m_colour)) also |= A_REVERSE;
 
-            tone_on(s.found && !s.chosen ? found_tone : s.link || s.field ? link_tone : s.fold ? fold_tone :
+            tone_on(s.found && !s.chosen ? found_tone : s.link || s.field || s.picture ? link_tone : s.fold ? fold_tone :
                     s.looks & util::page::PICTURE ? note_tone : s.looks & util::page::CODE ? code_tone : plain, also);
 
             // Each where it belongs, so that a character the terminal thinks

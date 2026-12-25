@@ -120,7 +120,7 @@ Everything in this layer reads UTF-8 and says that converting to it is the calle
 
 **A picture says how large it is in a few bytes**, and it may be a lie. There is a most that it may have, 25 million pixels, checked before anything is set aside for them, and what is unpacked is never more than the size it said has room for. A progressive JPEG may go over itself a hundred times and no more.
 
-**A JPEG that ends too soon is shown as far as it goes**, as a browser would. Colour management and animation are left out, and so are the rare kinds of JPEG. Whoever does not trust a picture still does well to decode it in a process that can do nothing else.
+**A JPEG that ends too soon is shown as far as it goes**, as a browser would. Colour management and animation are left out, and so are the rare kinds of JPEG. Whoever does not trust a picture still does well to decode it in a process that can do nothing else, which is what jynx does.
 
 ## conf, and writing the grammar before the feature
 

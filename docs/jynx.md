@@ -30,6 +30,7 @@ The title is at the top, and the bottom line says where the page is from, or whe
 | `s` | search the site, if the page has a search box |
 | `c` | the contents: the page's headings, beside it if there is room |
 | `z` | open all the menus, or close them |
+| `i` | show the picture that is chosen, or put it away |
 | `>`, `<` | along, for code that is wider than the screen |
 | `K` | forget all cookies, and so whoever you have logged in as |
 | `?`, `q` | help, leave |
@@ -45,6 +46,12 @@ The title is at the top, and the bottom line says where the page is from, or whe
 A password is stars, and nothing typed into a page is kept to be brought back with Up. The answer to a form that was sent with POST is not asked for again, by `r` or by going back to it, since that would send it again.
 
 **What a page has beside its text is beside it**, Wikipedia's box of facts say, in a terminal that is wide enough: about 80 columns, and more with the contents open. Tab goes through the links of the text and then those of the box.
+
+**Pictures are shown one at a time, when you ask.** Where a page has one there is what the page says of it, or `[picture]`, and Tab stops there. The bottom line says which site it would come from, and ANOTHER SITE if that is not the one you are reading. Enter fetches it and opens it below, and Enter again puts it away. If it is a link as well, Enter follows the link and `i` shows the picture. It is drawn in half blocks, two pixels to a letter, so a wider window and a smaller font show more of it. Colours are exact if the terminal sets `COLORTERM` to `truecolor`, the nearest of 256 if it has those, and otherwise it is drawn in letters by how light it is.
+
+**A link to a picture leads to a page with that in it**, which says how large it is. News sites link the pictures in an article to the whole photograph, and it is not fetched until you press Enter once more.
+
+PNG and JPEG can be shown, up to 64 MB and 120 million pixels, which is more than most cameras make. WebP, GIF, SVG and AVIF cannot, and jynx says which it was.
 
 The wheel scrolls. To select text, hold Shift, or Option on a Mac, or start it with `--no-mouse`.
 
@@ -100,14 +107,16 @@ Of forty well-known sites tried in December 2026, thirty-two could be read, four
 
 **It may not send jynx somewhere private.** A page from the internet can name `http://192.168.1.1/` as its stylesheet, or redirect there. Once something has come from a public address, jynx connects only to public ones. The check is on the address and not the name, so a name that resolves to a private address is no way round it. A page on your own machine may lead anywhere.
 
-**It need not tell anybody else that you are there.** jynx fetches a page and its stylesheets, and no pictures, no fonts, no scripts and no frames, which is where advertisements are. Stylesheets may be at another company, which is told of your address and nothing else. `--own-styles` has none of those: of forty well-known sites all but GitHub and Ars Technica looked the same, and those two showed a good deal that they meant to hide. `--no-styles` fetches the page alone.
+**It need not tell anybody else that you are there.** jynx fetches a page and its stylesheets, and no fonts, no scripts and no frames, which is where advertisements are. It fetches no picture either until you ask for that one, and then sends no cookies and does not say which page it is on. Stylesheets may be at another company, which is told of your address and nothing else. `--own-styles` has none of those: of forty well-known sites all but GitHub and Ars Technica looked the same, and those two showed a good deal that they meant to hide. `--no-styles` fetches the page alone.
 
 **It may not read your files.** A link from a site to `file:///etc/passwd` is not followed. One from a file of yours to another is.
 
 **It may not go on for ever.** A page stops at 16 MB, its stylesheets together at another 16 MB, forty of them and 20 seconds, and redirects at ten. A server that sends slowly but never quite stops is another matter: `--max-time N` is a limit on the whole, and there is none unless you say so. When reading, Escape ends it.
 
+**A picture may not take jynx over.** Decoding pictures is an old way into a browser, and an advertisement is a picture from somebody you have never heard of. jynx decodes each in a process of its own that can only compute: it has no files, no network, no terminal and no other programs, and it ends when the picture is done. What it sends back is checked for size and is only ever used as colours. Where the system has no way to confine a process like that, jynx shows no pictures, and there is no option to have them anyway.
+
 **One site may not use your login at another.** Cookies are kept in memory until jynx ends, and are never written down, so you are logged out by leaving, or by `K`. A cookie goes back only to whoever set it. A page's stylesheets neither send any nor leave any. A form on one site that is sent to another goes without your cookies there, unless that site has said that it wants them.
 
 ## What it does not do yet
 
-Being logged in is not remembered from one time to the next. Forms cannot send files, and a button that is for a script does nothing. A box beside the text is as far as layout goes: a page in columns is read one column after another. There are no pictures; a picture's description is printed in its place.
+Being logged in is not remembered from one time to the next. Forms cannot send files, and a button that is for a script does nothing. A box beside the text is as far as layout goes: a page in columns is read one column after another. Pictures that are a page's background are not shown, and printing a page prints what it says of its pictures and not the pictures.

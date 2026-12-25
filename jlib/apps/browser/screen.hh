@@ -24,7 +24,10 @@
 #include <jlib/apps/harness/terminal.hh>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace jlib {
 namespace apps {
@@ -99,6 +102,19 @@ private:
     int m_rows = 0;
     int m_cols = 0;
     bool m_colour = false;
+
+    // -- Pictures, which are not curses' to draw: it has only so many pairs of
+    // colours, and a photograph has more. Where one is, curses has blanks, and
+    // it is written over them afterwards.
+
+    /** What there is of them in a row of the screen, as it is written. */
+    std::string strip_of(const reader& r, const view& v, std::size_t row) const;
+    std::string colour(const std::uint8_t* rgb, bool behind) const;
+
+    /** What was written in each row last, and what curses had in it. */
+    std::vector<std::pair<std::string, std::string> > m_painted;
+
+    enum class shades { none, few, many, all } m_shades = shades::none;
 };
 
 }

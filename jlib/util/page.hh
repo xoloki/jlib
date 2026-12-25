@@ -89,8 +89,11 @@ struct piece {
     unsigned looks = PLAIN;
     int link = -1;              ///< in content::links, or -1
     int field = -1;             ///< in content::fields, or -1: what shown() says of it
+    int picture = -1;           ///< in content::pictures, or -1: what the page says of it
 
-    bool like(const piece& o) const { return looks == o.looks && link == o.link && field == o.field; }
+    bool like(const piece& o) const {
+        return looks == o.looks && link == o.link && field == o.field && picture == o.picture;
+    }
 };
 
 typedef std::vector<piece> pieces;
@@ -137,12 +140,12 @@ struct cell {
 };
 
 struct block {
-    enum class kind { paragraph, heading, code, table, rule };
+    enum class kind { paragraph, heading, code, table, rule, space };
 
     kind type = kind::paragraph;
 
     pieces text;                ///< of any but a table and a rule
-    int level = 0;              ///< a heading's
+    int level = 0;              ///< a heading's; or how many lines, of a space
 
     /**
      * How much of a heading's text is the heading, in bytes, if a page has
@@ -197,6 +200,17 @@ struct field {
     std::string method;
 };
 
+/**
+ * A picture that a page has, and where it is. Nobody has fetched it.
+ *
+ * Not one that says it is a pixel or two across, which is there to count who
+ * is reading and not to be seen.
+ */
+struct picture {
+    std::string url;
+    std::string text;           ///< what the page says of it, if it does
+};
+
 struct form {
     std::string action;         ///< a whole URL
     std::string method;         ///< "get" or "post", or what else the page says
@@ -220,6 +234,8 @@ struct content {
      */
     std::vector<field> fields;
     std::vector<form> forms;
+
+    std::vector<picture> pictures;
 };
 
 struct options {
@@ -234,6 +250,12 @@ struct options {
      * like it, unless there is nothing else.
      */
     bool main = false;
+
+    /**
+     * Whether to say that there is a picture where the page says nothing of
+     * it, for somebody who may ask to see it.
+     */
+    bool pictures = false;
 };
 
 content read(const html::document& page, const css::computed& styles,
@@ -339,7 +361,8 @@ enum class addresses {
 };
 
 /**
- * Markdown, for a model or to be kept.
+ * Markdown, for a model or to be kept. A block of kind::space, which read()
+ * does not make, is nothing in it.
  *
  * What is in a `<pre>` is there to the byte, but for what read() lets nobody
  * have. Little else is escaped: a star and a backtick, and what would begin a

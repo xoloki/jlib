@@ -69,7 +69,7 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
                     ksp-axes-ps3.map ksp-buttons-ps3.map \
                     tor-axes-ps3.map tor-buttons-ps3.map
 
-EXTRA_DIST = browser/browse.hh browser/open.hh browser/reader.hh \
+EXTRA_DIST = browser/browse.hh browser/open.hh browser/pictures.hh browser/reader.hh \
              browser/screen.hh Hyper.hh color.hh magick.hh jserve.hh jhttpd.hh \
              harness/commands.hh harness/input.hh harness/jcode.hh \
              harness/listing.hh \
@@ -138,7 +138,7 @@ jynx_CPPFLAGS = $(AM_CPPFLAGS)
 jynx_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 
 if HAVE_CURSES
-jynx_SOURCES  += browser/browse.cc browser/reader.cc browser/screen.cc \
+jynx_SOURCES  += browser/browse.cc browser/pictures.cc browser/reader.cc browser/screen.cc \
                  harness/input.cc harness/terminal.cc
 jynx_CPPFLAGS += $(CURSES_CFLAGS) -DJYNX_TUI
 jynx_LDADD    += $(CURSES_LIBS)

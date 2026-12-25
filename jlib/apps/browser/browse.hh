@@ -20,6 +20,7 @@
 #ifndef JLIB_APPS_BROWSER_BROWSE_HH
 #define JLIB_APPS_BROWSER_BROWSE_HH
 
+#include <jlib/apps/browser/pictures.hh>
 #include <jlib/net/web.hh>
 
 #include <memory>
@@ -33,6 +34,9 @@ namespace browser {
 struct start {
     std::string url;                        ///< or empty, to ask for one
     std::shared_ptr<net::web::page> page;   ///< if it is here already
+
+    /** Where to decode a picture. None is fetched if there is nowhere. */
+    elsewhere pictures;
 };
 
 /**

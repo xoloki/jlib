@@ -278,7 +278,7 @@ namespace {
         // this is the only place that knows which method was sent.
         Response r = util::http::read_response_head(*sock, method == "HEAD", HEAD_CAP);
 
-        r.set_body(util::http::read_body(*sock, r, o.max_body));
+        if(!o.reads || o.reads(r)) r.set_body(util::http::read_body(*sock, r, o.max_body));
 
         if(debug())
             std::cerr << r.status() << " " << r.reason()
@@ -461,6 +461,9 @@ Response connection::send(const std::string& method, const util::URL& target,
                                       return false;
                                   },
                                   util::http::no_cap);
+        }
+        else if(m_o.reads && !m_o.reads(r)) {
+            cut = true;
         }
         else {
             r.set_body(util::http::read_body(*m_sock, r, m_o.max_body));

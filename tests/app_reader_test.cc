@@ -19,6 +19,7 @@
 
 // Somebody reading a page, without a terminal: jynx's reader (#398).
 
+#include <jlib/apps/browser/pictures.hh>
 #include <jlib/apps/browser/reader.hh>
 
 #include <jlib/util/css.hh>
@@ -26,7 +27,11 @@
 #include <jlib/util/page.hh>
 #include <jlib/util/utf8.hh>
 
+#include <cstdint>
+#include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <random>
 #include <string>
@@ -464,6 +469,114 @@ static void filling_in() {
     ok("or there is none", of("<form><input name=n></form>").search() == -1);
 }
 
+static jlib::util::image::picture flat(std::size_t width, std::size_t height) {
+    jlib::util::image::picture p;
+    p.width = width;
+    p.height = height;
+    for(std::size_t i = 0; i < width * height; i++) for(const int c : { int(i / width), 0, 0, 255 }) p.rgba.push_back(std::uint8_t(c));
+    return p;
+}
+
+static void pictures() {
+    std::cout << "\npictures:\n";
+
+    reader r = of("<p>one <img src=a.png alt=A> two<p>three <a href=/l><img src=b.png alt=B></a><ul><li>four <img src=c.png alt=C></ul>"
+                  "<p id=end>five" + paragraphs(30), 40, 12);
+
+    std::string order;
+    while(r.next() && order.size() < 40) order += std::to_string(r.picture()) + (r.link().empty() ? "" : "l") + " ";
+    ok("they are chosen as links are", order == "0 1l 2 ", order);
+
+    r.home();
+    r.choose(0, 5);
+    const std::size_t rows = r.rows();
+
+    r.open_picture(0, flat(20, 13));
+    ok("one that is open has its rows below where it is", r.rows() == rows + 7 && r.is_open(0) && r.strips(0).empty() &&
+       r.strips(1).size() == 1 && r.strips(1)[0].row == 0 && r.strips(7).size() == 1 && r.strips(7)[0].row == 6 && r.strips(8).empty() &&
+       row(r, 9) == "three [B]", std::to_string(r.rows() - rows) + "\n" + screen(r, 12));
+    ok("and it is as large as it is, and still chosen", r.strips(1)[0].of->width == 20 && r.strips(1)[0].column == 0 && r.picture() == 0);
+
+    r.open_picture(0, flat(400, 300));
+    ok("or as there is room for, across and down", r.strips(1)[0].of->width <= 40 && r.strips(1)[0].of->height <= 20 &&
+       r.strips(1)[0].of->width * 3 >= r.strips(1)[0].of->height * 4 - 4);
+    r.size(40, 40, 40);
+    ok("which is more when there is more of it", r.strips(1)[0].of->width == 40 && r.strips(1)[0].of->height == 30);
+    r.size(20, 40, 20);
+    ok("and less when there is less", r.strips(2)[0].of->width == 20, screen(r, 5));
+    r.size(40, 12, 40);
+
+    r.go_to("end");
+    const std::string top = row(r, r.top());
+    r.close_picture(0);
+    ok("closing one leaves somebody where they were", row(r, r.top()) == top && r.rows() == rows && !r.is_open(0), row(r, r.top()));
+
+    r.open_picture(2, flat(8, 4));
+    std::size_t at = 0;
+    while(at < r.rows() && r.strips(at).empty()) at++;
+    ok("one in a list is under its item", at < r.rows() && r.strips(at)[0].column == 2 && row(r, at - 1).find("four [C]") != std::string::npos);
+
+    reader b = of("<table style=float:right><tr><td><img src=a.png alt=A><tr><th>Made by<td>Somebody or other whose name is long<tr><th>In<td>1992"
+                  "<tr><th>Kind<td>a thing that has a picture<tr><th>Of<td>it</table><p><img src=b.png alt=B> " + [] {
+                      std::string s;
+                      for(int i = 0; i < 150; i++) s += "word ";
+                      return s;
+                  }(), 90, 60);
+    b.open_picture(0, flat(30, 20));
+    b.open_picture(1, flat(30, 20));
+    bool beside = false, wide = false;
+    for(std::size_t i = 0; i < b.rows(); i++)
+        for(const reader::strip& s : b.strips(i)) {
+            beside = beside || s.column > 40;
+            wide = wide || s.column + s.of->width > 90;
+        }
+    ok("one in a box is in the box", beside && !wide, screen(b, 30));
+
+    reader low = of(paragraphs(4) + "<p><img src=a.png alt=A>" + paragraphs(30), 40, 12);
+    low.next();
+    low.open_picture(0, flat(40, 20));
+    ok("one that would be out of sight is scrolled to, all of it", !low.strips(low.top() + 11).empty() && low.strips(low.top() + 11)[0].row == 9 &&
+       row(low, low.top() + 1) == "[A]", screen(low, 12));
+
+    r.open_picture(1, jlib::util::image::picture());
+    ok("one that is nothing is not open", !r.is_open(1));
+}
+
+static void the_other_side() {
+    std::cout << "\ndecoding it somewhere else:\n";
+
+    namespace browser = jlib::apps::browser;
+
+    std::ifstream in(std::string(std::getenv("srcdir") ? std::getenv("srcdir") : "../../tests") + "/image/jpeg/444.jpg", std::ios::binary);
+    const std::string jpeg((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    const browser::elsewhere here = [](const std::string& s, jlib::sys::cutoff*) { return browser::decoded(s); };
+
+    const jlib::util::image::picture p = browser::decode(jpeg, 400, 300, here), q = browser::decode(jpeg, 20, 300, here), s = browser::decode(jpeg, 400, 9, here);
+    ok("a picture, no larger than it is or was asked for", p.width == 67 && p.height == 45 && q.width == 20 && q.height == 13 && s.width == 13 && s.height == 9,
+       std::to_string(q.height) + " " + std::to_string(s.width));
+
+    const auto why = [&](const std::string& bytes, const browser::elsewhere& run) {
+        try { browser::decode(bytes, 40, 30, run); }
+        catch(std::exception& e) { return std::string(e.what()); }
+        return std::string("nothing");
+    };
+
+    ok("or why there is none", why("RIFF1234WEBP", here).find("webp") != std::string::npos && why("", here).find("not a picture") != std::string::npos);
+
+    // It may say anything, if a picture has got the better of it.
+    std::string bad;
+    for(const std::string& said : { std::string(), std::string("P"), std::string("E"), std::string("X123456789"), std::string("P\0\0\0\1\0\0\0\1abc", 12),
+                                    std::string("P\0\0\0\1\0\0\0\1abcde", 14), std::string("P\0\0\0\0\0\0\0\0", 9),
+                                    std::string("P\0\0\0\x29\0\0\0\1", 9) + std::string(41 * 4, 'x'),
+                                    std::string("P\xff\xff\xff\xff\xff\xff\xff\xff", 9) })
+        if(why("x", [&said](const std::string&, jlib::sys::cutoff*) { return said; }).find("did not say") == std::string::npos) bad += std::to_string(said.size()) + " ";
+    ok("and is not believed when it says something else", bad.empty(), bad);
+
+    const std::string told = why("x", [](const std::string&, jlib::sys::cutoff*) { return "E\x1b[2J" + std::string(5000, 'y'); });
+    ok("nor may it speak to the terminal, or at length", told.find('\x1b') == std::string::npos && told.size() < 300);
+}
+
 static void anything_at_all() {
     std::cout << "\nanything at all:\n";
 
@@ -471,7 +584,7 @@ static void anything_at_all() {
         "<nav>", "</nav>", "<header>", "</header>", "<footer>", "</footer>", "<main>", "</main>", "<p>", "word ", "<a href=/x>",
         "<a href=/y>", "</a>", "<h1>", "</h1>", "<h2 id=h>", "</h2>", "<table><tr><td>", "<td>", "</table>", "<pre>a\tb\n", "</pre>",
         "<blockquote>", "</blockquote>", "<ul><li>", "</ul>", "你好 ", "a long run of words to be folded somewhere ", "<hr>", "<br>",
-        "<div style=float:right>", "<table style=float:left>", "</div>", "a long run of words to be put beside something, or not ",
+        "<img src=a.png alt=pic>", "<img src=b.png alt=pic>", "<div style=float:right>", "<table style=float:left>", "</div>", "a long run of words to be put beside something, or not ",
         "a long run of words to be put beside something, or not "
     };
 
@@ -489,7 +602,9 @@ static void anything_at_all() {
         reader r = of(s, width, height);
 
         for(int k = 0; k < 40; k++) {
-            switch(up_to(14)) {
+            switch(up_to(16)) {
+            case 14: r.open_picture(int(up_to(3)), flat(1 + up_to(90), 1 + up_to(60))); break;
+            case 15: r.close_picture(int(up_to(3))); break;
             case 0: r.scroll(long(up_to(30)) - 15); break;
             case 1: r.page(1); break;
             case 2: r.end(); break;
@@ -520,9 +635,10 @@ static void anything_at_all() {
                 for(const reader::span& x : r.row(q, &cut)) {
                     wide += jlib::util::utf8_columns(x.text);
                     chosen += x.chosen;
-                    good = good && (!x.chosen || x.link || x.fold);
+                    good = good && (!x.chosen || x.link || x.fold || x.picture);
                 }
                 good = good && wide <= width + 20;
+                for(const reader::strip& t : r.strips(q)) good = good && t.row * 2 < t.of->height && t.column + t.of->width <= width + 20;
                 out_of_sight = out_of_sight || cut;
             }
 
@@ -547,6 +663,8 @@ int main() {
     wide_code();
     beside_the_text();
     filling_in();
+    pictures();
+    the_other_side();
     anything_at_all();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
