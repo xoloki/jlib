@@ -112,6 +112,16 @@ Everything in this layer reads UTF-8 and says that converting to it is the calle
 
 **The names mean what browsers mean by them**, which is not what they say. A page that claims to be ISO-8859-1 is read as Windows-1252, because it is. The 228 names are the Encoding Standard's, in a table made by `encoding_labels.py`, and finding the `<meta>` is held to html5lib-tests. The converting is the system's `iconv`.
 
+## image, two kinds of picture and no more
+
+`image::decode()` reads PNG and JPEG and gives back pixels. It is for pictures out of pages, so it is for what a stranger has made, and a decoder is an old way into a program. The libraries that read everything have had holes in most of what they read. This reads the two that most pictures are in, in some nine hundred lines with the DEFLATE that PNG is packed in, and what is neither says which it is.
+
+**It is held to the ones everybody uses.** PNG comes out as libpng has it, to the bit, for all of PngSuite, and JPEG within two parts in 255 of libjpeg. `tests/image/generate.sh` makes the answers.
+
+**A picture says how large it is in a few bytes**, and it may be a lie. There is a most that it may have, 25 million pixels, checked before anything is set aside for them, and what is unpacked is never more than the size it said has room for. A progressive JPEG may go over itself a hundred times and no more.
+
+**A JPEG that ends too soon is shown as far as it goes**, as a browser would. Colour management and animation are left out, and so are the rare kinds of JPEG. Whoever does not trust a picture still does well to decode it in a process that can do nothing else.
+
 ## conf, and writing the grammar before the feature
 
 `conf` reads nginx-shaped configuration, and exists because jhttpd's flags ran out of room — `--vhost NAME:ROOT:CERT:KEY` packs four fields into colons, `--protect PREFIX:REALM:FILE` packs three, and the two split in opposite directions because a path may contain a colon and a DNS name may not.

@@ -3,7 +3,7 @@ AM_CPPFLAGS = -I$(top_srcdir) $(JSONC_CFLAGS)
 lib_LTLIBRARIES = libjutil.la
 libjutil_la_SOURCES = abnf.cc jinja.cc Regex.cc MimeType.cc util.cc Date.cc xml.cc \
                       URL.cc Headers.cc conf.cc json.cc content_type.cc http.cc \
-                      encoded_word.cc html.cc html_tree.cc html_entities.hh css.cc css_style.cc page.cc encoding.cc encoding_labels.hh
+                      encoded_word.cc html.cc html_tree.cc html_entities.hh css.cc css_style.cc page.cc encoding.cc encoding_labels.hh inflate.cc image.cc image_jpeg.cc
 libjutil_la_LDFLAGS = -version-info $(LIBJ_SO_VERSION) -release $(JLIB_RELEASE) -no-undefined
 libjutil_la_LIBADD = $(top_builddir)/jlib/sys/libjsys.la $(JSONC_LIBS) $(ICONV_LIBS)
 
@@ -12,7 +12,7 @@ libjutilinclude_HEADERS = abnf.hh jinja.hh Regex.hh MimeType.hh util.hh Date.hh 
                           URL.hh Headers.hh conf.hh json.hh \
                           content_type.hh rfc2045.hh rfc5322.hh http.hh \
                           encoded_word.hh rfc2047.hh rfc3986.hh rfc9110.hh rfc9112.hh \
-                          utf8.hh utf8_width.hh html.hh css.hh page.hh encoding.hh
+                          utf8.hh utf8_width.hh html.hh css.hh page.hh encoding.hh inflate.hh image.hh
 
 # Each writes the header it is named after; see the file.
 EXTRA_DIST = html_entities.py utf8_width.py encoding_labels.py
