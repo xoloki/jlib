@@ -528,15 +528,11 @@ int main(int argc, char** argv) {
 
     const jcode::attempts done =
         jcode::until_built(opening, tools, once, put, check, plan.sent,
-                           o.attempts, o.rounds);
+                           o.attempts, jcode::bounds(o.rounds, o.context),
+                           [](const jcode::ran& c) { std::cerr << "jcode: calls " << jcode::say_call(c) << "\n"; });
 
-    for(const jcode::ran& c : done.calls)
-        std::cerr << "jcode: called " << c.name
-                  << (c.arguments.empty() ? std::string()
-                                          : " with " + c.arguments)
-                  << (c.known ? (c.failed.empty() ? "" : " -- failed: ")
-                              : " -- no such tool")
-                  << c.failed << "\n";
+    if(!done.cut.empty() && done.why != jcode::settled::failed)
+        std::cerr << "jcode: " << done.cut << ", so it was told to answer with what it had\n";
 
     // What the guess was worth, said out loud -- from the first exchange,
     // which is the one the estimate was made against.

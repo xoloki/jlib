@@ -707,8 +707,14 @@ static void the_loop_knows_why_it_stopped() {
     forever.run = [](const std::string&) { return std::string("ok"); };
 
     // A model that asks forever is the ordinary failure, not an exotic one.
-    const auto always = [](const std::vector<ai::message>&,
-                           const std::string&) -> oa::answer {
+    // This one gives up at 50, or a loop that had lost its way out would hang
+    // the suite and not fail it.
+    int asked = 0;
+
+    const auto always = [&asked](const std::vector<ai::message>&,
+                                 const std::string&) -> oa::answer {
+        if(++asked > 50) throw std::runtime_error("nobody stopped it");
+
         oa::answer a;
         oa::call c;
 
@@ -726,9 +732,14 @@ static void the_loop_knows_why_it_stopped() {
     ok("a model that never stops is bounded", b.why == jcode::ending::bounded,
        jcode::spell(b.why));
 
-    ok("  at the bound it was given", b.rounds == 3, std::to_string(b.rounds));
+    ok("  at the bound it was given, and asked once more for an answer", b.rounds == 4, std::to_string(b.rounds));
 
     ok("  and says so", b.detail.find("3") != std::string::npos, b.detail);
+
+    // Its last calls have no results, so they are not in the conversation for
+    // a next prompt to send.
+    ok("  and what it asked for then is not kept", b.turns.back().role == "tool" &&
+       b.turns.size() == 7, std::to_string(b.turns.size()));
 
     // An exchange that throws is not an answer.
     const jcode::conversation f = jcode::converse(
@@ -3939,6 +3950,305 @@ static void listing_files() {
     ::system(("rm -rf " + base).c_str());
 }
 
+/** Where a conversation stops, and that it ends with an answer (#552, #501). */
+static void where_it_stops() {
+    std::cout << "\nwhere it stops, and with what (#552, #501):\n";
+
+    namespace oa = jlib::ai::openai;
+
+    const std::string NO_MORE = "[No more tools will be run for this request: ";
+
+    // A tool that answers with as many bytes as it is asked for, or what is
+    // next in a list.
+    int ran = 0;
+
+    jcode::tool give;
+
+    give.name = "give";
+    give.run = [&ran](const std::string& n) { ran++; return std::string(std::size_t(std::atoi(n.c_str())), 'x'); };
+
+    // Asks for each of these in turn, and then answers; or answers as soon as
+    // it is told to, unless it is stubborn.
+    struct model {
+        std::vector<std::string> wants;
+        bool stubborn = false;
+        unsigned int counts = 0;      // what it says the prompt came to
+
+        int sent = 0;
+        std::vector<ai::message> last;
+
+        oa::answer operator()(const std::vector<ai::message>& turns, const std::string&) {
+            last = turns;
+
+            const bool told = turns.back().content.find("[No more tools will be run") != std::string::npos;
+
+            oa::answer a;
+
+            a.prompt_tokens = counts;
+
+            if(std::size_t(sent) < wants.size() && (!told || stubborn)) {
+                oa::call c;
+
+                c.name = "give";
+                c.arguments = wants[std::size_t(sent)];
+                a.calls.push_back(c);
+            }
+            else a.content = "What I have.";
+
+            sent++;
+
+            return a;
+        }
+    };
+
+    const auto run = [&](model& m, const jcode::bounds& b) {
+        ran = 0;
+
+        return jcode::converse({ { "system", "s" }, { "user", "go" } }, { give }, std::ref(m), b);
+    };
+
+    std::vector<std::string> fifty;
+
+    for(int i = 1; i <= 50; i++) fifty.push_back(std::to_string(i));
+
+    {
+        model m{ fifty };
+
+        const jcode::conversation c = run(m, jcode::bounds(0));
+
+        ok("with no limit it asks as often as it likes", c.why == jcode::ending::answered && ran == 50 &&
+           m.sent == 51 && c.cut.empty() && c.text == "What I have.", std::to_string(ran));
+    }
+
+    {
+        model m{ fifty };
+
+        const jcode::conversation c = run(m, jcode::bounds(2));
+
+        ok("at a limit it answers with what it has", c.why == jcode::ending::answered && ran == 2 &&
+           c.text == "What I have." && c.cut == "it had used its 2 rounds of tools", c.cut);
+
+        ok("  having been sent the last result, and told", m.sent == 3 && m.last.back().role == "tool" &&
+           m.last.back().content.find("xx\n\n" + NO_MORE + "it had used its 2 rounds of tools. Answer now") == 0,
+           m.last.back().content);
+    }
+
+    {
+        model m{ std::vector<std::string>(20, "7") };
+
+        const jcode::conversation c = run(m, jcode::bounds(0));
+
+        ok("the same thing and the same answer, three times, is a circle", ran == 3 && m.sent == 4 &&
+           c.why == jcode::ending::answered && c.cut.find("the same thing three times") != std::string::npos,
+           std::to_string(ran) + " " + c.cut);
+    }
+
+    {
+        model m{ { "1", "2", "1", "2", "1", "2", "1", "2" } };
+
+        const jcode::conversation c = run(m, jcode::bounds(0));
+
+        ok("  and so is one with something between", ran == 5 && !c.cut.empty(), std::to_string(ran));
+    }
+
+    {
+        // Asking again is how one waits for something.
+        jcode::tool clock;
+
+        int t = 0;
+
+        clock.name = "give";
+        clock.run = [&t](const std::string&) { return "it is " + std::to_string(++t); };
+
+        model m{ std::vector<std::string>(20, "7") };
+
+        const jcode::conversation c = jcode::converse({ { "user", "go" } }, { clock }, std::ref(m), jcode::bounds(0));
+
+        ok("  but not when the answer is another one", t == 20 && c.cut.empty(), std::to_string(t));
+    }
+
+    {
+        model m{ std::vector<std::string>(20, "7"), true };
+
+        const jcode::conversation c = run(m, jcode::bounds(0));
+
+        ok("told, and asking all the same, is the end of it", m.sent == 4 && ran == 3 &&
+           c.why == jcode::ending::bounded && c.detail.find("the same thing three times") != std::string::npos,
+           c.detail);
+    }
+
+    // The room there is. A token is 2.8 bytes, and an eighth is for the answer.
+    {
+        model m{ { "12000", "9000", "2000" } };
+
+        const jcode::conversation c = run(m, jcode::bounds(0, 8192));
+
+        std::vector<std::string> got;
+
+        for(const ai::message& t : c.turns) if(t.role == "tool") got.push_back(t.content);
+
+        ok("a result that does not fit is not sent, and it is told how much would",
+           got.size() == 3 && got[0].size() == 12000 &&
+               got[1].find("error: that is about 3215 tokens, and there is room for about 28") == 0 &&
+               got[2].size() == 2000, got.size() == 3 ? got[1].substr(0, 200) : "");
+
+        ok("  and it goes on", c.why == jcode::ending::answered && c.cut.empty(), c.cut);
+
+        std::size_t all = 0;
+
+        for(const ai::message& t : m.last) all += jcode::estimate_tokens(t.content);
+
+        ok("  within what it may come to", all < 8192 - 1024, std::to_string(all));
+    }
+
+    {
+        // Several in one round, each of which would fit by itself.
+        std::vector<ai::message> last;
+
+        const jcode::conversation c = jcode::converse({ { "user", "go" } }, { give },
+            [&](const std::vector<ai::message>& turns, const std::string&) {
+                last = turns;
+
+                oa::answer a;
+
+                if(turns.size() == 1) a.calls = { { "", "give", "9000" }, { "", "give", "9001" }, { "", "give", "9002" },
+                                                  { "", "give", "100" } };
+                else a.content = "So.";
+
+                return a;
+            }, jcode::bounds(0, 8192));
+
+        ok("what is read in one round is added up", last.size() == 6 && last[2].content.size() == 9000 &&
+           last[3].content.size() == 9001 && last[4].content.find("error: that is about 3216 tokens") == 0 &&
+           last[5].content.size() == 100, last.size() == 6 ? last[4].content.substr(0, 120) : std::to_string(last.size()));
+    }
+
+    {
+        // The server's count, which has in it what the estimate cannot see.
+        model m{ { "1000", "100" } };
+
+        m.counts = 6900;
+
+        const jcode::conversation c = run(m, jcode::bounds(0, 8192));
+
+        ok("by the server's own count, when it has one",
+           c.turns[3].content.find("error: that is about 358 tokens, and there is room for about 268") == 0,
+           c.turns[3].content);
+    }
+
+    {
+        model m{ { "20000", "20001", "20002", "20003", "20004" } };
+
+        const jcode::conversation c = run(m, jcode::bounds(0, 4096));
+
+        ok("asking for nothing that fits, three rounds running, it is told to answer", ran == 3 && m.sent == 4 &&
+           c.cut == "the conversation had come to the 4096 tokens it may be", std::to_string(ran) + " " + c.cut);
+    }
+
+    {
+        model m{ fifty };
+
+        m.counts = 7200;
+
+        const jcode::conversation c = run(m, jcode::bounds(0, 8192));
+
+        ok("  and at once when there is no room left at all", ran == 1 && !c.cut.empty(), std::to_string(ran));
+    }
+
+    {
+        // Told of each as it goes, and not of all of them at the end.
+        std::vector<std::string> order;
+
+        jcode::tool works, throws;
+
+        works.name = "give";
+        works.run = [&](const std::string&) { order.push_back("ran"); return std::string("x"); };
+
+        throws.name = "throws";
+        throws.run = [&](const std::string&) -> std::string { throw std::runtime_error("no luck"); };
+
+        int sent = 0;
+
+        jcode::converse({ { "user", "go" } }, { works, throws },
+            [&](const std::vector<ai::message>&, const std::string&) {
+                order.push_back("sent");
+
+                oa::answer a;
+
+                if(sent++ == 0) a.calls = { { "", "give", "{\"n\":1}" }, { "", "throws", "" }, { "", "nosuch", "{}" } };
+                else a.content = "So.";
+
+                return a;
+            },
+            jcode::bounds(0), [&](const jcode::ran& c) { order.push_back(jcode::say_call(c)); });
+
+        const std::vector<std::string> want{ "sent", "give {\"n\":1}", "ran", "throws", "throws failed: no luck",
+                                             "nosuch {} -- no such tool", "sent" };
+
+        std::string all;
+
+        for(const std::string& o : order) all += o + "; ";
+
+        ok("each call is told of before it runs, and again if it fails", order == want, all);
+    }
+
+    // What a next prompt sees of it.
+    {
+        const std::vector<ai::message> kept = jcode::remember(
+            { { "user", "x" }, { "assistant", "" }, { "tool", "error: no\n\n" + NO_MORE + "because. Answer now]" },
+              { "assistant", "So." } }, "x", {}, {});
+
+        ok("that there are no more tools is not told to the next prompt", kept[2].content == "error: no", kept[2].content);
+    }
+
+    // A loop of attempts passes it on.
+    {
+        model m{ fifty };
+
+        const jcode::attempts a = jcode::until_built({ { "user", "go" } }, { give }, std::ref(m),
+            [](const jcode::reply&) { return false; }, []() { return jcode::built(); }, {}, 3, jcode::bounds(2));
+
+        ok("why it was told is on record, and that nothing was tried", a.cut == "it had used its 2 rounds of tools" &&
+           !a.tried && a.why == jcode::settled::nothing, a.cut);
+
+        const jcode::attempts b = jcode::until_built({ { "user", "go" } }, {},
+            [](const std::vector<ai::message>&, const std::string&) {
+                oa::answer r;
+
+                r.content = "a.txt\n```\nhalf a file and then not";
+
+                return r;
+            },
+            [](const jcode::reply&) { return false; }, []() { return jcode::built(); }, { "a.txt" });
+
+        ok("  while a block that could not be read is a try", b.tried, b.detail);
+    }
+
+    {
+        // A build that says a great deal.
+        std::vector<std::string> heard;
+        int n = 0;
+
+        jcode::until_built({ { "user", "go" } }, {},
+            [&](const std::vector<ai::message>& turns, const std::string&) {
+                heard.push_back(turns.back().content);
+
+                oa::answer r;
+
+                r.content = "a.txt\n```\n" + std::to_string(++n) + "\n```\n";
+
+                return r;
+            },
+            [](const jcode::reply&) { return true; },
+            []() { jcode::built b; b.output = std::string(50000, 'e'); return b; }, { "a.txt" }, 2,
+            jcode::bounds(0, 4096));
+
+        ok("what a failed build said is held to a quarter of the room", heard.size() == 2 &&
+           heard[1].size() < 3300 && heard[1].find("[truncated: 50000 bytes") != std::string::npos,
+           heard.size() == 2 ? std::to_string(heard[1].size()) : "");
+    }
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -3953,6 +4263,7 @@ int main() {
     the_tools_and_their_root();
     rules_held();
     listing_files();
+    where_it_stops();
     the_agent_loop();
     the_loop_knows_why_it_stopped();
     what_the_tools_look_like_on_the_wire();

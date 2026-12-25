@@ -582,13 +582,19 @@ void ui::status(const state& s) {
     // ceiling nobody reported is "?", not a number from somewhere else.
     const unsigned int top = s.ceiling();
 
-    std::snprintf(buf, sizeof(buf), " %llu in / %llu out   ctx %u/%s",
-                  s.tokens_in, s.tokens_out, s.context_used,
+    // With a plus where some of it was by a model that has no price.
+    const std::string spent =
+        s.spent > 0 ? "   " + dollars(s.spent) + (s.unpriced ? "+" : "") : std::string();
+
+    std::snprintf(buf, sizeof(buf), " %s in / %s out%s   ctx %u/%s",
+                  grouped(s.tokens_in).c_str(), grouped(s.tokens_out).c_str(),
+                  spent.c_str(), s.context_used,
                   top ? std::to_string(top).c_str() : "?");
 
     const std::string counts = buf;
 
-    const std::string bounds = "   rounds " + std::to_string(s.rounds) +
+    const std::string bounds = (s.rounds ? "   rounds " + std::to_string(s.rounds)
+                                         : std::string()) +
                                "   attempts " + std::to_string(s.attempts);
 
     std::string line;

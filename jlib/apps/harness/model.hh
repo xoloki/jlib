@@ -33,6 +33,7 @@
 #include <jlib/ai/openai.hh>
 
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,6 +43,22 @@ namespace apps {
 namespace juanaco {
 
 namespace oa = ai::openai;
+
+/** Dollars for a million tokens. */
+struct price {
+    double in = 0;
+    double out = 0;
+
+    double of(unsigned long long read, unsigned long long wrote) const {
+        return (in * double(read) + out * double(wrote)) / 1e6;
+    }
+};
+
+/** `322,919`: a number that is read at a glance. */
+std::string grouped(unsigned long long n);
+
+/** `$0.77`, and `$0.043` where a cent is a lot of it. */
+std::string dollars(double d);
 
 /** Header fields, by name and value. */
 typedef std::vector<std::pair<std::string, std::string> > header_fields;
@@ -196,7 +213,10 @@ struct state {
     jcode::format edits = jcode::format::hunks;
 
     bool build = false;
-    unsigned int rounds = 8;
+    /** How many times a prompt may ask for tools, and 0 for no limit, which
+     *  is what there is unless one was set (#552): whoever is watching has
+     *  Escape. */
+    unsigned int rounds = 0;
     unsigned int attempts = 3;
 
     // Counters for /stats and the status line, totalled across every
@@ -205,6 +225,14 @@ struct state {
     // which says which it is.
     unsigned long long tokens_in = 0;
     unsigned long long tokens_out = 0;
+
+    /** What that came to, by the prices in the config, and whether some of it
+     *  was by a model with none there. */
+    double spent = 0;
+    bool unpriced = false;
+
+    /** What the estimate of the last prompt was worth, for /stats. */
+    std::string drift;
 
     /** What the last exchange occupied: its prompt and its reply. */
     unsigned int context_used = 0;
@@ -419,6 +447,13 @@ struct options {
     std::string key_command;
     std::string key;
 
+    /**
+     * What a model costs, in dollars for a million tokens, by its name (#501).
+     * From the config and nowhere else: a table of ours would be wrong before
+     * long, and nobody would know.
+     */
+    std::map<std::string, price> prices;
+
     /** What `header` added to every request (#521), once for each name. */
     header_fields headers;
 
@@ -467,6 +502,8 @@ struct event {
     unsigned long long tokens_out = 0;
     unsigned int context_used = 0;
     bool has_usage = false;
+    bool priced = false;
+    double cost = 0;
 
     // news::layout
     std::vector<std::string> sent;

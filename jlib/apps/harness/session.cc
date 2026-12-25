@@ -276,7 +276,10 @@ saved store::load(const std::string& id) const {
         s.model = o->get("model").str_or("");
         s.format = o->get("format").str_or("");
         s.loop = o->get("loop").bool_or(false);
-        s.rounds = unsigned(o->get("rounds").int_or(0));
+
+        // Not `rounds`, which was 8 in every session until #552 with nobody
+        // having chosen it.
+        s.rounds = unsigned(o->get("limit").int_or(0));
         s.attempts = unsigned(o->get("attempts").int_or(0));
 
         util::json::array::ptr names = o->arr("files");
@@ -403,7 +406,7 @@ std::string store::save(saved& s) const {
     o->add("model", s.model);
     o->add("format", s.format);
     o->add("loop", s.loop);
-    o->add("rounds", s.rounds);
+    o->add("limit", s.rounds);
     o->add("attempts", s.attempts);
 
     util::json::array::ptr names = util::json::array::create();

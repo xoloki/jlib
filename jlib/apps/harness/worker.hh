@@ -158,8 +158,11 @@ struct job {
     unsigned int tokens = 0;
     double timeout = 600;
 
-    unsigned int rounds = 8;
+    unsigned int rounds = 0;        ///< 0 for no limit; see state::rounds
     unsigned int attempts = 3;
+
+    bool priced = false;            ///< whether `costs` is known
+    price costs;
 
     rules::gate gate;               ///< what the model may do; see gate_of()
     rules::memory memory;           ///< and what has been agreed to so far
