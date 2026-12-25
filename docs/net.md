@@ -86,6 +86,8 @@ That list is in the header so it stays true. **The way a narrow thing becomes a 
 
 **Stylesheets are most of what a page is waited for**, and are fetched six at a time, which is what a browser does. What they say is in the order of the page whichever comes first. `options::sheets` is somewhere to keep them for the next page. `options::allow` and `options::outside` may be asked by several threads at once because of this.
 
+**There are two ways to end it.** `options::overall` is for all of a page, where `timeout` is for each read, and begins again with every byte that a server cares to send. `options::cut` is for another thread to end it with, and is a `sys::cutoff`: given to whatever makes a connection, it can end all that were made with it, a handshake or a read inside TLS among them. Only looking up a name is beyond it.
+
 **Cookies are kept only if there is somewhere to keep them.** `options::jar` is a `net::cookies`, in memory, and may be used by several threads; without one none are kept and none are sent. It follows RFC 6265 and the draft that is to replace it, `SameSite` among the rest, which is why `options::from` says whose link or form a request is. A browser knows by a list of ten thousand names that `co.uk` is nobody's, and this has a guess at it, which `cookies.hh` says more about.
 
 **A refusal is not a page.** Sites that want a browser send a page saying so, some of them with a 200. `page::refused` says that this happened and why, so that nobody reads a bot check as if it were the article. `page::scripts` says a page has next to nothing in it until its scripts run, which jlib does not do.

@@ -164,6 +164,9 @@ int main() {
 
     ok("nobody there is 1", r.status == 1 && r.out.empty() && !r.err.empty(), r.err);
 
+    r = run({ "--max-time", "0.000001", at });
+    ok("nor is a time that is none", r.status == 2, r.err);
+
     ok("and not saying what is wanted is 2", run({}).status == 2 && run({ "--nope", at }).status == 2 &&
        run({ "--width", "x", at }).status == 2 && run({ "--width" }).status == 2 && run({ at, at }).status == 2);
 

@@ -46,8 +46,9 @@ public:
     
     basic_proxybuf(const std::string& host, u_int port,
                    const std::string& phost, u_int pport,
-                   double timeout = -1, double io_timeout = 0)
-        : basic_socketbuf<charT,traitT>(phost,pport,timeout,io_timeout),
+                   double timeout = -1, double io_timeout = 0,
+                   const std::shared_ptr<cutoff>& cut = nullptr)
+        : basic_socketbuf<charT,traitT>(phost,pport,timeout,io_timeout,address_check(),cut),
         m_proxy_host(host),
         m_proxy_port(port)
     {
@@ -145,10 +146,11 @@ public:
     
     basic_proxystream(const std::string& host, unsigned int port,
                       const std::string& phost, u_int pport,
-                      double timeout = -1, double io_timeout = 0)
+                      double timeout = -1, double io_timeout = 0,
+                      const std::shared_ptr<cutoff>& cut = nullptr)
         : basic_socketstream<charT,traitT>()
     {
-        this->m_buf=new basic_proxybuf<charT,traitT>(host,port,phost,pport,timeout,io_timeout);
+        this->m_buf=new basic_proxybuf<charT,traitT>(host,port,phost,pport,timeout,io_timeout,cut);
         this->init(this->m_buf);
     }
             

@@ -23,6 +23,7 @@
 #include <jlib/sys/socketstream.hh>
 #include <jlib/util/URL.hh>
 #include <jlib/sys/address.hh>
+#include <jlib/sys/cutoff.hh>
 #include <jlib/util/http.hh>
 
 #include <map>
@@ -132,6 +133,13 @@ struct options {
      * thinks of it.
      */
     bool url_proxy = true;
+
+    /**
+     * Something to end a request with from another thread, wherever it has got
+     * to. It ends as if the server had hung up. Ask is_cut() before believing a
+     * body that had no length: the end of the connection is the end of one.
+     */
+    std::shared_ptr<sys::cutoff> cut;
 };
 
 /**

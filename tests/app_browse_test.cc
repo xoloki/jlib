@@ -303,6 +303,27 @@ static void waiting(const httpserver::server& s) {
     j.terminal().settle(0.5);
     ok("and what comes after that is not wanted", !j.screen().shows("it came"), j.dump());
 
+    // One that says nothing, and notices when nobody listens any more.
+    std::atomic<int> heard{0}, ended{0};
+
+    jlib::sys::server mute(jlib::sys::listener(0, "127.0.0.1"), [&](jlib::sys::socketstream& c, const jlib::sys::peer&) {
+        jlib::util::http::read_head(c, 65536);
+        heard++;
+        c.get();
+        ended++;
+    });
+    mute.on_error([](const std::exception&, const jlib::sys::peer&) {});
+    std::thread running([&mute] { mute.run(); });
+
+    j.keys("ohttp://127.0.0.1:" + std::to_string(mute.port()) + "/\r");
+    for(int i = 0; i < 100 && !heard; i++) j.terminal().settle(0.05);
+    j.keys(ESCAPE);
+    for(int i = 0; i < 60 && !ended; i++) j.terminal().settle(0.05);
+    ok("and it is, and not only no longer waited for", heard == 1 && ended == 1, std::to_string(heard) + " and " + std::to_string(ended));
+
+    mute.stop();
+    running.join();
+
     g_go = false;
     j.keys("o" + s.url("/slow") + "\r");
     j.says("Escape stops");

@@ -130,6 +130,16 @@ struct options {
      */
     double timeout = 20;
 
+    /**
+     * Seconds for all of it, or 0 for as long as it takes. A page that has not
+     * come by then is an error, and one that has is read with what stylesheets
+     * there are. Looking up a name is not in it, which cannot be hurried.
+     */
+    double overall = 0;
+
+    /** Something to end it with from another thread, at any time. */
+    std::shared_ptr<sys::cutoff> cut;
+
     /** The most of a page to read, and of a page's stylesheets together. */
     std::size_t most = 16 << 20;
 
@@ -154,6 +164,13 @@ struct options {
 
     /** Whether to fetch stylesheets, which is most of the requests. */
     bool styles = true;
+
+    /**
+     * Whether to have only those that are at the page's own site, as
+     * cookies::site() has it, so that nobody else hears of who is reading. A
+     * site that keeps its own under another name shows what it meant to hide.
+     */
+    bool own_styles = false;
 
     /** Where to keep them for the next page. They are not, if there is nothing here. */
     std::shared_ptr<shelf> sheets;

@@ -606,6 +606,142 @@ static void the_next_page() {
     ok("for ten minutes", few.find("a", now + std::chrono::minutes(9)) && !few.find("a", now + std::chrono::minutes(10)) && few.size() == 1);
 }
 
+/** Something, and then a byte at a time for as long as anybody listens. */
+class dripping {
+public:
+    explicit dripping(std::function<std::string(const std::string& path)> first)
+        : m_server(jlib::sys::listener(0, "127.0.0.1"), [this, first](jlib::sys::socketstream& c, const jlib::sys::peer&) {
+              try {
+                  httpserver::request r;
+                  r.head = jlib::util::http::read_head(c, 65536);
+                  c << first(path_of(r)) << std::flush;
+
+                  for(int i = 0; i < 3000 && c && !m_enough; i++) {
+                      c << 'x' << std::flush;
+                      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                  }
+              }
+              catch(std::exception&) {}
+          }, jlib::sys::tls_context(), several())
+    {
+        m_server.on_error([](const std::exception&, const jlib::sys::peer&) {});
+        m_thread = std::thread([this] { m_server.run(); });
+    }
+
+    ~dripping() { m_enough = true; m_server.stop(); m_thread.join(); }
+
+    std::string url(const std::string& path = "/") const { return "http://127.0.0.1:" + std::to_string(m_server.port()) + path; }
+
+private:
+    static jlib::sys::server::policy several() {
+        jlib::sys::server::policy p;
+        p.threads = 4;
+        return p;
+    }
+
+    std::atomic<bool> m_enough{false};
+    jlib::sys::server m_server;
+    std::thread m_thread;
+};
+
+static void no_longer_than_that() {
+    std::cout << "\nno longer than that:\n";
+
+    const std::string ok200 = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n";
+
+    dripping s([&](const std::string& path) {
+        if(path == "/head") return std::string("HTTP/1.1 200 OK\r\nX-Slow: ");
+        if(path == "/length") return ok200 + "Content-Length: 1000000\r\n\r\n<p>";
+        if(path == "/x.css") return std::string("HTTP/1.1 200 OK\r\nContent-Type: text/css\r\n\r\np { display: none } ");
+        return ok200 + "\r\n<p>";
+    });
+
+    web::options o;
+    o.overall = 0.5;
+
+    const auto start = std::chrono::steady_clock::now();
+    const auto took = [&start] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
+
+    std::string bad;
+    for(const char* const p : { "/head", "/length", "/body" }) {
+        const std::string e = error_of(s.url(p), o);
+        if(e.find("took more than") == std::string::npos) bad += std::string(p) + ": " + e + "; ";
+    }
+
+    ok("a server that goes on for ever, in its head or its body, however long that is to be", bad.empty() && took() < 6, bad + std::to_string(took()));
+
+    // The page comes at once, and its stylesheet does not.
+    httpserver::server t(of({ { "/", sent("<link rel=stylesheet href=" + s.url("/x.css") + "><p>text") }, { "/quick", sent("<p>quick") } }));
+
+    o.sheets = std::make_shared<web::shelf>();
+    ok("a page is had without the stylesheet that is late, and half of that is not kept", text(web::read(t.url(), o)) == "text\n" && o.sheets->size() == 0);
+    ok("and one that is quick is not hurried", text(web::read(t.url("/quick"), o)) == "quick\n");
+
+    web::options p;
+    p.cut = std::make_shared<jlib::sys::cutoff>();
+
+    std::thread stop([&p] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        p.cut->cut();
+    });
+
+    const std::string e = error_of(s.url("/body"), p);
+    stop.join();
+    ok("nor has anybody to wait for that", e.find("was stopped") != std::string::npos, e);
+}
+
+static void only_their_own() {
+    std::cout << "\nonly their own:\n";
+
+    const std::string css = "text/css";
+
+    httpserver::server far(of({ { "/x.css", sent(".far { display: none }", css) }, { "/y.css", sent(".led { display: none }", css) } }));
+
+    // The same machine by another name, which is another site.
+    const std::string there = "http://localhost:" + std::to_string(far.port());
+
+    httpserver::server s(of({
+        { "/", sent("<link rel=stylesheet href=/own.css><link rel=stylesheet href=" + there + "/x.css><link rel=stylesheet href=/led.css>"
+                    "<style>.in { display: none }</style><p class=own>own<p class=far>far<p class=led>led<p class=imp>imp<p class=in>in<p>text") },
+        { "/own.css", sent("@import '" + there + "/z.css'; .own { display: none }", css) },
+        { "/led.css", to(there + "/y.css") }
+    }));
+
+    web::options o;
+    o.sheets = std::make_shared<web::shelf>();
+
+    ok("from anywhere, if nobody says", text(web::read(s.url(), o)) == "imp\n\ntext\n", text(web::read(s.url(), o)));
+
+    const std::size_t had = far.requests().size();
+
+    o.own_styles = true;
+
+    ok("or none from elsewhere: linked to, imported, led to or kept from before", text(web::read(s.url(), o)) == "far\n\nled\n\nimp\n\ntext\n",
+       text(web::read(s.url(), o)));
+    o.afresh = true;
+    web::read(s.url(), o);
+    ok("which do not hear of it", far.requests().size() == had, std::to_string(far.requests().size() - had));
+
+    // Fifty of somebody else's, and twelve of its own, by several connections.
+    std::string many, all;
+    for(int i = 0; i < 50; i++) many += "<link rel=stylesheet href=" + there + "/" + std::to_string(i) + ".css>";
+    for(int i = 0; i < 12; i++) {
+        many += "<link rel=stylesheet href=/" + std::to_string(i) + ".css>";
+        all += "<p class=c" + std::to_string(i) + ">" + std::to_string(i);
+    }
+
+    busy* self = nullptr;
+    busy b([&](const std::string& path) {
+        if(path == "/") return sent(many + all + "<p>text");
+        self->until(3);
+        return sent(".c" + std::to_string(std::atoi(path.c_str() + 1)) + " { display: none }", css);
+    });
+    self = &b;
+
+    ok("and its own are all there, however many others there are", text(web::read(b.url(), o)) == "text\n" && b.most >= 3,
+       text(web::read(b.url(), o)));
+}
+
 static void keeping_cookies() {
     std::cout << "\nkeeping cookies:\n";
 
@@ -669,6 +805,8 @@ int main() {
     keeping_cookies();
     several_at_once();
     the_next_page();
+    no_longer_than_that();
+    only_their_own();
     one_that_is_here_already();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures

@@ -94,6 +94,9 @@ struct errand {
     std::string url;
     std::shared_ptr<const std::string> body;    ///< of a form, to be sent there
 
+    /** To end it with, if nobody wants it any more. */
+    const std::shared_ptr<sys::cutoff> cut = std::make_shared<sys::cutoff>();
+
     std::mutex lock;
     bool done = false;
     web::page page;
@@ -118,7 +121,10 @@ std::shared_ptr<errand> send(const std::string& url, const web::options& o,
     g_running++;
 
     try {
-        std::thread([e, o] {
+        web::options mine = o;
+        mine.cut = e->cut;
+
+        std::thread([e, o = std::move(mine)] {
             web::page p;
             std::string error;
 
@@ -217,6 +223,7 @@ private:
     void go(const std::string& url, const std::string& from = "");
     void push(visit v);
     void forget();
+    void drop();
     void to(std::size_t which);
     void follow();
     void anyway();
@@ -301,6 +308,7 @@ void browser::fetch(const std::string& url, want w, std::size_t which, const std
 
     o.from = from;
     o.afresh = w == want::again;
+    drop();
     m_errand = send(url, o, std::move(body));
     m_want = w;
     m_which = which;
@@ -311,7 +319,7 @@ void browser::fetch(const std::string& url, want w, std::size_t which, const std
 
 void browser::push(visit v) {
     // It is for a place in a list that is about to be another list.
-    if(m_want != want::go) m_errand.reset();
+    if(m_want != want::go) drop();
 
     if(!m_visits.empty()) {
         m_visits[m_at].at = view().where();
@@ -325,6 +333,13 @@ void browser::push(visit v) {
 
     forget();
     size();
+}
+
+/** Not wait for what is being waited for, nor have it go on by itself. */
+void browser::drop() {
+    if(m_errand) m_errand->cut->cut();
+
+    m_errand.reset();
 }
 
 void browser::forget() {
@@ -412,7 +427,7 @@ void browser::go(const std::string& url, const std::string& from) {
 }
 
 void browser::to(std::size_t which) {
-    m_errand.reset();
+    drop();
 
     if(!m_visits[which].view) {
         fetch(m_visits[which].url, want::back, which);
@@ -952,7 +967,7 @@ int browser::run(const start& from) {
         // Whatever else it would do, there is something to be stopped.
         if(c == 27 && m_errand && !m_view.typing) {
             say("Stopped waiting for " + host_of(m_errand->url));
-            m_errand.reset();
+            drop();
             continue;
         }
 
@@ -961,6 +976,7 @@ int browser::run(const start& from) {
         else key(c);
     }
 
+    drop();
     m_screen.leave();
 
     return 0;
@@ -982,8 +998,11 @@ int browse(const start& from, const web::options& o, bool colour, bool mouse) {
         status = b.run(from);
     }
 
-    // A thread that is still out there would be using what exit() takes apart,
-    // and there is nothing here to be put away.
+    // They have been told to stop, which one that is looking up a name does not
+    // hear. It would be using what exit() takes apart, and there is nothing here
+    // to be put away.
+    for(int i = 0; i < 20 && g_running; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
     if(g_running) {
         std::fflush(stdout);
         std::_Exit(status);

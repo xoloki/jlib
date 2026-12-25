@@ -192,12 +192,12 @@ namespace {
         const double c = t > 0 && (most <= 0 || t < most) ? t : -1;
 
         if(proxied) {
-            if(tls) sock.reset(new sys::tlsproxystream(url.get_host(), port, phost, pport, false, c, t));
-            else    sock.reset(new sys::proxystream(url.get_host(), port, phost, pport, c, t));
+            if(tls) sock.reset(new sys::tlsproxystream(url.get_host(), port, phost, pport, false, c, t, o.cut));
+            else    sock.reset(new sys::proxystream(url.get_host(), port, phost, pport, c, t, o.cut));
         }
         else {
-            if(tls) sock.reset(new sys::tlsstream(url.get_host(), port, false, c, t, o.allow));
-            else    sock.reset(new sys::socketstream(url.get_host(), port, c, t, o.allow));
+            if(tls) sock.reset(new sys::tlsstream(url.get_host(), port, false, c, t, o.allow, o.cut));
+            else    sock.reset(new sys::socketstream(url.get_host(), port, c, t, o.allow, o.cut));
         }
 
         return sock;
