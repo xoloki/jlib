@@ -39,9 +39,7 @@ struct start {
  * Read pages in the terminal until somebody has had enough.
  *
  * The keys are in the help, which `?` shows and browse.cc has. A page is
- * fetched on a thread of its own, so that Escape can stop waiting for one. It
- * does not stop the fetching, which there is no way to: what comes of it is
- * thrown away, and leaving does not wait for it either.
+ * fetched on a thread of its own, so that Escape can stop it.
  *
  * @return an exit status, if it returns at all
  */

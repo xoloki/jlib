@@ -24,6 +24,7 @@
 #include <iostream>
 #include <sstream>
 #include <exception>
+#include <memory>
 #include <string>
 
 
@@ -31,6 +32,7 @@
 #include <cstdlib>
 
 #include <jlib/sys/address.hh>
+#include <jlib/sys/cutoff.hh>
 #include <jlib/sys/sys.hh>
 
 #include <netinet/in.h>
@@ -100,11 +102,16 @@ namespace jlib {
              * @param allow      asked about each address the name has, before
              *        it is connected to.  One that is refused is as if the name
              *        did not have it.
+             * @param cut        something to end this with from another
+             *        thread, connecting included; see cutoff.
              */
             basic_socketbuf(const std::string& host, unsigned int port,
                             double timeout = -1, double io_timeout = 0,
-                            const address_check& allow = address_check()) {
+                            const address_check& allow = address_check(),
+                            const std::shared_ptr<cutoff>& cut = nullptr) {
                 init_buffers();
+
+                m_cutoff = cut;
 
                 // Before open_socket, which calls configure, which applies it.
                 m_io_timeout = io_timeout;
@@ -118,6 +125,7 @@ namespace jlib {
                     open_socket(host, port, timeout, allow);
                 }
                 catch(...) {
+                    basic_socketbuf::close();
                     free_buffers();
                     throw;
                 }
@@ -286,6 +294,8 @@ namespace jlib {
                 if(std::getenv("JLIB_SYS_SOCKET_DEBUG"))
                     std::cerr << "basic_socketbuf::close()"<<std::endl;
                 if(m_sock != -1) {
+                    if(m_cutoff) m_cutoff->remove(m_sock);
+
                     ::close(m_sock);
                     m_sock = -1;
                 }
@@ -385,7 +395,11 @@ namespace jlib {
                 if(flags == -1)
                     return errno;
 
-                if(seconds > 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1)
+                // One that may be cut off is waited for a little at a time:
+                // not every system ends a connect because somebody asks.
+                const bool waits = seconds > 0 || m_cutoff;
+
+                if(waits && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1)
                     return errno;
 
                 int err = 0;
@@ -397,17 +411,29 @@ namespace jlib {
                     m_eintr = true;
                     err = EINTR;
                 }
-                else if(seconds > 0 && (errno == EINPROGRESS || errno == EWOULDBLOCK)) {
+                else if(waits && (errno == EINPROGRESS || errno == EWOULDBLOCK)) {
                     struct pollfd p;
 
                     p.fd = fd;
                     p.events = POLLOUT;
                     p.revents = 0;
 
-                    const int ms = static_cast<int>(seconds * 1000);
-                    const int r = ::poll(&p, 1, ms);
+                    int ms = seconds > 0 ? static_cast<int>(seconds * 1000) : -1;
+                    int r;
 
-                    if(r == 0) {
+                    for(;;) {
+                        const int step = !m_cutoff ? ms : ms < 0 || ms > 100 ? 100 : ms;
+
+                        r = ::poll(&p, 1, step);
+
+                        if(r != 0 || !m_cutoff || m_cutoff->is_cut()) break;
+                        if(ms >= 0 && (ms -= step) <= 0) break;
+                    }
+
+                    if(m_cutoff && m_cutoff->is_cut()) {
+                        err = ECANCELED;
+                    }
+                    else if(r == 0) {
                         err = ETIMEDOUT;
                     }
                     else if(r < 0) {
@@ -432,7 +458,7 @@ namespace jlib {
                     err = errno;
                 }
 
-                if(seconds > 0)
+                if(waits)
                     fcntl(fd, F_SETFL, flags);
 
                 return err;
@@ -508,6 +534,13 @@ namespace jlib {
 
                 ::freeaddrinfo(res);
 
+                // From here on it is ended with the others. Or it has been.
+                if(m_sock != -1 && m_cutoff && !m_cutoff->add(m_sock)) {
+                    ::close(m_sock);
+                    m_sock = -1;
+                    last = ECANCELED;
+                }
+
                 if(m_sock == -1 && !tried)
                     throw exception("not allowed to connect to " + host + ", which is " + refused);
 
@@ -532,6 +565,8 @@ namespace jlib {
             // default, so a set_timeout() before the connect is not overwritten
             // by one after it.
             double m_io_timeout = -1;
+
+            std::shared_ptr<cutoff> m_cutoff;
         };
         
         template<typename charT, typename traitT=std::char_traits<charT> >
@@ -546,12 +581,13 @@ namespace jlib {
 
             basic_socketstream(const std::string& host, unsigned int port,
                                double timeout = -1, double io_timeout = 0,
-                               const address_check& allow = address_check())
+                               const address_check& allow = address_check(),
+                               const std::shared_ptr<cutoff>& cut = nullptr)
                 : std::basic_iostream<charT,traitT>(NULL)
             {
                 m_buf = 0;
                 //exceptions(std::ios_base::badbit);
-                m_buf=new basic_socketbuf<charT,traitT>(host,port,timeout,io_timeout,allow);
+                m_buf=new basic_socketbuf<charT,traitT>(host,port,timeout,io_timeout,allow,cut);
                 this->init(m_buf);
             }
 

@@ -106,9 +106,11 @@ void usage(std::ostream& to) {
           "  --lang LANGS    which languages to ask for, \"en, de;q=0.5\"\n"
           "  --dark          say the screen is dark, for a page that asks\n"
           "  --no-styles     do not fetch stylesheets: faster, and shows more\n"
+          "  --own-styles    only stylesheets from the site itself, and nobody else's\n"
           "  --https-only    nothing over plain http, a redirect included\n"
           "  --public-only   nothing on this machine or this network\n"
-          "  --timeout N     seconds, 20\n"
+          "  --timeout N     seconds for a connection and for each read, 20\n"
+          "  --max-time N    seconds for all of a page; as long as it takes\n"
           "  --anyway        print a refusal as if it were the page\n"
           "  --help\n"
           "\n"
@@ -171,10 +173,12 @@ int parse(int argc, char** argv, options& o) {
         else if(a == "--plain") o.plain = true;
         else if(a == "--dark") o.web.medium.dark = true;
         else if(a == "--no-styles") o.web.styles = false;
+        else if(a == "--own-styles") o.web.own_styles = true;
         else if(a == "--https-only") o.web.https_only = true;
         else if(a == "--public-only") o.web.allow = [](const jlib::sys::address& x) { return x.is_public(); };
         else if(a == "--anyway") o.anyway = true;
         else if(a == "--lang") { if(!value(o.web.languages)) return USAGE; }
+        else if(a == "--max-time") { if(!number(0.1, n)) return USAGE; o.web.overall = n; }
         else if(a == "--timeout") { if(!number(0.1, n)) return USAGE; o.web.timeout = n; }
         else if(a == "--width") { if(!number(8, n)) return USAGE; o.width = std::size_t(n); }
         else if(a.size() > 1 && a[0] == '-') {

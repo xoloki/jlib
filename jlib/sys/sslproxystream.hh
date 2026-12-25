@@ -65,12 +65,13 @@ public:
     basic_tlsproxystream(const std::string& host, unsigned int port,
                          const std::string& phost, u_int pport,
                          bool delay = false, double timeout = -1,
-                         double io_timeout = 0)
+                         double io_timeout = 0,
+                         const std::shared_ptr<cutoff>& cut = nullptr)
         : basic_proxystream<charT,traitT>()
     {
         this->m_buf = new basic_sslproxybuf<charT,traitT>(host, delay,
                                                           host, port, phost, pport,
-                                                          timeout, io_timeout);
+                                                          timeout, io_timeout, cut);
         this->init(this->m_buf);
     }
 

@@ -105,6 +105,7 @@ TESTS = \
 	net_web_test \
 	net_cookies_test \
 	sys_address_test \
+	sys_cutoff_test \
 	net_websocket_test \
 	net_http_server_test \
 	net_http_async_server_test \
@@ -460,6 +461,9 @@ net_cookies_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPEN
 
 net_web_test_SOURCES = net_web_test.cc httpserver.hh
 net_web_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+sys_cutoff_test_SOURCES = sys_cutoff_test.cc
+sys_cutoff_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)
 
 sys_address_test_SOURCES = sys_address_test.cc
 sys_address_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)

@@ -159,6 +159,11 @@ namespace jlib {
                 // OpenSSL requires of a retry after WANT_READ.  Anything that
                 // later teaches this to accumulate into a partly-full get
                 // area has to keep that true.
+                //
+                // Guarded, because reading writes as well: an alert about what
+                // was read, or an answer to a change of keys.
+                sigpipe_guard guard;
+
                 const int count = SSL_read(m_ssl, this->eback(), BUF_SIZE);
 
                 // <= 0, not < 0: SSL_read returns 0 for a connection that has
@@ -513,6 +518,12 @@ namespace jlib {
                     SSL_set_tlsext_host_name(m_ssl, m_verify_host.c_str());
                 }
 
+                // It writes, and whoever is at the other end may have gone, or
+                // a cutoff have ended it. accept_tls() had this and this did
+                // not, so that a server which hung up in the middle of a
+                // handshake could kill a client of it on Linux.
+                sigpipe_guard guard;
+
                 throw_if("SSL_connect", SSL_connect(m_ssl));
             }
 
@@ -588,14 +599,15 @@ namespace jlib {
             basic_tlsstream(const std::string& host, unsigned int port,
                             bool delay = false, double timeout = -1,
                             double io_timeout = 0,
-                            const address_check& allow = address_check())
+                            const address_check& allow = address_check(),
+                            const std::shared_ptr<cutoff>& cut = nullptr)
                 : basic_socketstream<charT,traitT>()
             {
                 if(getenv("JLIB_SYS_SOCKET_DEBUG"))
                     std::cerr << "basic_tlsstream::basic_tlsstream(" << host << ", " << port << ", " << std::boolalpha << delay << ")"<<std::endl;
                 this->m_buf = new basic_sslbuf<charT,traitT>(host, delay, host,
                                                              port, timeout,
-                                                             io_timeout, allow);
+                                                             io_timeout, allow, cut);
                 this->init(this->m_buf);
             }
             

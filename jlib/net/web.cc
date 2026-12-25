@@ -66,16 +66,72 @@ bool one_of(const std::string& s, std::initializer_list<const char*> all) {
 
 std::string without_fragment(const std::string& url) { return url.substr(0, url.find('#')); }
 
+/** Whose a URL is, or empty if it is nobody's: a file, say. */
+std::string site_of(const std::string& url) {
+    try {
+        util::URL u;
+        u.parse(without_fragment(url));
+
+        return cookies::site(lower(u.get_host()));
+    }
+    catch(std::exception&) {
+        return "";
+    }
+}
+
+/** Ends what a cutoff is for when its time has come, if it is still there. */
+class deadline {
+public:
+    deadline(double seconds, std::shared_ptr<sys::cutoff> cut) : m_cut(std::move(cut)) {
+        if(seconds <= 0) return;
+
+        m_thread = std::thread([this, seconds] {
+            std::unique_lock<std::mutex> hold(m_lock);
+
+            if(m_ended.wait_for(hold, std::chrono::duration<double>(seconds), [this] { return m_done; })) return;
+
+            m_passed = true;
+            m_cut->cut();
+        });
+    }
+
+    ~deadline() {
+        {
+            std::lock_guard<std::mutex> hold(m_lock);
+            m_done = true;
+        }
+
+        m_ended.notify_all();
+        if(m_thread.joinable()) m_thread.join();
+    }
+
+    deadline(const deadline&) = delete;
+    deadline& operator=(const deadline&) = delete;
+
+    bool passed() const {
+        std::lock_guard<std::mutex> hold(m_lock);
+        return m_passed;
+    }
+
+private:
+    std::shared_ptr<sys::cutoff> m_cut;
+    mutable std::mutex m_lock;
+    std::condition_variable m_ended;
+    bool m_done = false, m_passed = false;
+    std::thread m_thread;
+};
+
 /** Requests, and what they have in common. */
 class session {
 public:
-    explicit session(const options& o) : m_o(o), m_until(clock::now() + seconds(o.timeout)) {}
+    session(const options& o, std::shared_ptr<sys::cutoff> cut)
+        : m_o(o), m_cut(std::move(cut)), m_until(clock::now() + seconds(o.timeout)) {}
 
     /**
      * Another for the same page, with connections of its own, since each is one
      * thread's. What it asks for is that page's idea.
      */
-    session(const session& of, bool outside) : m_o(of.m_o), m_theirs(true), m_outside(outside), m_until(of.m_until) {}
+    session(const session& of, bool outside) : m_o(of.m_o), m_cut(of.m_cut), m_theirs(true), m_outside(outside), m_site(of.m_site), m_until(of.m_until) {}
 
     session(const session&) = delete;
     session& operator=(const session&) = delete;
@@ -125,6 +181,12 @@ public:
         }
     }
 
+    /** Whether it was ended, and what has come may not be all there was. */
+    bool cut() const { return m_cut->is_cut(); }
+
+    /** Have nothing but pages from anywhere but here: options::own_styles. */
+    void only(const std::string& site) { m_site = site; }
+
     /** Let go of every connection there is. */
     void hang_up() { m_open.clear(); }
 
@@ -132,7 +194,7 @@ public:
     void led_on() { m_theirs = true; }
 
     /** Enough of stylesheets: a page can be read without. */
-    bool late() const { return m_o.timeout > 0 && clock::now() > m_until; }
+    bool late() const { return cut() || (m_o.timeout > 0 && clock::now() > m_until); }
     void give(double more) { m_until = clock::now() + seconds(more); }
 
 private:
@@ -185,6 +247,9 @@ private:
                             const std::string* body)
     {
         const util::URL url = parsed(at);
+
+        // Where a redirect leads as well, or it would be a way round.
+        if(!page && m_o.own_styles && site_of(at) != m_site) throw error("not at the page's own site: " + at);
 
         const std::string scheme = url.get_protocol();
 
@@ -248,6 +313,7 @@ private:
         o.max_body = most;
         o.user_agent = m_o.user_agent;
         o.url_proxy = false;
+        o.cut = m_cut;
 
         o.allow = [this, origin](const sys::address& a) {
             if(m_o.allow && !m_o.allow(a)) return false;
@@ -267,12 +333,15 @@ private:
     }
 
     const options& m_o;
+    const std::shared_ptr<sys::cutoff> m_cut;
 
     std::map<std::string, std::unique_ptr<http::connection> > m_open;
 
     /** Whether a URL is now a page's idea, and whether a page was from outside. */
     bool m_theirs = false;
     bool m_outside = false;
+
+    std::string m_site;
 
     /** The origins that turned out to be on this machine or this network. */
     std::set<std::string> m_inside;
@@ -290,7 +359,11 @@ class sheets {
 public:
     sheets(session& s, const options& o, css::styles& into) : m_s(s), m_o(o), m_into(into), m_left(o.most) {}
 
-    void all(const html::document& page, const std::string& base) {
+    /** @param where the page's own URL, and `base` what its links are from */
+    void all(const html::document& page, const std::string& where, const std::string& base) {
+        m_site = site_of(where);
+        m_s.only(m_site);
+
         std::vector<source> top;
 
         for(css::source& from : css::sources(page)) {
@@ -355,8 +428,12 @@ private:
 
         const std::string url = util::URL::resolve(base, from.href);
 
+        if(!own(url)) return;
+
         if(m_got.emplace(url, nullptr).second) into.push_back({ url, outside, nullptr });
     }
+
+    bool own(const std::string& url) const { return !m_o.own_styles || (!m_site.empty() && site_of(url) == m_site); }
 
     /** In the order that they count, each where it is first asked for. */
     void add(const css::source& from, const std::string& base, int depth) {
@@ -446,7 +523,7 @@ private:
         const std::shared_ptr<const sheet> s = m_o.sheets->find(j.url);
 
         // What was had by somebody here may not be told to somebody there.
-        return s && (s->outside || !j.outside) ? s : nullptr;
+        return s && (s->outside || !j.outside) && own(s->where) ? s : nullptr;
     }
 
     /**
@@ -463,7 +540,8 @@ private:
 
             const session::answer a = s.get(j.url, "text/css,*/*;q=0.1", m_o.most, false);
 
-            if(!a.response.ok()) return nullptr;
+            // Half of one could hide what the rest of it shows.
+            if(!a.response.ok() || s.cut()) return nullptr;
 
             std::string charset;
 
@@ -499,6 +577,7 @@ private:
     const options& m_o;
     css::styles& m_into;
 
+    std::string m_site;
     std::size_t m_left;
     std::map<std::string, std::shared_ptr<const sheet> > m_got;     ///< null for one that there was not
     std::set<std::string> m_used;
@@ -631,7 +710,7 @@ page made_of(session& s, const std::string& bytes, const std::string& sent_as, c
     css::styles styles(o.medium);
 
     s.led_on();
-    sheets(s, o, styles).all(d, base);
+    sheets(s, o, styles).all(d, where, base);
 
     util::page::options p;
     p.base = where;
@@ -675,7 +754,15 @@ std::string refresh(const std::string& bytes, const std::string& where) {
 }
 
 static page fetched(const std::string& url, const std::string* body, const options& o) {
-    session s(o);
+    const std::shared_ptr<sys::cutoff> cut = o.cut ? o.cut : std::make_shared<sys::cutoff>();
+
+    const deadline limit(o.overall, cut);
+    session s(o, cut);
+
+    const auto ended = [&] {
+        return limit.passed() ? error(url + " took more than " + std::to_string(long(o.overall + 0.5)) + " seconds")
+            : error(url + " was stopped");
+    };
 
     std::string at = url;
 
@@ -686,11 +773,16 @@ static page fetched(const std::string& url, const std::string* body, const optio
             a = s.get(at, "text/html,application/xhtml+xml,text/*;q=0.8,*/*;q=0.5", o.most, true, hop ? nullptr : body);
         }
         catch(error&) {
+            if(cut->is_cut()) throw ended();
             throw;
         }
         catch(std::exception& e) {
+            if(cut->is_cut()) throw ended();
             throw error(e.what());
         }
+
+        // What had no length is as long as the connection was, and that was ended.
+        if(cut->is_cut()) throw ended();
 
         const std::string type = a.response.fields().get("Content-Type");
 
@@ -770,7 +862,10 @@ page read(const std::string& url, const options& o) { return fetched(url, nullpt
 page send(const std::string& url, const std::string& body, const options& o) { return fetched(url, &body, o); }
 
 page read(const std::string& bytes, const std::string& type, const std::string& where, const options& o) {
-    session s(o);
+    const std::shared_ptr<sys::cutoff> cut = o.cut ? o.cut : std::make_shared<sys::cutoff>();
+
+    const deadline limit(o.overall, cut);
+    session s(o, cut);
 
     s.give(o.timeout);
 

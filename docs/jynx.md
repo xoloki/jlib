@@ -25,7 +25,7 @@ The title is at the top, and the bottom line says where the page is from, or whe
 | Left, Right | back, forward |
 | `o`, `e` | a new address, or this one to change |
 | `r` | fetch the page again, and its stylesheets |
-| Escape | stop waiting for one |
+| Escape | stop fetching one |
 | `/`, `n`, `N` | look for some words, the next, the one before |
 | `s` | search the site, if the page has a search box |
 | `c` | the contents: the page's headings, beside it if there is room |
@@ -66,9 +66,11 @@ With `--dump` on a terminal there is bold and underlining, and links can be clic
 | `--no-styles` | do not fetch stylesheets: faster, and shows things the page hides |
 | `--dark` | say that the screen is dark, for a page that asks |
 | `--lang LANGS` | which languages to ask for, as in `"de, en;q=0.5"` |
+| `--own-styles` | only stylesheets from the site itself |
 | `--https-only` | nothing over plain http, even if a page redirects there |
 | `--public-only` | nothing on this machine or this network |
 | `--timeout N` | seconds for a connection and for each read; 20 |
+| `--max-time N` | seconds for all of a page; otherwise as long as it takes |
 | `--no-cookies` | keep none |
 | `--no-mouse` | leave the mouse to the terminal |
 
@@ -98,9 +100,11 @@ Of forty well-known sites tried in December 2026, thirty-two could be read, four
 
 **It may not send jynx somewhere private.** A page from the internet can name `http://192.168.1.1/` as its stylesheet, or redirect there. Once something has come from a public address, jynx connects only to public ones. The check is on the address and not the name, so a name that resolves to a private address is no way round it. A page on your own machine may lead anywhere.
 
+**It need not tell anybody else that you are there.** jynx fetches a page and its stylesheets, and no pictures, no fonts, no scripts and no frames, which is where advertisements are. Stylesheets may be at another company, which is told of your address and nothing else. `--own-styles` has none of those: of forty well-known sites all but GitHub and Ars Technica looked the same, and those two showed a good deal that they meant to hide. `--no-styles` fetches the page alone.
+
 **It may not read your files.** A link from a site to `file:///etc/passwd` is not followed. One from a file of yours to another is.
 
-**It may not go on for ever.** A page stops at 16 MB, its stylesheets together at another 16 MB, forty of them and 20 seconds, and redirects at ten. A server that sends slowly but never quite stops is the exception: there is no limit on the whole, and when reading, Escape is the way out.
+**It may not go on for ever.** A page stops at 16 MB, its stylesheets together at another 16 MB, forty of them and 20 seconds, and redirects at ten. A server that sends slowly but never quite stops is another matter: `--max-time N` is a limit on the whole, and there is none unless you say so. When reading, Escape ends it.
 
 **One site may not use your login at another.** Cookies are kept in memory until jynx ends, and are never written down, so you are logged out by leaving, or by `K`. A cookie goes back only to whoever set it. A page's stylesheets neither send any nor leave any. A form on one site that is sent to another goes without your cookies there, unless that site has said that it wants them.
 
