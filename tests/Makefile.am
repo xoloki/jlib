@@ -474,7 +474,8 @@ sys_address_test_SOURCES = sys_address_test.cc
 sys_address_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)
 
 # What jynx shows and where somebody is in it, which knows of no terminal.
-app_reader_test_SOURCES = app_reader_test.cc $(top_srcdir)/jlib/apps/browser/reader.cc
+app_reader_test_SOURCES = app_reader_test.cc $(top_srcdir)/jlib/apps/browser/pictures.cc \
+                          $(top_srcdir)/jlib/apps/browser/reader.cc
 app_reader_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 
 # jynx on a terminal of its own.  JYNX overrides the path, as JUANACO does.

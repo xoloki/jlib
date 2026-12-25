@@ -124,6 +124,59 @@ static void serve(sys::socketstream& s, tally& t, bool close_after_first,
     }
 }
 
+/** options::reads: a body that is not wanted is not waited for, nor taken for the next answer. */
+static void a_body_that_is_not_read() {
+    std::cout << "\na body that is not read:\n";
+
+    tally t;
+
+    sys::server server(0,
+                       [&t](sys::socketstream& s, const sys::peer&) {
+                           serve(s, t, false, 1000);
+                       },
+                       "127.0.0.1");
+
+    server.on_error([](const std::exception&, const sys::peer&) {});
+
+    std::thread th([&server]{ server.run(); });
+
+    const std::string base = "http://127.0.0.1:" + std::to_string(server.port());
+
+    {
+        bool wanted = false;
+
+        http::options o;
+        o.max_body = 1000;
+        o.reads = [&wanted](const http::Response& r) { return wanted || r.status() != 200; };
+
+        http::connection c(util::URL(base + "/"), o);
+
+        const http::Response a = c.request("GET", util::URL(base + "/one"));
+
+        ok("there is all of the answer but that", a.status() == 200 && a.body().empty() &&
+           a.fields().get("Content-Length") == "1000", a.fields().get("Content-Length"));
+        ok("  and the connection is closed, since that is what is on it", !c.live());
+
+        wanted = true;
+
+        const http::Response b = c.request("GET", util::URL(base + "/two"));
+
+        ok("the next is answered on another", b.status() == 200 && b.body().size() == 1000 && c.live(),
+           std::to_string(b.body().size()));
+        // The server has one at a time, and this would wait for it.
+        c.close();
+
+        ok("one request on its own is the same", http::get(util::URL(base + "/three"), util::http::fields(), [] {
+            http::options none;
+            none.reads = [](const http::Response&) { return false; };
+            return none;
+        }()).body().empty());
+    }
+
+    server.stop();
+    th.join();
+}
+
 static void three_requests_one_socket() {
     std::cout << "\nthree requests down one connection:\n";
 
@@ -304,6 +357,7 @@ int main() {
     three_requests_one_socket();
     a_server_that_says_close();
     a_body_taken_as_it_arrives();
+    a_body_that_is_not_read();
     a_target_for_somewhere_else();
 
     // What a green run does not establish.

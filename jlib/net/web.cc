@@ -23,6 +23,7 @@
 #include <jlib/util/content_type.hh>
 #include <jlib/util/encoding.hh>
 #include <jlib/util/html.hh>
+#include <jlib/util/image.hh>
 #include <jlib/util/utf8.hh>
 #include <jlib/util/util.hh>
 
@@ -120,6 +121,12 @@ private:
     bool m_done = false, m_passed = false;
     std::thread m_thread;
 };
+
+/** Whether something is sent as a picture of a kind that util::image reads. */
+bool as_picture(const std::string& sent_as) {
+    return util::content_type::valid(sent_as) &&
+        one_of(util::content_type::parse(sent_as).essence(), { "image/png", "image/jpeg", "image/jpg" });
+}
 
 /** Requests, and what they have in common. */
 class session {
@@ -269,6 +276,8 @@ private:
             if(!all.empty()) send.add("Cookie", all);
         }
 
+        m_page = page;
+
         // One connection for a site's stylesheets, however many there are.
         std::unique_ptr<http::connection>& c = m_open[origin];
 
@@ -315,6 +324,11 @@ private:
         o.url_proxy = false;
         o.cut = m_cut;
 
+        // What is a picture and not a page is fetched when it is asked for.
+        if(m_o.pictures) o.reads = [this](const http::Response& r) {
+            return !m_page || !r.ok() || !as_picture(r.fields().get("Content-Type"));
+        };
+
         o.allow = [this, origin](const sys::address& a) {
             if(m_o.allow && !m_o.allow(a)) return false;
 
@@ -336,6 +350,9 @@ private:
     const std::shared_ptr<sys::cutoff> m_cut;
 
     std::map<std::string, std::unique_ptr<http::connection> > m_open;
+
+    /** Whether what is being fetched is a page. */
+    bool m_page = false;
 
     /** Whether a URL is now a page's idea, and whether a page was from outside. */
     bool m_theirs = false;
@@ -650,6 +667,45 @@ std::string refusal(int status, const http::fields& sent, const std::string& tit
     return status ? kind + ", " + std::to_string(status) : kind;
 }
 
+/** A page with nothing in it but a picture, which is what is there. */
+page made_of_picture(const std::string& where, const std::string& type, unsigned long long size) {
+    page out;
+
+    out.url = where;
+    out.type = type;
+    out.content.where = where;
+
+    std::string name = without_fragment(where);
+    name = name.substr(0, name.find('?'));
+    name = util::uri::decode(name.substr(name.rfind('/') + 1));
+
+    // It is somebody's, and for a terminal.
+    name = util::page::text(util::page::lines(util::page::plain(util::utf8_valid(name) ? name : "", ""), 200));
+    for(char& c : name) if(c == '\n') c = ' ';
+    name = util::trim(name);
+
+    if(name.empty()) name = "picture";
+
+    out.content.title = name;
+    out.content.pictures.push_back({ without_fragment(where), name });
+
+    util::page::block b;
+    util::page::piece p;
+
+    p.text = name;
+    p.picture = 0;
+    b.text.push_back(p);
+    out.content.blocks.push_back(b);
+
+    p.text = type;
+    if(size) p.text += ", " + (size < 1000000 ? std::to_string((size + 999) / 1000) + " kB" : std::to_string((size + 500000) / 1000000) + " MB");
+    p.picture = -1;
+    b.text.assign(1, p);
+    out.content.blocks.push_back(b);
+
+    return out;
+}
+
 /** Bytes, and what they were sent as, made into something to read. */
 page made_of(session& s, const std::string& bytes, const std::string& sent_as, const std::string& where,
              const options& o)
@@ -715,6 +771,7 @@ page made_of(session& s, const std::string& bytes, const std::string& sent_as, c
     util::page::options p;
     p.base = where;
     p.main = o.main;
+    p.pictures = o.pictures;
 
     out.content = util::page::read(d, styles.of(d), p);
 
@@ -786,6 +843,16 @@ static page fetched(const std::string& url, const std::string* body, const optio
 
         const std::string type = a.response.fields().get("Content-Type");
 
+        if(o.pictures && a.response.ok() && as_picture(type)) {
+            page p = made_of_picture(a.url, util::content_type::parse(type).essence(),
+                                     std::strtoull(a.response.fields().get("Content-Length").c_str(), nullptr, 10));
+
+            p.status = a.response.status();
+            p.outside = s.outside();
+
+            return p;
+        }
+
         // In a page that is only there to say so.
         if(hop < o.redirects && a.response.ok() && lower(type).find("html") != std::string::npos) {
             const std::string to = refresh(a.response.body(), a.url);
@@ -797,6 +864,8 @@ static page fetched(const std::string& url, const std::string* body, const optio
             }
         }
 
+        const bool outside = s.outside();
+
         // The stylesheets have as long again as one answer may take, and no
         // more between them.
         s.give(o.timeout);
@@ -804,6 +873,7 @@ static page fetched(const std::string& url, const std::string* body, const optio
         page p = made_of(s, a.response.body(), type, a.url, o);
 
         p.status = a.response.status();
+        p.outside = outside;
         p.refused = refusal(p.status, a.response.fields(), p.content.title, words(p.content, 4000));
 
         return p;
@@ -861,7 +931,52 @@ page read(const std::string& url, const options& o) { return fetched(url, nullpt
 
 page send(const std::string& url, const std::string& body, const options& o) { return fetched(url, &body, o); }
 
+file picture(const std::string& url, const page& from, const options& o) {
+    const std::shared_ptr<sys::cutoff> cut = o.cut ? o.cut : std::make_shared<sys::cutoff>();
+
+    const deadline limit(o.overall, cut);
+
+    // Not of the page's own site alone, whatever the stylesheets are to be:
+    // somebody has asked for this one, and was told whose it is.
+    options mine = o;
+    mine.own_styles = false;
+
+    session s(mine, cut);
+
+    s.led_on();
+    s.outside(from.outside);
+
+    try {
+        session::answer a = s.get(url, "image/png,image/jpeg;q=0.9", o.most_picture, false);
+
+        if(cut->is_cut()) throw error(limit.passed() ? url + " took too long" : url + " was stopped");
+        if(!a.response.ok()) throw error(url + " answered " + std::to_string(a.response.status()));
+
+        file f;
+
+        f.url = a.url;
+        f.bytes = a.response.body();
+
+        const std::string type = a.response.fields().get("Content-Type");
+        if(util::content_type::valid(type)) f.type = util::content_type::parse(type).essence();
+
+        return f;
+    }
+    catch(error&) {
+        throw;
+    }
+    catch(std::exception& e) {
+        throw error(cut->is_cut() ? url + (limit.passed() ? " took too long" : " was stopped") : std::string(e.what()));
+    }
+}
+
 page read(const std::string& bytes, const std::string& type, const std::string& where, const options& o) {
+    if(o.pictures && type.empty()) {
+        const std::string kind = util::image::kind(bytes);
+
+        if(one_of(kind, { "png", "jpeg" })) return made_of_picture(where, "image/" + kind, bytes.size());
+    }
+
     const std::shared_ptr<sys::cutoff> cut = o.cut ? o.cut : std::make_shared<sys::cutoff>();
 
     const deadline limit(o.overall, cut);

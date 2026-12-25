@@ -82,6 +82,8 @@ That list is in the header so it stays true. **The way a narrow thing becomes a 
 
 **The check is on the address, at the moment of connecting.** `sys::address_check` is asked about each address a name resolves to, by the code about to connect to it. Looking the name up first and then connecting to the name would be two lookups, and whoever answers for the name may answer differently the second time. `web::options::allow` takes the same kind of check for callers with a rule of their own, and `sys::address::is_public()` is the one for a URL that came from a model.
 
+**`web::picture()` fetches one picture of a page**, and `web::read()` never does. The page says where its pictures are, in `content.pictures`. It is fetched as a stylesheet is, without cookies or a referrer, and a page from outside may not have one from inside. What comes back is bytes: nothing here decodes them. With `options::pictures`, a link straight to a PNG or a JPEG is read as a page with that one picture in it, and its body is not: `http::options::reads` is asked when the head is here whether to have the rest.
+
 **`web::send()` is for a form**, with POST. It is sent once: if the connection fails there is no telling whether it arrived. A redirect after it is followed with a GET, and one that says to send it all again is only believed if it is to the same site.
 
 **Stylesheets are most of what a page is waited for**, and are fetched six at a time, which is what a browser does. What they say is in the order of the page whichever comes first. `options::sheets` is somewhere to keep them for the next page. `options::allow` and `options::outside` may be asked by several threads at once because of this.

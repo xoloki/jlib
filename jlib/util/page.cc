@@ -180,7 +180,7 @@ const std::size_t MOST_OPTIONS = 50000;
 class reader {
 public:
     reader(const html::document& page, const css::computed& styles, const options& o)
-        : m_page(page), m_styles(styles), m_base(o.base)
+        : m_page(page), m_styles(styles), m_base(o.base), m_say_pictures(o.pictures)
     {
         m_out.where = o.base;
 
@@ -359,9 +359,10 @@ private:
 
     // -- Putting text down
 
-    void raw(std::string_view s, unsigned looks, int link, int field = -1) {
-        if(m_text.empty() || m_text.back().looks != looks || m_text.back().link != link || m_text.back().field != field)
-            m_text.push_back({ std::string(), looks, link, field });
+    void raw(std::string_view s, unsigned looks, int link, int field = -1, int picture = -1) {
+        const piece as = { std::string(), looks, link, field, picture };
+
+        if(m_text.empty() || !m_text.back().like(as)) m_text.push_back(as);
 
         m_text.back().text += s;
         m_said += s.size();
@@ -401,11 +402,11 @@ private:
 
         owed();
 
-        if(!m_script) return raw(s, looks, m_link, m_field);
+        if(!m_script) return raw(s, looks, m_link, m_field, m_picture);
 
         for(const char& c : s) {
             const std::string_view up = script(c, m_script == '^');
-            raw(up.empty() ? std::string_view(&c, 1) : up, looks, m_link, m_field);
+            raw(up.empty() ? std::string_view(&c, 1) : up, looks, m_link, m_field, m_picture);
         }
     }
 
@@ -1114,7 +1115,13 @@ private:
             return true;
 
         if(name == "img") {
-            picture(n, value("alt"));
+            std::string says = value("alt");
+
+            m_picture = picture_of(n, says);
+            if(m_picture >= 0 && says.empty() && m_say_pictures && worth_saying(n)) says = "picture";
+
+            picture(n, says);
+            m_picture = -1;
             return true;
         }
 
@@ -1161,6 +1168,88 @@ private:
             table(n);
             return true;
         }
+
+        return false;
+    }
+
+    // -- Pictures
+
+    /** A number that an attribute says, or none if it says nothing of the kind. */
+    static long pixels(const node* n, const char* name) { return number_in(n, name, -1); }
+
+    /**
+     * Of what there is in a `srcset`, the smallest that is as wide as anybody
+     * here can see, or if it does not say how wide they are, the first.
+     */
+    static std::string from_set(const std::string& s) {
+        std::string best;
+        long wide = 0;
+
+        for(std::size_t at = 0; at < s.size(); ) {
+            while(at < s.size() && (is_space(s[at]) || s[at] == ',')) at++;
+
+            std::size_t end = at;
+            while(end < s.size() && !is_space(s[end])) end++;
+
+            std::string url = s.substr(at, end - at);
+            const std::size_t next = std::min(s.size(), s.find(',', end));
+            const std::string says = clean(s.substr(end, next - end));
+
+            // One with nothing after it may have the comma at the end of it.
+            while(!url.empty() && url.back() == ',') url.pop_back();
+
+            const long w = !says.empty() && says.back() == 'w' ? std::strtol(says.c_str(), nullptr, 10) : 0;
+
+            if(!url.empty() && (best.empty() || (w && (wide < 400 ? w > wide : w >= 400 && w < wide)))) {
+                best = url;
+                wide = w;
+            }
+
+            at = says.empty() && end < s.size() && s[end - 1] == ',' ? end : next;
+        }
+
+        return best;
+    }
+
+    /** Which picture an `<img>` is, or -1 if it is none that can be had. */
+    int picture_of(const node* n, const std::string& says) {
+        const long w = pixels(n, "width"), h = pixels(n, "height");
+
+        if((w >= 0 && w <= 2) || (h >= 0 && h <= 2) || m_out.pictures.size() >= MOST_FIELDS) return -1;
+
+        // What is there until a script puts the picture there is not it.
+        for(const char* const name : { "src", "data-src", "data-lazy-src", "data-original", "srcset", "data-srcset" }) {
+            const std::string* const v = n->get(name);
+
+            if(!v || blank(*v)) continue;
+
+            const bool set = std::string_view(name).ends_with("srcset");
+            const std::string url = address(set ? from_set(*v) : clean(*v));
+            const std::string scheme = lower(url.substr(0, url.find(':')));
+
+            if(!one_of(scheme, { "http", "https", "file" })) continue;
+
+            m_out.pictures.push_back({ url, says });
+
+            return int(m_out.pictures.size()) - 1;
+        }
+
+        return -1;
+    }
+
+    /**
+     * Whether one that the page says nothing of is to be seen. `alt=""` is how
+     * it says that one is only for looks, which is as often as not said of what
+     * has a caption.
+     */
+    static bool worth_saying(const node* n) {
+        const long w = pixels(n, "width"), h = pixels(n, "height");
+
+        if((w >= 0 && w < 48) || (h >= 0 && h < 48)) return false;
+        if(!n->get("alt")) return true;
+
+        int up = 0;
+        for(const node* p = n->parent; p && up < 6; p = p->parent, up++) if(p->is("figure")) return true;
 
         return false;
     }
@@ -1672,6 +1761,8 @@ private:
     unsigned m_looks = PLAIN;
     int m_link = -1;
     int m_field = -1;
+    int m_picture = -1;
+    const bool m_say_pictures;
     /** A heading that is not a block: which, and where in m_text it ends. */
     int m_inline_level = 0;
     std::size_t m_inline_end = 0;
@@ -1712,12 +1803,17 @@ std::size_t columns_of(const pieces& all) {
     return n;
 }
 
-void add(pieces& to, const std::string& s, unsigned looks = PLAIN, int link = -1, int field = -1) {
+void add(pieces& to, const std::string& s, const piece& as) {
     if(s.empty()) return;
 
-    if(!to.empty() && to.back().looks == looks && to.back().link == link && to.back().field == field) to.back().text += s;
-    else to.push_back({ s, looks, link, field });
+    if(!to.empty() && to.back().like(as)) to.back().text += s;
+    else {
+        to.push_back(as);
+        to.back().text = s;
+    }
 }
+
+void add(pieces& to, const std::string& s, unsigned looks = PLAIN, int link = -1) { add(to, s, piece{ "", looks, link }); }
 
 /** One character, as far as where a line may end goes. */
 struct glyph {
@@ -1785,7 +1881,7 @@ std::vector<pieces> wrapped(pieces all, std::size_t width) {
             while(last < to && g[last].in == in) last++;
 
             add(one, plain_spaces(all[in].text.substr(g[from].begin, g[last - 1].end - g[from].begin)),
-                all[in].looks, all[in].link, all[in].field);
+                all[in]);
             from = last;
         }
 
@@ -2068,7 +2164,7 @@ std::vector<pieces> table_lines(const block& b, std::size_t width) {
                 std::size_t used = 0;
 
                 if(l < cells[k].size()) {
-                    for(const piece& p : cells[k][l]) add(one, p.text, p.looks, p.link, p.field);
+                    for(const piece& p : cells[k][l]) add(one, p.text, p);
                     used = columns_of(cells[k][l]);
                 }
 
@@ -2107,7 +2203,7 @@ std::vector<pieces> split_lines(const pieces& all) {
         for(;;) {
             const std::size_t end = p.text.find('\n', at);
 
-            add(out.back(), p.text.substr(at, end == std::string::npos ? end : end - at), p.looks, p.link, p.field);
+            add(out.back(), p.text.substr(at, end == std::string::npos ? end : end - at), p);
 
             if(end == std::string::npos) break;
 
@@ -2297,7 +2393,9 @@ private:
                         }
                     }
 
-                    add(one, plain_spaces(s2), p.looks | CODE, p.link, p.field);
+                    piece as = p;
+                    as.looks |= CODE;
+                    add(one, plain_spaces(s2), as);
                 }
 
                 all.push_back(std::move(one));
@@ -2311,6 +2409,10 @@ private:
         case kind::rule:
             all.push_back({ { repeated("─", room), PLAIN, -1 } });
             break;
+
+        case kind::space:
+            all.resize(std::size_t(std::max(b.level, 0)));
+            break;
         }
 
         for(std::size_t l = 0; l < all.size(); l++) {
@@ -2318,7 +2420,7 @@ private:
 
             one.from = i;
             add(one.text, l ? s.rest : s.first);
-            for(const piece& p : all[l]) add(one.text, p.text, p.looks, p.link, p.field);
+            for(const piece& p : all[l]) add(one.text, p.text, p);
 
             out.push_back(std::move(one));
         }
@@ -2459,6 +2561,9 @@ std::vector<std::string> markdown_lines(const block& b, const content& c, addres
     switch(b.type) {
     case kind::rule:
         return { "---" };
+
+    case kind::space:
+        return {};
 
     case kind::code: {
         std::string all;

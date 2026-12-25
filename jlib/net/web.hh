@@ -143,6 +143,9 @@ struct options {
     /** The most of a page to read, and of a page's stylesheets together. */
     std::size_t most = 16 << 20;
 
+    /** The most of a picture, for picture(). A camera makes them of 25 MB. */
+    std::size_t most_picture = 64 << 20;
+
     unsigned int redirects = 10;
 
     /** Whether to have nothing to do with http, a redirect to it included. */
@@ -201,6 +204,13 @@ struct options {
 
     /** Only the main part: util::page::options::main. */
     bool main = false;
+
+    /**
+     * Say where there are pictures: util::page::options::pictures. And what is
+     * itself one, PNG or JPEG, is then a page with that in it and its bytes are
+     * not read, since they are for picture() to fetch. It is an error if not.
+     */
+    bool pictures = false;
 };
 
 struct page {
@@ -222,6 +232,16 @@ struct page {
 
     /** There is next to nothing in it, and it has scripts that would add to it. */
     bool scripts = false;
+
+    /** Whether it came from outside: see options::outside. */
+    bool outside = false;
+};
+
+/** Something that is not a page: a picture in one. */
+struct file {
+    std::string url;            ///< where it was in the end
+    std::string type;           ///< "image/png", if it says
+    std::string bytes;
 };
 
 /**
@@ -246,6 +266,18 @@ page read(const std::string& url, const options& o = options());
  * @param body application/x-www-form-urlencoded
  */
 page send(const std::string& url, const std::string& body, const options& o = options());
+
+/**
+ * Fetch a picture that a page has, and not look at it.
+ *
+ * As a stylesheet is fetched: with no cookies, and saying nothing of the page.
+ * It is asked for as a PNG or a JPEG, which is what util::image reads, and some
+ * sites send another kind all the same.
+ *
+ * @param from the page it is in. If that is from outside, so is this to be
+ * @throws error if there is none
+ */
+file picture(const std::string& url, const page& from, const options& o = options());
 
 /**
  * Read a page that is here already, a file.

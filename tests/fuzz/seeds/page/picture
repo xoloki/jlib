@@ -1,0 +1,1 @@
+P<p>a <img src=a.png alt="An  A"> <a href=/l><img data-src=//y.org/b.jpg></a><img src=t.gif width=1 height=1><figure><img srcset="s.jpg 100w, m.jpg 640w,l.jpg 2000w" alt="">cap</figure><ul><li><img srcset="g,h.jpg 2x" src="data:image/png;base64,AA"></ul>

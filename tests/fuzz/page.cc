@@ -65,11 +65,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     page::options o;
     o.base = "https://x.org/a/b?c";
     o.main = (data[0] & 1) != 0;
+    o.pictures = (data[0] & 2) != 0;
 
     const page::content c = page::read(d, s.of(d), o);
 
     safe(c.title, in);
     for(const std::string& l : c.links) safe(l, in);
+
+    // Somewhere that one can be fetched from, and nothing else.
+    for(const page::picture& p : c.pictures) {
+        safe(p.url, in);
+        JLIB_FUZZ_CHECK(p.url.rfind("http", 0) == 0 || p.url.rfind("file:", 0) == 0, in);
+    }
 
     for(std::size_t i = 0; i < c.containers.size(); i++)
         JLIB_FUZZ_CHECK(c.containers[i].within < int(i), in);
@@ -94,6 +101,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
 
         for(const page::piece& p : l.text) {
             JLIB_FUZZ_CHECK(p.link >= -1 && p.link < int(c.links.size()), in);
+            JLIB_FUZZ_CHECK(p.picture >= -1 && p.picture < int(c.pictures.size()), in);
             columns += jlib::util::utf8_columns(p.text);
         }
 

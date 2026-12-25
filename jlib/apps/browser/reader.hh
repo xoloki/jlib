@@ -20,6 +20,7 @@
 #ifndef JLIB_APPS_BROWSER_READER_HH
 #define JLIB_APPS_BROWSER_READER_HH
 
+#include <jlib/util/image.hh>
 #include <jlib/util/page.hh>
 
 #include <cstddef>
@@ -67,12 +68,13 @@ public:
         unsigned looks = 0;     ///< util::page::look
         bool link = false;
         bool field = false;     ///< it is something to be filled in, or pressed
+        bool picture = false;   ///< it is what the page says of one
         bool fold = false;      ///< it stands for something folded, or opens it
         bool chosen = false;
         bool found = false;     ///< what was searched for
 
         bool like(const span& o) const {
-            return looks == o.looks && link == o.link && field == o.field && fold == o.fold && chosen == o.chosen &&
+            return looks == o.looks && link == o.link && field == o.field && picture == o.picture && fold == o.fold && chosen == o.chosen &&
                 found == o.found;
         }
     };
@@ -88,6 +90,16 @@ public:
      * starts as far along as sideways() has it, and `cut` says there is more.
      */
     std::vector<span> row(std::size_t at, bool* cut = nullptr) const;
+
+    /** Some of a row that is some of a picture. */
+    struct strip {
+        const util::image::picture* of;     ///< as large as it is here, two of its rows to one
+        std::size_t row;                    ///< of those, from 0
+        std::size_t column;                 ///< where in this row it starts
+    };
+
+    /** What there is in a row of pictures that are open. One in the text, one in a box. */
+    std::vector<strip> strips(std::size_t at) const;
 
     // -- Going about
 
@@ -144,6 +156,17 @@ public:
 
     /** The page's own search box, whether or not it can be seen, or -1. */
     int search() const;
+
+    /** The picture that is chosen, in content::pictures, or -1. */
+    int picture() const { return m_chosen < 0 ? -1 : m_spots[std::size_t(m_chosen)].picture; }
+
+    /**
+     * Have a picture open below where the page has it, as large as there is
+     * room for and no larger than it is, or not have it.
+     */
+    void open_picture(int which, util::image::picture p);
+    void close_picture(int which);
+    bool is_open(int which) const { return m_pictures.count(which) != 0; }
 
     /** Fill one in: change it, and the page has it as it is then. */
     void fill(int which, const util::page::field& with);
@@ -204,6 +227,10 @@ private:
         std::size_t first = 0, last = 0;
         std::size_t box_first = 0, box_last = 0, box_block = 0;
         int box_fold = -1;
+
+        // Which open pictures there are some of in it, and which row of each.
+        int picture = -1, box_picture = -1;
+        std::size_t picture_row = 0, box_picture_row = 0;
     };
 
     /** The text of a row, or what is in the box beside it. */
@@ -221,6 +248,7 @@ private:
     struct spot {
         int link = -1;
         int field = -1;
+        int picture = -1;
         int fold = -1;
         bool box = false;
         std::size_t block = 0;
@@ -276,8 +304,12 @@ private:
     // Of what folded() gave, which block of the page each is, and which fold.
     std::vector<std::size_t> m_which;
     std::vector<int> m_which_fold;
+    std::vector<int> m_which_picture;
 
     std::vector<util::page::field> m_fields;
+
+    /** Those that are open, as they came, and as large as they are here. */
+    std::map<int, util::image::picture> m_pictures, m_scaled;
 
     std::vector<char> m_folds;                  ///< by region: whether it can be
     std::vector<char> m_open;                   ///< and whether it is open

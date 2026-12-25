@@ -26,6 +26,7 @@
 #include <jlib/sys/cutoff.hh>
 #include <jlib/util/http.hh>
 
+#include <functional>
 #include <map>
 #include <string>
 #include <memory>
@@ -140,6 +141,14 @@ struct options {
      * body that had no length: the end of the connection is the end of one.
      */
     std::shared_ptr<sys::cutoff> cut;
+
+    /**
+     * Whether to read the body, asked when all but that is here. If not, the
+     * Response has none and the connection is closed, since what is on it next
+     * is the body. Always, if there is nothing here, and where there is a sink,
+     * which can say so itself.
+     */
+    std::function<bool(const jlib::util::http::Response&)> reads;
 };
 
 /**

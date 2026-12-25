@@ -43,6 +43,13 @@ std::string file_of(const std::string& url);
  */
 net::web::page open(const std::string& url, const net::web::options& o);
 
+/**
+ * Fetch a picture that a page has. One that is a file of ours, only for a page
+ * that is.
+ * @throws net::web::error
+ */
+net::web::file picture(const std::string& url, const net::web::page& from, const net::web::options& o);
+
 }
 }
 }

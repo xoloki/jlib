@@ -58,7 +58,7 @@ bool blank(const page::pieces& all) {
 }
 
 /** Whether there is something to be done with it. */
-bool acts(const page::piece& p) { return p.link >= 0 || p.field >= 0; }
+bool acts(const page::piece& p) { return p.link >= 0 || p.field >= 0 || p.picture >= 0; }
 
 /** The left side of a line in a quotation, or in a list. */
 bool margin(const std::string& s) {
@@ -178,7 +178,8 @@ void reader::size(std::size_t width, std::size_t height, std::size_t room) {
 
     room = std::max(room, width);
 
-    const bool wider = width != m_width || room != m_room;
+    // How tall a picture may be is up to how tall this is.
+    const bool wider = width != m_width || room != m_room || (height != m_height && !m_pictures.empty());
     const place was = where();
 
     m_height = height;
@@ -199,7 +200,7 @@ template<typename F> void reader::keeping_place(F change) {
 
     // Which of its block's it is, there being no other way to say it that is
     // the same at another width.
-    int link = -1, fold = -1, field = -1;
+    int link = -1, fold = -1, field = -1, picture = -1;
     std::size_t block = 0, nth = 0;
 
     if(m_chosen >= 0) {
@@ -208,6 +209,7 @@ template<typename F> void reader::keeping_place(F change) {
         link = s.link;
         fold = s.fold;
         field = s.field;
+        picture = s.picture;
         block = s.block;
 
         for(int i = m_chosen; i-- > 0 && m_spots[std::size_t(i)].block == block; )
@@ -218,17 +220,29 @@ template<typename F> void reader::keeping_place(F change) {
 
     change();
 
-    for(std::size_t i = 0; i < m_spots.size() && (link >= 0 || fold >= 0 || field >= 0); i++) {
+    for(std::size_t i = 0; i < m_spots.size() && (link >= 0 || fold >= 0 || field >= 0 || picture >= 0); i++) {
         const spot& s = m_spots[i];
 
         if(s.fold != fold || (fold < 0 && s.block != block)) continue;
         if(fold < 0 && nth-- > 0) continue;
 
-        if(s.link == link && s.field == field) m_chosen = int(i);
+        if(s.link == link && s.field == field && s.picture == picture) m_chosen = int(i);
         break;
     }
 
     go(was);
+}
+
+/** As large as there is room for, a pixel being as wide as a letter and half as tall. */
+static util::image::picture fitted(const util::image::picture& p, std::size_t columns, std::size_t rows) {
+    std::size_t width = std::min(p.width, columns), height = std::max<std::size_t>(1, p.height * width / p.width);
+
+    if(height > rows * 2) {
+        height = rows * 2;
+        width = std::max<std::size_t>(1, p.width * height / p.height);
+    }
+
+    return util::image::smaller(p, width, height);
 }
 
 page::content reader::folded() {
@@ -254,6 +268,8 @@ page::content reader::folded() {
 
     m_which.clear();
     m_which_fold.clear();
+    m_which_picture.clear();
+    m_scaled.clear();
 
     const auto filled = [this](page::pieces& all) {
         for(page::piece& p : all) {
@@ -281,6 +297,39 @@ page::content reader::folded() {
         out.blocks.push_back(std::move(b));
         m_which.push_back(which);
         m_which_fold.push_back(fold);
+        m_which_picture.push_back(-1);
+    };
+
+    // Those that are open in a block, each below it and once.
+    const auto pictures_of = [&](std::size_t which) {
+        const page::block& b = m_page->blocks[which];
+
+        const auto open = [&](const page::pieces& all) {
+            for(const page::piece& p : all) {
+                const auto i = m_pictures.find(p.picture);
+
+                if(i == m_pictures.end() || m_scaled.count(p.picture)) continue;
+
+                std::size_t wide = b.box >= 0 ? std::min<std::size_t>(m_width, 36) : m_width;
+
+                for(int c = b.within; c >= 0; c = m_page->containers[std::size_t(c)].within) wide -= std::min<std::size_t>(wide, 5);
+
+                m_scaled.emplace(p.picture, fitted(i->second, std::max<std::size_t>(wide, 8), std::max<std::size_t>(m_height, 4) - 2));
+
+                page::block s;
+
+                s.type = page::block::kind::space;
+                s.level = int((m_scaled[p.picture].height + 1) / 2);
+                s.within = b.within;
+                s.box = b.box;
+
+                add(std::move(s), which, -1);
+                m_which_picture.back() = p.picture;
+            }
+        };
+
+        open(b.text);
+        for(const auto& row : b.rows) for(const page::cell& c : row) open(c.text);
     };
 
     const auto add_fold = [&](int r, std::size_t which) {
@@ -323,6 +372,7 @@ page::content reader::folded() {
         }
 
         add(m_page->blocks[i], i, -1);
+        if(!m_pictures.empty()) pictures_of(i);
     }
 
     return out;
@@ -334,6 +384,9 @@ void reader::lay_out() {
     const page::content shown = folded();
 
     m_rows.clear();
+
+    // How far into each picture that is open the last row was.
+    std::map<int, std::size_t> gone;
 
     for(const page::line& l : page::lines(shown, m_width, m_room)) {
         page::joined j = page::join(l);
@@ -353,6 +406,19 @@ void reader::lay_out() {
             row.box_block = m_which[l.beside_from];
             row.box_fold = blank(l.beside) ? -1 : m_which_fold[l.beside_from];
         }
+
+        // Not the gap above, which is of the block below it.
+        const auto picture_in = [&](std::size_t from, int& which, std::size_t& at) {
+            const int p = m_which_picture[from];
+
+            if(p < 0 || gone[p] >= (m_scaled[p].height + 1) / 2) return;
+
+            which = p;
+            at = gone[p]++;
+        };
+
+        picture_in(l.from, row.picture, row.picture_row);
+        if(l.boxed) picture_in(l.beside_from, row.box_picture, row.box_picture_row);
 
         m_rows.push_back(std::move(row));
     }
@@ -433,13 +499,17 @@ void reader::find_spots() {
                 continue;
             }
 
-            if(open && m_spots.back().link == p.link && m_spots.back().field == p.field) {
+            // A picture in a link is some of the link.
+            if(open && m_spots.back().link == p.link && m_spots.back().field == p.field &&
+               (p.link >= 0 || m_spots.back().picture == p.picture)) {
                 m_spots.back().last_row = at.row;
                 m_spots.back().last_piece = i;
+                if(m_spots.back().picture < 0) m_spots.back().picture = p.picture;
             }
             else {
                 s.link = p.link;
                 s.field = p.field;
+                s.picture = p.picture;
                 s.piece = s.last_piece = i;
                 m_spots.push_back(s);
             }
@@ -494,6 +564,7 @@ std::vector<reader::span> reader::row(std::size_t at, bool* cut) const {
         like.looks = p.looks;
         like.link = p.link >= 0;
         like.field = p.field >= 0;
+        like.picture = p.picture >= 0;
         like.fold = (row.fold >= 0 && i >= row.first && i < row.last) ||
             (row.box_fold >= 0 && i >= row.box_first && i < row.box_last);
 
@@ -534,6 +605,50 @@ std::vector<reader::span> reader::row(std::size_t at, bool* cut) const {
     }
 
     return out;
+}
+
+std::vector<reader::strip> reader::strips(std::size_t at) const {
+    std::vector<strip> out;
+
+    if(at >= m_rows.size()) return out;
+
+    const row_of& row = m_rows[at];
+
+    // After whatever is down the side of it there, a list's or a quotation's.
+    const auto one = [&](int which, std::size_t k, std::size_t last) {
+        if(which < 0) return;
+
+        std::size_t column = 0;
+        for(std::size_t i = 0; i < last; i++) column += utf8_columns(row.text[i].text);
+
+        out.push_back({ &m_scaled.at(which), k, column });
+    };
+
+    one(row.picture, row.picture_row, row.last);
+    one(row.box_picture, row.box_picture_row, row.box_last);
+
+    return out;
+}
+
+void reader::open_picture(int which, util::image::picture p) {
+    if(!p.width || !p.height) return;
+
+    m_pictures[which] = std::move(p);
+
+    keeping_place([this] { lay_out(); });
+
+    // All of it in sight, and what is above it if there is room for both.
+    std::size_t last = 0;
+
+    for(std::size_t r = 0; r < m_rows.size(); r++) if(m_rows[r].picture == which || m_rows[r].box_picture == which) last = r;
+
+    if(last >= m_top + m_height) m_top = last + 1 - m_height;
+
+    settle();
+}
+
+void reader::close_picture(int which) {
+    if(m_pictures.erase(which)) keeping_place([this] { lay_out(); });
 }
 
 void reader::scroll(long by) {

@@ -501,6 +501,47 @@ static void forms() {
        read("<select>" + times("<option>a", 60000) + "</select><select><option>b</select>").fields.at(1).options.empty());
 }
 
+static void pictures() {
+    std::cout << "\npictures:\n";
+
+    page::options o;
+    o.base = "https://x.org/d/p";
+
+    const auto urls = [&o](const std::string& s) {
+        std::string out;
+        for(const page::picture& p : read(s, o).pictures) out += p.url + (p.text.empty() ? "" : "(" + p.text + ")") + " ";
+        return out;
+    };
+
+    same("where each is, and what is said of it", urls("<img src=a.png alt='An  A'><img src=//y.org/b.jpg alt=''><img alt=none>") + "\n",
+         "https://x.org/d/a.png(An A) https://y.org/b.jpg \n");
+    same("not one that is there to count", urls("<img src=a.png width=1 height=1><img src=b.png height=0><img src=c.png width=2>") + "\n", "\n");
+    same("nor one that is in the page itself, or for a script", urls("<img src='data:image/png;base64,AA'><img src='javascript:x'>") + "\n", "\n");
+    same("the one that a script would put there", urls("<img src='data:image/gif;base64,AA' data-src=real.jpg><img data-srcset='s.jpg 1x'>") + "\n",
+         "https://x.org/d/real.jpg https://x.org/d/s.jpg \n");
+    same("the smallest that is large enough, of several", urls(
+         "<img srcset='a.jpg 100w, b.jpg 640w, c.jpg 2000w'><img srcset='a.jpg 100w, b.jpg 300w'><img srcset='c.jpg 1x, d.jpg 2x'>"
+         "<img srcset=' e.jpg , f.jpg 2x'><img srcset='g,h.jpg 500w,i.jpg 450w'>") + "\n",
+         "https://x.org/d/b.jpg https://x.org/d/b.jpg https://x.org/d/c.jpg https://x.org/d/e.jpg https://x.org/d/i.jpg \n");
+
+    const page::content c = read("<p>a <img src=a.png alt='an a'> and <a href=/l><img src=b.png alt='a b'> more</a>", o);
+    std::string which;
+    for(const page::piece& p : c.blocks.at(0).text) which += p.text + "=" + std::to_string(p.picture) + "," + std::to_string(p.link) + ";";
+    ok("and the text knows which is which", which == "a =-1,-1;an a=0,-1; and =-1,-1;a b=1,0; more=-1,0;", which);
+
+    const std::string quiet = "<p>x<img src=a.png><img src=b.png alt=''><img src=c.png width=20><figure><img src=d.png alt=''>y</figure>";
+    same("one that nothing is said of is not in the text", page::text(page::lines(read(quiet, o), 60)), "x\n\ny\n");
+    o.pictures = true;
+    same("unless somebody may ask to see it", page::text(page::lines(read(quiet, o), 60)), "x[picture]\n\n[picture]y\n");
+
+    page::content room;
+    page::block b;
+    b.type = page::block::kind::space;
+    b.level = 3;
+    room.blocks.push_back(b);
+    ok("a space is so many lines with nothing in them", page::text(page::lines(room, 40)) == "\n\n\n" && page::markdown(room).text.empty());
+}
+
 static void as_markdown() {
     std::cout << "\nas Markdown:\n";
 
@@ -717,6 +758,7 @@ int main() {
     what_is_for_getting_about();
     side_by_side();
     forms();
+    pictures();
     as_markdown();
     numbered_links();
     a_part_at_a_time();

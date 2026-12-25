@@ -742,6 +742,85 @@ static void only_their_own() {
        text(web::read(b.url(), o)));
 }
 
+static void a_picture() {
+    std::cout << "\na picture:\n";
+
+    httpserver::server s([&](const httpserver::request& r) {
+        const std::string path = path_of(r);
+        if(path == "/moved.png") return to("/a.png");
+        if(path == "/big.png") return httpserver::reply(200, "OK", std::string(3000000, 'x'), "Content-Type: image/png\r\n");
+        if(path == "/a%1b%5bb%20c.jpg") return httpserver::reply(200, "OK", "bytes", "Content-Type: image/jpeg; q=1\r\n");
+        if(path == "/w.webp") return httpserver::reply(200, "OK", "bytes", "Content-Type: image/webp\r\n");
+        if(path == "/no.png") return httpserver::reply(404, "No", "<p>words", "Content-Type: image/png\r\n");
+        if(path == "/a.png") return httpserver::reply(200, "OK", "bytes", "Content-Type: image/png\r\nSet-Cookie: seen=1; Path=/\r\n");
+        return httpserver::reply(404, "No", "");
+    });
+
+    web::options o;
+    o.jar = std::make_shared<jlib::net::cookies>();
+    jlib::util::http::fields f;
+    f.add("Set-Cookie", "who=joey; Path=/");
+    o.jar->take(s.url(), f);
+    o.own_styles = true;
+
+    const web::file p = web::picture(s.url("/moved.png"), web::page(), o);
+
+    ok("it is what is there, wherever that leads", p.bytes == "bytes" && p.type == "image/png" && p.url == s.url("/a.png"));
+
+    bool cookie = false, kinds = true;
+    for(const httpserver::request& r : s.requests()) {
+        cookie = cookie || r.head.find("Cookie:") != std::string::npos;
+        kinds = kinds && r.head.find("Accept: image/png,image/jpeg") != std::string::npos;
+    }
+    ok("with no cookies, and leaving none, and saying which kinds are wanted", !cookie && kinds && o.jar->size() == 1);
+
+    const auto why = [&](const std::string& url, const web::page& from) {
+        try { web::picture(url, from, o); }
+        catch(web::error& e) { return std::string(e.what()); }
+        return std::string();
+    };
+
+    ok("one that is not there", why(s.url("/b.png"), web::page()).find("404") != std::string::npos);
+
+    // One that is gone to as a page is one with that in it, and is not read.
+    web::options small = o;
+    small.pictures = true;
+    small.most = 1000;
+
+    const web::page is = web::read(s.url("/big.png#x"), small);
+    ok("a link to one leads to it, however large, and what it is", is.content.pictures.size() == 1 && is.content.pictures[0].url == s.url("/big.png") &&
+       is.type == "image/png" && is.status == 200 && text(is).find("big.png") != std::string::npos && text(is).find("image/png, 3 MB") != std::string::npos,
+       text(is));
+    const web::page odd = web::read(s.url("/a%1b%5bb%20c.jpg"), small);
+    ok("and its name is not for the terminal to obey", odd.content.title == "a[b c.jpg", odd.content.title);
+
+    const auto page_why = [&](const std::string& url, const web::options& with) {
+        try { web::read(url, with); }
+        catch(web::error& e) { return std::string(e.what()); }
+        return std::string();
+    };
+
+    ok("but not if nobody can show it, or it is another kind", page_why(s.url("/a.png"), o).find("not something to read") != std::string::npos &&
+       page_why(s.url("/w.webp"), small).find("image/webp") != std::string::npos);
+    ok("nor what is an error", page_why(s.url("/no.png"), small).find("not something to read") != std::string::npos, page_why(s.url("/no.png"), small));
+
+    small.most_picture = 1000;
+    bool large = false;
+    try { web::picture(s.url("/big.png"), web::page(), small); }
+    catch(web::error&) { large = true; }
+    small.most_picture = 4000000;
+    ok("and one may be so large and no larger, whatever a page may be", large && web::picture(s.url("/big.png"), web::page(), small).bytes.size() == 3000000);
+
+    web::page far;
+    far.outside = true;
+    const std::size_t before = s.requests().size();
+    ok("a page from outside may not have one from here", why(s.url("/a.png"), far).find("not allowed") != std::string::npos && s.requests().size() == before,
+       why(s.url("/a.png"), far));
+
+    o.outside = [](const jlib::sys::address&) { return true; };
+    ok("and a page says whether it is", web::read(s.url("/"), o).outside && !web::read(s.url("/")).outside);
+}
+
 static void keeping_cookies() {
     std::cout << "\nkeeping cookies:\n";
 
@@ -802,6 +881,7 @@ int main() {
     how_much();
     being_refused();
     sending_a_form();
+    a_picture();
     keeping_cookies();
     several_at_once();
     the_next_page();

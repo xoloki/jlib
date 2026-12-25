@@ -35,6 +35,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -135,6 +136,13 @@ static std::string paragraphs(const std::string& name, int n) {
     return out;
 }
 
+static std::string slurp(const std::string& name) {
+    const char* const src = std::getenv("srcdir");
+    std::ifstream in(std::string(src ? src : "../../tests") + "/" + name, std::ios::binary);
+
+    return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+}
+
 static std::atomic<bool> g_go{false};
 static std::atomic<int> g_changes{0};
 
@@ -175,6 +183,11 @@ static std::string site(const httpserver::request& r) {
     if(path == "/door")
         return httpserver::reply(303, "In", "", r.body == "p=melange" ? "Location: /secret\r\nSet-Cookie: in=yes; Path=/; HttpOnly; SameSite=Strict\r\n"
                                  : "Location: /secret\r\n");
+
+    if(path == "/seen") return page("<title>Seen</title><p>Here is <img src=/a.jpg alt=one> and <img src=/bad.jpg alt=two> and <a href=/long>"
+                                    "<img src=http://localhost:1/c.png alt=three></a>.<p>after");
+    if(path == "/a.jpg") return httpserver::reply(200, "OK", slurp("image/jpeg/444.jpg"), "Content-Type: image/jpeg\r\n");
+    if(path == "/bad.jpg") return httpserver::reply(200, "OK", "RIFF1234WEBPVP8 ", "Content-Type: image/webp\r\n");
 
     if(path == "/enter") return page("<title>In</title><p>got " + r.body);
 
@@ -515,6 +528,55 @@ static void logging_in(const httpserver::server& s) {
     n.ended();
 }
 
+static void looking_at_pictures(const httpserver::server& s) {
+    std::cout << "\nlooking at pictures:\n";
+
+    const auto asked = [&s] {
+        std::size_t n = 0;
+        for(const httpserver::request& r : s.requests()) n += r.head.find(".jpg ") != std::string::npos;
+        return n;
+    };
+
+    jynx j({ s.url("/seen") }, 40, 100);
+
+    j.shows("Here is [one] and [two]");
+    j.terminal().settle(0.5);
+    ok("none is fetched because a page has it", asked() == 0, std::to_string(asked()));
+
+    j.keys("\t");
+    ok("one can be chosen, and says whose it is", j.says("Enter shows the picture, from 127.0.0.1:") && !j.screen().shows("ANOTHER SITE"), j.dump());
+    j.keys("\r");
+    ok("and is shown when it is asked for", j.says("Enter closes the picture") && asked() == 1, j.dump());
+
+    // In this terminal, which has eight colours, by how light it is: what is in
+    // the middle of it is white and blue by turns, and to the right is red.
+    ok("where the page has it, and what is after that is below", j.until([](const tests::vt& v) {
+        return v.shows("@@@") && v.find("after") > 20 && v.find("@@@") > v.find("Here is") && v.find("@@@") < v.find("after");
+    }), j.dump());
+
+    j.keys("\r");
+    ok("and put away again", j.until([](const tests::vt& v) { return !v.shows("@@@") && v.find("after") < 8; }), j.dump());
+
+    j.keys("\t\r");
+    ok("one that cannot be read says why", j.says("No picture: webp"), j.dump());
+    j.keys("\t");
+    ok("one in a link is by `i`, and one that is elsewhere says so", j.says("i shows the picture, from localhost:1, ANOTHER SITE"), j.dump());
+    j.keys("i");
+    ok("and that nobody is there", j.says("No picture: ") && j.screen().shows("Here is"), j.dump());
+    j.keys("\r");
+    ok("Enter being for the link", j.shows("The long one"), j.dump());
+
+    jynx k({ s.url("/a.jpg") }, 40, 100);
+    ok("a link to one leads to a page with it, chosen", k.shows("image/jpeg, ") && k.says("Enter shows the picture"), k.dump());
+    k.keys("\r");
+    ok("and there it is", k.until([](const tests::vt& v) { return v.shows("@@@"); }), k.dump());
+    k.keys("q");
+    ok("left", k.ended() == 0);
+
+    j.keys("q");
+    ok("done", j.ended() == 0);
+}
+
 static void contents(const httpserver::server& s) {
     std::cout << "\ncontents:\n";
 
@@ -620,6 +682,7 @@ int main() {
 
     ::setenv("LC_ALL", "C", 1);
     ::unsetenv("NO_COLOR");
+    ::unsetenv("COLORTERM");
 
     httpserver::server s(site);
 
@@ -629,6 +692,7 @@ int main() {
     typing(s);
     filling_in(s);
     logging_in(s);
+    looking_at_pictures(s);
     contents(s);
     the_mouse(s);
     other_ways_in_and_out(s);
