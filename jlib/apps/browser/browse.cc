@@ -189,7 +189,9 @@ std::string fragment(const std::string& url) {
 
 class browser {
 public:
-    browser(const web::options& o, bool colour, bool mouse) : m_o(o), m_screen(colour, mouse) {}
+    browser(const web::options& o, bool colour, bool mouse) : m_o(o), m_screen(colour, mouse) {
+        m_o.sheets = std::make_shared<web::shelf>();
+    }
 
     int run(const start& from);
 
@@ -298,6 +300,7 @@ void browser::fetch(const std::string& url, want w, std::size_t which, const std
     web::options o = m_o;
 
     o.from = from;
+    o.afresh = w == want::again;
     m_errand = send(url, o, std::move(body));
     m_want = w;
     m_which = which;

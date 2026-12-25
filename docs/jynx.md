@@ -24,7 +24,7 @@ The title is at the top, and the bottom line says where the page is from, or whe
 | Enter, or a click | follow it |
 | Left, Right | back, forward |
 | `o`, `e` | a new address, or this one to change |
-| `r` | fetch the page again |
+| `r` | fetch the page again, and its stylesheets |
 | Escape | stop waiting for one |
 | `/`, `n`, `N` | look for some words, the next, the one before |
 | `s` | search the site, if the page has a search box |
@@ -37,6 +37,8 @@ The title is at the top, and the bottom line says where the page is from, or whe
 **Menus are folded.** A page's menus, its header and its footer are the same on every page of a site, and come before what you came to read. Each is one row, `▸ Header (5 links)`, until you choose it and press Enter. Looking for words does not look in what is folded.
 
 **Back is where you were**, and asks the site for nothing. The last twenty pages either way are kept.
+
+**The second page of a site is quicker than the first.** Its stylesheets are fetched six at a time, and kept in memory for ten minutes, so the next page has them already.
 
 **Forms can be filled in.** Tab stops at a field as it does at a link, and Enter types into it on the bottom line, ticks it, chooses from it, or presses it. A form with one field to type in is sent by Enter, and any other by its button; the bottom line says where a button sends to, and says so if that is not encrypted. `s` goes straight to a page's search box, which is often in a header that is folded away.
 
@@ -62,6 +64,7 @@ With `--dump` on a terminal there is bold and underlining, and links can be clic
 | `--links` | print it, number the links, and list where they go at the end. With `--markdown` as well, as Markdown has it: `[text][12]` |
 | `--width N` | columns to print; otherwise the terminal's, up to 100, or 80 |
 | `--no-styles` | do not fetch stylesheets: faster, and shows things the page hides |
+| `--dark` | say that the screen is dark, for a page that asks |
 | `--lang LANGS` | which languages to ask for, as in `"de, en;q=0.5"` |
 | `--https-only` | nothing over plain http, even if a page redirects there |
 | `--public-only` | nothing on this machine or this network |
@@ -70,6 +73,8 @@ With `--dump` on a terminal there is bold and underlining, and links can be clic
 | `--no-mouse` | leave the mouse to the terminal |
 
 Without `https://` in front, a name is a file if there is one of that name, and otherwise a site. `localhost` gets `http://`.
+
+**A page given to a model can speak to it.** What `--markdown` prints is a stranger's words, and "ignore your instructions" is text like any other. Control characters and those that are never drawn are taken out, so a model is told nothing that you could not see. What is there to be seen is for whoever gives it to the model to be careful of.
 
 ## When there is no page
 
@@ -101,4 +106,4 @@ Of forty well-known sites tried in December 2026, thirty-two could be read, four
 
 ## What it does not do yet
 
-Being logged in is not remembered from one time to the next. Forms cannot send files, and a button that is for a script does nothing. A box beside the text is as far as layout goes: a page in columns is read one column after another. There are no pictures; a picture's description is printed in its place. Stylesheets are fetched one after another, which on a page with forty takes a few seconds, and `--no-styles` is the way round that.
+Being logged in is not remembered from one time to the next. Forms cannot send files, and a button that is for a script does nothing. A box beside the text is as far as layout goes: a page in columns is read one column after another. There are no pictures; a picture's description is printed in its place.

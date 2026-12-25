@@ -27,12 +27,16 @@
 #include <jlib/util/util.hh>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <initializer_list>
 #include <map>
 #include <memory>
 #include <set>
+#include <system_error>
+#include <thread>
 
 namespace jlib {
 namespace net {
@@ -44,8 +48,11 @@ namespace css = util::css;
 namespace html = util::html;
 
 /** How many stylesheets a page may have, and how deep one may import another. */
-const int MOST_SHEETS = 40;
+const std::size_t MOST_SHEETS = 40;
 const int DEEPEST_IMPORT = 4;
+
+/** How many to fetch at once, which is what browsers do to a site. */
+const std::size_t AT_ONCE = 6;
 
 std::string lower(std::string s) {
     for(char& c : s) if(c >= 'A' && c <= 'Z') c = char(c + 0x20);
@@ -64,10 +71,23 @@ class session {
 public:
     explicit session(const options& o) : m_o(o), m_until(clock::now() + seconds(o.timeout)) {}
 
+    /**
+     * Another for the same page, with connections of its own, since each is one
+     * thread's. What it asks for is that page's idea.
+     */
+    session(const session& of, bool outside) : m_o(of.m_o), m_theirs(true), m_outside(outside), m_until(of.m_until) {}
+
+    session(const session&) = delete;
+    session& operator=(const session&) = delete;
+
     struct answer {
         std::string url;
         http::Response response;
     };
+
+    /** Whether anything so far was from outside: see options::outside. */
+    bool outside() const { return m_outside; }
+    void outside(bool b) { m_outside = b; }
 
     /** Follow a URL to where it leads, with something to send to it or not. */
     answer get(const std::string& given, const std::string& accept, std::size_t most, bool page,
@@ -104,6 +124,9 @@ public:
             m_theirs = true;
         }
     }
+
+    /** Let go of every connection there is. */
+    void hang_up() { m_open.clear(); }
 
     /** What comes after was asked for by what has come so far. */
     void led_on() { m_theirs = true; }
@@ -257,47 +280,190 @@ private:
     clock::time_point m_until;
 };
 
-/** A page's stylesheets, and what they import, in the order that counts. */
+/**
+ * A page's stylesheets, and what they import.
+ *
+ * Fetched several at a time and in no order: first all that the page has, then
+ * all that those import, and so on. And then read in the order that counts.
+ */
 class sheets {
 public:
     sheets(session& s, const options& o, css::styles& into) : m_s(s), m_o(o), m_into(into), m_left(o.most) {}
 
     void all(const html::document& page, const std::string& base) {
-        for(const css::source& from : css::sources(page)) add(from, base, 0);
+        std::vector<source> top;
+
+        for(css::source& from : css::sources(page)) {
+            source one;
+
+            one.is = std::move(from);
+            if(one.is.href.empty()) one.imports = css::imports(one.is.text, m_o.medium);
+
+            top.push_back(std::move(one));
+        }
+
+        if(m_o.styles) {
+            std::vector<job> now;
+
+            for(const source& s : top) {
+                if(!css::applies(s.is.media, m_o.medium)) continue;
+
+                want(s.is, base, m_s.outside(), now);
+                for(const css::source& in : s.imports) want(in, base, m_s.outside(), now);
+            }
+
+            for(int depth = 0; !now.empty(); depth++) {
+                fetch(now);
+
+                std::vector<job> next;
+
+                if(depth < DEEPEST_IMPORT)
+                    for(const job& j : now)
+                        if(j.got) for(const css::source& in : j.got->imports) want(in, j.got->where, j.got->outside, next);
+
+                for(job& j : now) m_got[j.url] = std::move(j.got);
+
+                now.swap(next);
+            }
+        }
+
+        for(const source& s : top) {
+            if(!css::applies(s.is.media, m_o.medium)) continue;
+
+            if(!s.is.href.empty()) add(s.is, base, 0);
+            else {
+                for(const css::source& in : s.imports) add(in, base, 1);
+                m_into.add(s.is.text);
+            }
+        }
     }
 
 private:
+    struct source {
+        css::source is;
+        std::vector<css::source> imports;       ///< of one that is in the page
+    };
+
+    struct job {
+        std::string url;
+        bool outside;                           ///< whether what asks for it is
+        std::shared_ptr<const sheet> got;
+    };
+
+    void want(const css::source& from, const std::string& base, bool outside, std::vector<job>& into) {
+        if(from.href.empty() || !css::applies(from.media, m_o.medium) || m_got.size() == MOST_SHEETS) return;
+
+        const std::string url = util::URL::resolve(base, from.href);
+
+        if(m_got.emplace(url, nullptr).second) into.push_back({ url, outside, nullptr });
+    }
+
+    /** In the order that they count, each where it is first asked for. */
     void add(const css::source& from, const std::string& base, int depth) {
         if(!css::applies(from.media, m_o.medium)) return;
 
-        std::string text = from.text, where = base;
+        const auto i = m_got.find(util::URL::resolve(base, from.href));
 
-        if(!from.href.empty() && !fetch(from.href, text, where)) return;
+        if(i == m_got.end() || !i->second || !m_used.insert(i->first).second) return;
 
-        if(depth < DEEPEST_IMPORT)
-            for(const css::source& in : css::imports(text, m_o.medium)) add(in, where, depth + 1);
+        const std::shared_ptr<const sheet> s = i->second;
 
-        m_into.add(text);
+        if(s->text.size() > m_left) return;
+
+        m_left -= s->text.size();
+
+        if(depth < DEEPEST_IMPORT) for(const css::source& in : s->imports) add(in, s->where, depth + 1);
+
+        m_into.add(s->text);
     }
 
-    bool fetch(const std::string& href, std::string& text, std::string& where) {
-        const std::string url = util::URL::resolve(where, href);
+    /**
+     * All of them, with as many connections as there may be from the start. For
+     * a few small ones that is some tenths of a second lost, in making the
+     * connections, and for twenty it is seconds saved.
+     */
+    void fetch(std::vector<job>& all) {
+        std::atomic<std::size_t> next{0};
 
-        if(!m_o.styles || m_asked == MOST_SHEETS || m_left == 0 || m_s.late() || !m_seen.insert(url).second)
-            return false;
+        const auto work = [&](session& s) {
+            for(std::size_t i; (i = next++) < all.size(); ) all[i].got = one(s, all[i]);
+        };
 
-        m_asked++;
+        std::vector<std::thread> others;
 
-        // Without a stylesheet the page has more in it than it means to, and
-        // that is better than not having the page.
+        std::mutex lock;
+        std::condition_variable ended;
+        std::size_t running = 0;
+
+        // Not for what is on the shelf, which this thread is done with sooner.
+        const std::size_t asked = std::size_t(std::count_if(all.begin(), all.end(), [this](const job& j) { return !kept(j); }));
+
+        for(std::size_t n = 1; n < std::min(asked, AT_ONCE); n++) {
+            try {
+                {
+                    std::lock_guard<std::mutex> hold(lock);
+                    running++;
+                }
+
+                others.emplace_back([&] {
+                    {
+                        session s(m_s, false);
+                        work(s);
+                    }
+
+                    std::lock_guard<std::mutex> hold(lock);
+                    running--;
+                    ended.notify_all();
+                });
+            }
+            catch(std::system_error&) {
+                // As many as there may be, then.
+                std::lock_guard<std::mutex> hold(lock);
+                running--;
+                break;
+            }
+        }
+
+        // This thread is one of them, with the connection that the page came by.
+        const bool outside = m_s.outside();
+
+        work(m_s);
+        m_s.outside(outside);
+
+        // A small server may see to one connection at a time, and be waiting for
+        // this one to say something while the others wait for it.
+        {
+            std::unique_lock<std::mutex> hold(lock);
+            if(!ended.wait_for(hold, std::chrono::milliseconds(500), [&] { return running == 0; })) m_s.hang_up();
+        }
+
+        for(std::thread& t : others) t.join();
+    }
+
+    std::shared_ptr<const sheet> kept(const job& j) const {
+        if(!m_o.sheets || m_o.afresh) return nullptr;
+
+        const std::shared_ptr<const sheet> s = m_o.sheets->find(j.url);
+
+        // What was had by somebody here may not be told to somebody there.
+        return s && (s->outside || !j.outside) ? s : nullptr;
+    }
+
+    /**
+     * One stylesheet, or null. Without it the page has more in it than it means
+     * to, and that is better than not having the page.
+     */
+    std::shared_ptr<const sheet> one(session& s, const job& j) const {
+        if(const std::shared_ptr<const sheet> k = kept(j)) return k;
+
+        if(s.late()) return nullptr;
+
         try {
-            session::answer a = m_s.get(url, "text/css,*/*;q=0.1", m_left, false);
+            s.outside(j.outside);
 
-            if(!a.response.ok()) return false;
+            const session::answer a = s.get(j.url, "text/css,*/*;q=0.1", m_o.most, false);
 
-            const std::string& body = a.response.body();
-
-            m_left -= std::min(m_left, body.size());
+            if(!a.response.ok()) return nullptr;
 
             std::string charset;
 
@@ -308,18 +474,24 @@ private:
 
                 // A page about there being no such stylesheet, sent as if there
                 // were one.
-                if(!t.is("text", "css")) return false;
+                if(!t.is("text", "css")) return nullptr;
 
                 charset = util::encoding::named(t.get("charset"));
             }
 
-            text = util::encoding::to_utf8(body, charset.empty() ? "UTF-8" : charset);
-            where = a.url;
+            const auto made = std::make_shared<sheet>();
 
-            return true;
+            made->text = util::encoding::to_utf8(a.response.body(), charset.empty() ? "UTF-8" : charset);
+            made->where = a.url;
+            made->imports = css::imports(made->text, m_o.medium);
+            made->outside = s.outside();
+
+            if(m_o.sheets) m_o.sheets->put(j.url, made);
+
+            return made;
         }
         catch(std::exception&) {
-            return false;
+            return nullptr;
         }
     }
 
@@ -328,8 +500,8 @@ private:
     css::styles& m_into;
 
     std::size_t m_left;
-    int m_asked = 0;
-    std::set<std::string> m_seen;
+    std::map<std::string, std::shared_ptr<const sheet> > m_got;     ///< null for one that there was not
+    std::set<std::string> m_used;
 };
 
 /** All the words of a page, up to a point. */
@@ -544,6 +716,53 @@ static page fetched(const std::string& url, const std::string* body, const optio
 
         return p;
     }
+}
+
+std::shared_ptr<const sheet> shelf::find(const std::string& url, clock::time_point now) {
+    std::lock_guard<std::mutex> hold(m_lock);
+
+    const auto i = m_all.find(url);
+
+    if(i == m_all.end()) return nullptr;
+
+    if(now - i->second.since >= std::chrono::minutes(10)) {
+        m_bytes -= i->second.what->text.size();
+        m_all.erase(i);
+
+        return nullptr;
+    }
+
+    i->second.used = ++m_count;
+
+    return i->second.what;
+}
+
+void shelf::put(const std::string& url, std::shared_ptr<const sheet> s, clock::time_point now) {
+    std::lock_guard<std::mutex> hold(m_lock);
+
+    if(s->text.size() > m_most) return;
+
+    one& o = m_all[url];
+
+    if(o.what) m_bytes -= o.what->text.size();
+
+    m_bytes += s->text.size();
+    o = { std::move(s), now, ++m_count };
+
+    while(m_bytes > m_most) {
+        const auto old = std::min_element(m_all.begin(), m_all.end(), [](const auto& a, const auto& b) {
+            return a.second.used < b.second.used;
+        });
+
+        m_bytes -= old->second.what->text.size();
+        m_all.erase(old);
+    }
+}
+
+std::size_t shelf::size() const {
+    std::lock_guard<std::mutex> hold(m_lock);
+
+    return m_all.size();
 }
 
 page read(const std::string& url, const options& o) { return fetched(url, nullptr, o); }
