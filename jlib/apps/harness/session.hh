@@ -81,7 +81,7 @@ struct saved {
 
     std::string format;       ///< "whole" or "hunks"
     bool loop = false;        ///< whether the build runs between attempts
-    unsigned int rounds = 0;
+    unsigned int rounds = 0;  ///< 0 for no limit
     unsigned int attempts = 0;
 
     /** The files offered, relative to the root. */

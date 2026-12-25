@@ -64,6 +64,7 @@
 #include <atomic>
 #include <fstream>
 #include <sstream>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -186,6 +187,13 @@ struct script {
      * a second prompt always has.
      */
     bool calls_each_prompt = false;
+
+    /**
+     * What to ask for, by how many times this prompt has been answered and
+     * what the last thing said to it was (#552): none, and `content` is the
+     * answer. In place of `calls`, when it is set.
+     */
+    std::function<std::vector<ai::openai::call>(int round, const std::string& told)> asks;
 
     /**
      * Why the last request was refused, or empty (#499). **A tool result
@@ -314,7 +322,18 @@ inline void serve(sys::socketstream& s, script& sc) {
 
         // The first round asks for the calls; the round after their results
         // is answered with the content.
-        const bool calling = !sc.calls.empty() && !answered_a_call;
+        if(sc.asks) {
+            int round = 0;
+
+            for(const ai::message& m : asked.messages) {
+                if(m.role == "user") round = 0;
+                if(m.role == "assistant") round++;
+            }
+
+            sc.calls = sc.asks(round, asked.messages.empty() ? "" : asked.messages.back().content);
+        }
+
+        const bool calling = !sc.calls.empty() && (sc.asks || !answered_a_call);
 
         // Structured, or written into the text as the system prompt asks.
         const bool structured = calling && !sc.calls_as_text;

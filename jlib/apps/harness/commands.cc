@@ -252,7 +252,8 @@ bool command(const std::string& line, state& s, transcript& t,
         if(w.size() == 1) {
             t.add(kind::note, "edits " + s.mode_name() +
                               ", build " + (s.build ? "on" : "off") +
-                              ", rounds " + std::to_string(s.rounds) +
+                              (s.rounds ? ", rounds " + std::to_string(s.rounds)
+                                        : std::string(", no limit on rounds")) +
                               ", attempts " + std::to_string(s.attempts) +
                               (o.stream ? ", streaming" : ", whole replies"));
 
@@ -369,8 +370,11 @@ bool command(const std::string& line, state& s, transcript& t,
             return true;
         }
 
-        t.add(kind::note, std::to_string(s.tokens_in) + " tokens in, " +
-                          std::to_string(s.tokens_out) + " out, across " +
+        t.add(kind::note, grouped(s.tokens_in) + " tokens in, " +
+                          grouped(s.tokens_out) + " out" +
+                          (s.spent > 0 ? ", " + dollars(s.spent) +
+                                             (s.unpriced ? " and what has no price" : "")
+                                       : std::string()) + ", across " +
                           std::to_string(s.requests) + " request(s) in " +
                           std::to_string(s.total_elapsed) + "s");
 
@@ -393,12 +397,16 @@ bool command(const std::string& line, state& s, transcript& t,
                                      (100ull * s.context_used) / top) + "%)"
                                : std::string()));
 
-        t.add(kind::note, "  files laid out against a budget of " +
-                          std::to_string(s.budget) + " -- see /files");
+        t.add(kind::note, "  a prompt may come to " + std::to_string(s.budget) +
+                          " tokens, with its files, the conversation and what it "
+                          "reads -- see /files");
+
+        if(!s.drift.empty()) t.add(kind::note, "  " + s.drift);
 
         t.add(kind::note, "  last request: " +
-                          std::to_string(s.rounds_used) + " of " +
-                          std::to_string(s.rounds) + " rounds, " +
+                          std::to_string(s.rounds_used) +
+                          (s.rounds ? " of " + std::to_string(s.rounds) : std::string()) +
+                          (s.rounds_used == 1 && !s.rounds ? " round, " : " rounds, ") +
                           std::to_string(s.attempts_used) + " of " +
                           std::to_string(s.attempts) + " attempts, " +
                           std::to_string(s.last_elapsed) + "s");

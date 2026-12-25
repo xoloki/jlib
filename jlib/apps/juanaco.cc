@@ -125,6 +125,9 @@ void absorb(const event& e, state& s, transcript& t) {
         s.tokens_in += e.tokens_in;
         s.tokens_out += e.tokens_out;
 
+        if(e.priced) s.spent += e.cost;
+        else if(e.has_usage) s.unpriced = true;
+
         if(e.has_usage) {
             s.context_used = e.context_used;
             s.counted = true;
@@ -151,6 +154,7 @@ void absorb(const event& e, state& s, transcript& t) {
 
     case news::tally:
         s.rounds_used = e.rounds;
+        s.drift = e.text;
         s.attempts_used = e.attempts;
 
         return;
@@ -276,7 +280,8 @@ void usage(std::ostream& o, const char* me) {
       << "  --loop          run it between attempts (/mode build on);\n"
       << "                  --no-loop does not\n"
       << "  --format F      whole or hunks (default hunks)\n"
-      << "  --rounds N      tool-call rounds a prompt may use (default 8)\n"
+      << "  --rounds N      tool-call rounds a prompt may use, or none, which\n"
+      << "                  is the default\n"
       << "  --attempts N    build attempts a prompt may use (default 3)\n"
       << "  --yes           write without asking, except where a rule says\n"
       << "                  to; --ask asks. Rules are in the config: see\n"
@@ -288,6 +293,8 @@ void usage(std::ostream& o, const char* me) {
       << "                  a program that prints the endpoint's key, run\n"
       << "                  once with no shell; sent only over https or to\n"
       << "                  this machine, and never shown\n"
+      << "  --price 'M I O' what model M costs, in dollars for a million\n"
+      << "                  tokens in and out, to be shown what is spent\n"
       << "  --header 'N: V' a header field for every request; as often as\n"
       << "                  there are fields, and not for a key\n"
       << "  --instructions F\n"
@@ -331,7 +338,7 @@ int main(int argc, char** argv) {
 
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
-        "rounds", "attempts", "instructions", "key-command", "header", 0
+        "rounds", "attempts", "instructions", "key-command", "header", "price", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a

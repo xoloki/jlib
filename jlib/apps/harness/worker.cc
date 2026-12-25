@@ -80,6 +80,13 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.timeout = o.timeout;
 
     j.rounds = s.rounds;
+
+    const auto known = o.prices.find(s.model);
+
+    j.priced = known != o.prices.end();
+
+    if(j.priced) j.costs = known->second;
+
     j.attempts = s.attempts;
 
     j.gate = gate_of(o);
@@ -242,6 +249,9 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     }
 
     unsigned int rounds = 0;
+
+    // This prompt's, over all of its rounds.
+    unsigned long long read = 0, wrote = 0;
 
     say(kind::note, std::to_string(plan.sent.size()) + " of " +
                     std::to_string(files.size()) + " file(s), about " +
@@ -457,6 +467,11 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         e.n = news::counts;
         e.tokens_in = a.prompt_tokens;
         e.tokens_out = a.completion_tokens;
+        e.priced = j.priced;
+        e.cost = j.costs.of(a.prompt_tokens, a.completion_tokens);
+
+        read += a.prompt_tokens;
+        wrote += a.completion_tokens;
         e.has_usage = a.prompt_tokens || a.completion_tokens;
 
         // What this exchange occupied, not the session's total: the context
@@ -539,7 +554,8 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
     const jcode::attempts done =
         jcode::until_built(opening, tools, once, put, check, plan.sent,
-                           j.attempts, j.rounds);
+                           j.attempts, jcode::bounds(j.rounds, j.context),
+                           [&](const jcode::ran& c) { say(kind::tool, jcode::say_call(c)); });
 
     // **This prompt, for the next one** (#461): from its own user turn on,
     // the earlier ones being already kept. Only when the model answered at
@@ -570,25 +586,21 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
         e.n = news::tally;
         e.rounds = rounds;
+
+        // Against all that was sent and not only what was laid out: it left
+        // the conversation out of the estimate and had it in the count, so
+        // that it was wrong by the more, the longer one went on.
+        e.text = jcode::estimate_drift(
+            plan.estimate + (earlier.empty() ? 0 : jcode::estimate_tokens(aside)) + carried_cost,
+            prompt_tokens);
         e.attempts = done.made;
 
         r.emit(e);
     }
 
-    for(const jcode::ran& c : done.calls)
-        say(kind::tool, c.name +
-                        (c.arguments.empty() ? std::string()
-                                             : " " + c.arguments) +
-                        (c.known ? (c.failed.empty() ? "" : " -- failed: ")
-                                 : " -- no such tool") +
-                        c.failed);
-
-    // What the guess was worth, said out loud -- from the first exchange,
-    // which is the one the estimate was made against.
-    const std::string drift =
-        jcode::estimate_drift(plan.estimate, prompt_tokens);
-
-    if(!drift.empty()) say(kind::note, drift);
+    // It answered, with less than it had asked for.
+    if(!done.cut.empty() && done.why != jcode::settled::failed)
+        say(kind::note, done.cut + ", so it was told to answer with what it had");
 
     // **A cancel the user asked for is not a failure, and must not be
     // spelled like one.** `converse` turns the sink's refusal into
@@ -610,6 +622,9 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     else if(done.why == jcode::settled::built) {
         if(!j.build.empty()) say(kind::note, "and `" + j.build + "` passes");
     }
+    // A question was asked and answered. That nothing was written is news only
+    // where something was to be.
+    else if(done.why == jcode::settled::nothing && !done.tried) {}
     else {
         say(kind::note, std::string(jcode::spell(done.why)) +
                         (done.detail.empty() ? std::string()
@@ -621,6 +636,14 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
             for(const std::string& l : first_lines(done.last, 12))
                 say(kind::build, l);
     }
+
+    // **What it came to, over every round** (#501), and last, being about all
+    // of it. This compared an estimate with the first round alone, so that a
+    // prompt of nine rounds looked like one of one.
+    if(read || wrote)
+        say(kind::note, std::to_string(rounds) + (rounds == 1 ? " round, " : " rounds, ") +
+                        grouped(read) + " in, " + grouped(wrote) + " out" +
+                        (j.priced ? ", " + dollars(j.costs.of(read, wrote)) : std::string()));
 }
 
 namespace {

@@ -343,7 +343,7 @@ std::string declare(const std::vector<tool>& tools);
  */
 enum class ending {
     answered,    ///< the model replied without asking for anything
-    bounded,     ///< the round limit was reached, and it had more to say
+    bounded,     ///< told to answer with what it had, it asked for more
     refused,     ///< the far end refused; see detail
     failed       ///< the exchange threw; see detail
 };
@@ -374,6 +374,29 @@ struct conversation {
 
     unsigned int rounds = 0;
     std::vector<ran> calls;
+
+    /** Why it was told to answer with what it had, when it was (#552). */
+    std::string cut;
+};
+
+/**
+ * Told of each call as it is about to run, and again, with `failed` set, if it
+ * threw. As it happens: told of them all at the end, somebody watches a screen
+ * that says nothing for as long as a model reads.
+ */
+typedef std::function<void(const ran&)> watcher;
+
+/** How far one conversation may go. */
+struct bounds {
+    bounds() = default;
+    bounds(unsigned int r, std::size_t c = 0) : rounds(r), context(c) {}
+
+    /** How many times it may ask for tools; 0 for as often as it likes. */
+    unsigned int rounds = 8;
+
+    /** How many tokens it may come to, all that is sent and the answer; 0 for
+     *  as many as there are (#501). */
+    std::size_t context = 0;
 };
 
 /**
@@ -401,8 +424,21 @@ typedef std::function<ai::openai::answer(const std::vector<ai::message>&,
  * recorded in `conversation::calls` rather than hidden, which is jcode's rule
  * from #265 applied to a new kind of guess.
  *
- * @param max_rounds a bound, because a model that calls the same tool forever
- *        is the ordinary failure of a loop like this rather than an exotic one
+ * ## Where it stops, and that it ends with an answer (#552)
+ *
+ * - **At `within.rounds`**, if there is such a limit.
+ * - **When it goes round in a circle**: the same calls with the same results,
+ *   for the third time. Nothing that it asks for changes what it is told, so
+ *   the fourth will not either. A small model does this, and it is the reason
+ *   that there was ever a limit.
+ * - **When the conversation is full**: `within.context`, by the server's own
+ *   count of it where there is one. A result that does not fit is not sent;
+ *   what is sent says how long it was and how much room there is.
+ *
+ * It used to end there with nothing, and everything it had read was read for
+ * nothing. Now the last results go to it with a line that says so, and it
+ * answers with what it has. `cut` says why. If it asks for a tool all the same,
+ * that is `ending::bounded`.
  *
  * Never writes anything. Applying the edits in the final reply is still
  * apply()'s, and still the caller's decision.
@@ -410,7 +446,8 @@ typedef std::function<ai::openai::answer(const std::vector<ai::message>&,
 conversation converse(std::vector<ai::message> turns,
                       const std::vector<tool>& tools,
                       const exchange& send,
-                      unsigned int max_rounds = 8);
+                      const bounds& within = bounds(),
+                      const watcher& seen = watcher());
 
 /** What a person said when asked. */
 enum class consent {
@@ -538,6 +575,10 @@ struct built {
  */
 typedef std::function<built()> builder;
 
+/** One call, for a line of output: `read_file {"path":"a.cc"}`, and what is
+ *  wrong with it if something is. */
+std::string say_call(const ran& c);
+
 /** The builder that runs the build in `tools`, held to the same rules as when
  *  a model asks for it; `build` empty is one that has nothing to do. */
 builder build_with(const std::vector<tool>& tools, const std::string& build);
@@ -589,6 +630,13 @@ struct attempts {
      * remember(). jcode's own CLI is one prompt and never needed it.
      */
     std::vector<ai::message> turns;
+
+    /** Whether the model tried to change anything, a block that could not be
+     *  read being a try. */
+    bool tried = false;
+
+    /** conversation::cut, of the last of them. */
+    std::string cut;
 };
 
 /**
@@ -635,7 +683,8 @@ attempts until_built(std::vector<ai::message> turns,
                      const builder& build,
                      const std::vector<std::string>& known,
                      unsigned int max_attempts = 3,
-                     unsigned int max_rounds = 8);
+                     const bounds& within = bounds(),
+                     const watcher& seen = watcher());
 
 /** What became of one edit. */
 enum class outcome {

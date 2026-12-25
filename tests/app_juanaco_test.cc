@@ -2037,7 +2037,7 @@ int main() {
             const std::string bottom = w.row(STATUS_ROW);
 
             ok("the bottom line has what it is asked with, at its right",
-               bottom.find("rounds 8   attempts 3   idle") != std::string::npos &&
+               bottom.find("?   attempts 3   idle") != std::string::npos &&
                    bottom.rfind("coder  hunks") == bottom.size() - 12 &&
                    bottom.size() == std::size_t(COLS - 1), bottom);
 
@@ -2311,6 +2311,9 @@ int main() {
 
             ok("a secret is asked about in the middle of a reply, --yes or not",
                q.find("? read .env? it may hold a secret   [y] yes   [a] yes, all session   [n] no") == 0, q + shown(*p).dump());
+
+            ok("  with the call that it is about above it", shown(*p).shows(":: read_file {\"path\":\".env\"}"),
+               shown(*p).dump());
 
             q = answer(*p, "n");
 
@@ -2876,6 +2879,176 @@ int main() {
     }
 
     {
+        // **How far a prompt may go, and what it came to** (#552, #501). When
+        // it stops, and why, is app_jcode_test's; this is that juanaco asks
+        // for that, and says what it was.
+        std::cout << "\nrounds, room and what it costs (#552, #501):\n";
+
+        tests::tree tr;
+
+        for(int i = 0; i < 20; i++) tr.put("f" + std::to_string(i), "FILE" + std::to_string(i) + "\n");
+
+        tr.put("big", std::string(60000, 'B') + "\n");
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--yes", "--instructions", "" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        // A prompt, and how many requests it took.
+        const auto ask = [&](tests::pty& p, const std::string& prompt) {
+            const int before = sc.requests;
+
+            p.send(prompt + "\r");
+
+            until(p, [&sc, before](const tests::vt& v) {
+                return sc.requests > before && v.row(STATUS_ROW).find("idle") != std::string::npos;
+            }, 30.0);
+
+            return sc.requests - before;
+        };
+
+        const auto says = [](tests::pty& p, const std::string& command, const std::string& want) {
+            p.send(command + "\r");
+
+            return until(p, [&want](const tests::vt& v) { return v.shows(want); }, 5.0);
+        };
+
+        const auto quit = [](tests::pty& p) {
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        };
+
+        const auto read = [](const std::string& name) {
+            return std::vector<jlib::ai::openai::call>{ { "", "read_file", "{\"path\":\"" + name + "\"}" } };
+        };
+
+        sc.content = "Read.";
+
+        // Another file every time.
+        sc.asks = [&](int round, const std::string& told) {
+            return round < 15 && told.find("No more tools") == std::string::npos ? read("f" + std::to_string(round))
+                                                                                 : std::vector<jlib::ai::openai::call>();
+        };
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--price", "coder 2 10", "--model", "coder" });
+
+            ok("a prompt may go on well past eight rounds", ask(*p, "read them") == 16 &&
+               sc.last_body.find("FILE14") != std::string::npos, shown(*p).dump());
+
+            const tests::vt v = shown(*p);
+
+            {
+                // Where it happened, between what was said before and after.
+                const int first = v.find(":: read_file"), said = v.find("Read.");
+
+                ok("  its calls are where they were made, and not at the end",
+                   first > 0 && said > v.find("f14") && v.find("f14") > 0 && v.find(":: read_file") < said, v.dump());
+            }
+
+            ok("  with what it came to over all of them, and in dollars",
+               v.shows("-- 16 rounds, ") && v.shows(" in, 320 out, $0."), v.dump());
+
+            ok("  which is what the bottom line has, there having been no other",
+               v.row(STATUS_ROW).find(" / 320 out   $0.") != std::string::npos &&
+                   v.row(STATUS_ROW).find("rounds") == std::string::npos, v.row(STATUS_ROW));
+
+            ok("  and nothing about files, none having been offered", !v.shows("nothing was written"), v.dump());
+
+            // Of the whole conversation, which it did not use to be.
+            sc.asks = nullptr;
+            sc.calls.clear();
+
+            ask(*p, "and again");
+
+            ok("/stats has what the estimate was worth", says(*p, "/stats", "the server counted"), shown(*p).dump());
+
+            const std::string line = shown(*p).row(shown(*p).find("the server counted"));
+            const std::size_t at = line.rfind(", ");
+
+            ok("  which is not wrong by the length of the conversation", at != std::string::npos &&
+               std::atoi(line.c_str() + at + 2) < 60, line);
+
+            // A model whose price was not given.
+            says(*p, "/model m", "the next request goes to m");
+            ask(*p, "of another");
+
+            ok("a model with no price has none, and the total says so",
+               shown(*p).row(STATUS_ROW).find("+   ctx") != std::string::npos, shown(*p).row(STATUS_ROW));
+
+            quit(*p);
+        }
+
+        sc.asks = [&](int round, const std::string& told) {
+            return told.find("No more tools") == std::string::npos ? read("f" + std::to_string(round))
+                                                                   : std::vector<jlib::ai::openai::call>();
+        };
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--rounds", "2" });
+
+            ok("with a limit it answers at it", ask(*p, "read them") == 3 && shown(*p).shows("Read.") &&
+               shown(*p).shows("-- it had used its 2 rounds of tools, so it was told to answer with what it had"),
+               shown(*p).dump());
+
+            ok("  and it can be taken away", says(*p, "/mode rounds none", "-- rounds none") &&
+               says(*p, "/mode", "no limit on rounds"), shown(*p).dump());
+
+            quit(*p);
+        }
+
+        sc.asks = [&](int round, const std::string&) {
+            return round == 0 ? read("big") : std::vector<jlib::ai::openai::call>();
+        };
+
+        {
+            std::unique_ptr<tests::pty> p = start({ "--context", "8192" });
+
+            ask(*p, "read the big one");
+
+            ok("what it reads is held to `context`", sc.last_body.find("BBBBBB") == std::string::npos &&
+               sc.last_body.find("error: that is about 21429 tokens, and there is room for about ") != std::string::npos,
+               sc.last_body.substr(sc.last_body.size() > 600 ? sc.last_body.size() - 600 : 0));
+
+            quit(*p);
+
+            p = start({ "--context", "100000" });
+
+            ask(*p, "read the big one");
+
+            ok("  and with more of it, is read", sc.last_body.find("BBBBBB") != std::string::npos);
+
+            quit(*p);
+        }
+
+        sc.asks = nullptr;
+        sc.calls.clear();
+
+        {
+            // An edit that comes to nothing is still said to.
+            sc.content = "f0\n```\nhalf a file and then not";
+
+            std::unique_ptr<tests::pty> p = start({ "f0" });
+
+            ask(*p, "change it");
+
+            ok("where something was to be written, that it was not is said",
+               shown(*p).shows("-- nothing was written"), shown(*p).dump());
+
+            quit(*p);
+        }
+    }
+
+    {
         std::cout << "\nlimits of none (#511), and header (#521):\n";
 
         tests::tree tr;
@@ -2937,20 +3110,20 @@ int main() {
             ask(*p, "once with no rounds");
             quit(*p);
 
-            // A session from when none was accepted.
+            // A session from before there was no limit, and every one had 8.
             std::string out, err;
 
             sys::run({ "sh", "-c",
                        "for f in $(grep -rl 'once with no rounds' \"$0\"); do "
-                       "sed -E 's/\"rounds\": *5/\"rounds\":0/' \"$f\" > \"$f.x\" && "
-                       "grep -c '\"rounds\":0' \"$f.x\" && mv \"$f.x\" \"$f\"; done",
+                       "sed -E 's/\"limit\": *5/\"rounds\":8/' \"$f\" > \"$f.x\" && "
+                       "grep -c '\"rounds\":8' \"$f.x\" && mv \"$f.x\" \"$f\"; done",
                        home.path + "/data" }, out, err);
 
-            ok("a session saved with none", out == "1\n", out + err);
+            ok("a session with the limit nobody chose", out == "1\n", out + err);
 
             p = start({ "--resume" });
 
-            ok("  opens, with the default", says(*p, "/mode", "rounds 8, attempts 2"), shown(*p).dump());
+            ok("  opens without one", says(*p, "/mode", "no limit on rounds, attempts 2"), shown(*p).dump());
 
             quit(*p);
         }
@@ -3409,12 +3582,12 @@ int main() {
 
             ok("  the layout was reported", v.shows("1 of 1 file(s)"), v.dump());
 
-            // **The drift line, on the streaming path, since #450.** It was
-            // asserted *absent* here: a chunk had no usage block, so the
-            // estimate could only be checked with --no-stream. The usage
-            // chunk `include_usage` asks for is what turned that round.
-            ok("  and what the token guess was worth, from the usage chunk",
-               v.shows("the server counted"), v.dump());
+            // On the streaming path since #450, by the usage chunk that
+            // `include_usage` asks for.
+            ok("  and what it came to, from the usage chunk",
+               v.shows("-- 1 round, ") && v.shows(" in, 20 out"), v.dump());
+
+            ok("  and nothing of an estimate, which is /stats' to say", !v.shows("the server counted"), v.dump());
 
             ok("  which it asked for", sc.include_usage,
                sc.last_body.substr(0, 200));
@@ -5118,8 +5291,8 @@ int main() {
            shown(p).row(STATUS_ROW).find(" 0 in / 0 out") == std::string::npos,
            "[" + shown(p).row(STATUS_ROW) + "]");
 
-        ok("  and the drift line with it",
-           shown(p).shows("the server counted"), shown(p).dump());
+        ok("  and what it came to with it",
+           shown(p).shows("-- 1 round, ") && shown(p).shows(" in, 20 out"), shown(p).dump());
 
         p.send("/quit\r");
 
@@ -5333,7 +5506,7 @@ int main() {
             ok("  against the model's ceiling", v.shows(" of 4096 ("), v.dump());
 
             ok("  and the last request's consumption, against its bounds",
-               v.shows("last request: 1 of 8 rounds, 1 of 3 attempts"), v.dump());
+               v.shows("last request: 1 round, 1 of 3 attempts"), v.dump());
 
             ok("  and the status line agrees about the ceiling",
                v.row(STATUS_ROW).find("/4096") != std::string::npos,

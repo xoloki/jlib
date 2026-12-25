@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -173,6 +174,31 @@ std::string apply(const setting& v, options& o, state& s) {
         return "";
     }
 
+    if(n == "price") {
+        const std::vector<std::string> w = words(v.value);
+
+        price p;
+
+        const auto dollars = [](const std::string& t, double& d) {
+            char* end = 0;
+
+            errno = 0;
+            d = std::strtod(t.c_str(), &end);
+
+            return !t.empty() && !*end && !errno && d >= 0 && d < 1e6;
+        };
+
+        if(w.size() != 3 || !dollars(w[1], p.in) || !dollars(w[2], p.out))
+            return "price is a model, and dollars for a million tokens in and out, not '" + v.value + "'";
+
+        o.prices[w[0]] = p;
+
+        return "";
+    }
+
+    // To have none again, over a config that sets one.
+    if(n == "rounds" && v.value == "none") { s.rounds = 0; return ""; }
+
     if(n == "tokens" || n == "rounds" || n == "attempts") {
         if(!number(0xffffffffu))
             return n + " is a whole number, not '" + v.value + "'";
@@ -226,6 +252,22 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "mouse") return onoff(o.mouse);
 
     return "no such setting: " + n;
+}
+
+std::string grouped(unsigned long long n) {
+    std::string s = std::to_string(n);
+
+    for(std::size_t at = s.size(); at > 3; ) s.insert(at -= 3, 1, ',');
+
+    return s;
+}
+
+std::string dollars(double d) {
+    char text[64];
+
+    std::snprintf(text, sizeof(text), d < 0.0995 ? "$%.3f" : "$%.2f", d);
+
+    return text;
 }
 
 std::string config_path() {

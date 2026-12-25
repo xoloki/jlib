@@ -69,6 +69,9 @@ void limits() {
     }
 
     ok("  and it was one that was taken", s.rounds == 1 && s.attempts == 1);
+    ok("a limit on rounds can be taken away again", s.rounds == 1 && set("rounds", "none", o, s).empty() && s.rounds == 0);
+    ok("  and there is none to begin with", juanaco::state().rounds == 0);
+    ok("  but not one on attempts", !set("attempts", "none", o, s).empty());
     ok("no tokens is the server's own limit", set("tokens", "0", o, s).empty());
 }
 
@@ -92,6 +95,36 @@ void rules_written() {
 
     ok("  and one that would keep nothing back",
        set("deny", "read ~/.ssh/", o, s).find("would match none") != std::string::npos && o.rules.size() == 3);
+}
+
+void prices() {
+    std::cout << "\nprice (#501):\n";
+
+    juanaco::options o;
+    juanaco::state s;
+
+    ok("a model, and two prices", set("price", "claude-x 2 10.5", o, s).empty() && set("price", "local 0 0", o, s).empty() &&
+       o.prices.size() == 2 && o.prices["claude-x"].in == 2 && o.prices["claude-x"].out == 10.5);
+
+    ok("  and a later one is instead", set("price", "claude-x 3 15", o, s).empty() && o.prices["claude-x"].in == 3);
+
+    for(const std::string bad : { "", "2 10", "m 2", "m 2 10 1", "m two 10", "m 2 $10", "m -1 10", "m 2 nan", "m 2 1e99" })
+        ok("not one: [" + bad + "]", set("price", bad, o, s).find("price is a model, and dollars") == 0 &&
+           o.prices.size() == 2);
+
+    juanaco::price p;
+
+    p.in = 2;
+    p.out = 10;
+
+    ok("what it comes to", juanaco::dollars(p.of(322919, 12054)) == "$0.77", juanaco::dollars(p.of(322919, 12054)));
+    ok("  and when that is little", juanaco::dollars(p.of(20000, 300)) == "$0.043", juanaco::dollars(p.of(20000, 300)));
+    ok("  at the edge between", juanaco::dollars(0.0996) == "$0.10" && juanaco::dollars(0.099) == "$0.099" &&
+       juanaco::dollars(12.5) == "$12.50");
+
+    ok("numbers to be read at a glance", juanaco::grouped(0) == "0" && juanaco::grouped(999) == "999" &&
+       juanaco::grouped(1000) == "1,000" && juanaco::grouped(322919) == "322,919" &&
+       juanaco::grouped(1234567890) == "1,234,567,890");
 }
 
 void unattended() {
@@ -193,6 +226,7 @@ void listing() {
 int main() {
     limits();
     rules_written();
+    prices();
     unattended();
     headers();
     listing();

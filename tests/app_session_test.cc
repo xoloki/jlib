@@ -179,6 +179,12 @@ static void a_round_trip(const scratch& t) {
 
         ok("  is read as having read none", old.secrets.empty() && old.names == s.names);
 
+        // `rounds` was in every session, and nobody had chosen it (#552).
+        ok("a limit of rounds from before there was none", std::system(("f=$(find '" + t.path + "/data' -name " +
+           s.id + ".json) && sed -E 's/\"limit\": *5/\"rounds\": 8/' '" + at + "' > \"$f\" && grep -q '\"rounds\": 8' \"$f\"").c_str()) == 0);
+
+        ok("  is not brought back", st.load(s.id).rounds == 0 && b.rounds == 5);
+
         ok("  and put back", std::system(("f=$(find '" + t.path + "/data' -name " + s.id + ".json) && "
            "mv \"$f.kept\" \"$f\" && rm '" + at + "'").c_str()) == 0);
     }

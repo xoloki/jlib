@@ -50,7 +50,7 @@ Lines break between words (#502), and the spaces at a break are dropped. A word 
     top line             the prompt that what is on the screen answers, or what --task says
     transcript           your prompts, the reply, tool calls, build output, edits, notes
     prompt               wrapped, up to five rows; replaced by the write question while one is up
-    status line          tokens in / out, ctx used/ceiling, rounds, attempts, state and clock;
+    status line          tokens in / out, dollars, ctx used/ceiling, rounds, attempts, state and clock;
                          at the right, the model, the edit format and the build
 
 Each transcript entry carries a tag: `>` for what you typed, nothing for the model, `::` for a tool call, `|` for build output, `**` for an edit, `--` for juanaco talking about itself. Each has a colour as well (#507), bold red, magenta, green, bold green and grey in that order, with the model's own words in the terminal's colour. The colour repeats what the tag says and never replaces it. It was lost when the pad went (below), and came back when a line of the transcript became text and a look for each byte of it.
@@ -141,6 +141,22 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 
 **And it cannot land instantly during prefill.** The sink is where cancellation is noticed, and the sink is not called until something arrives — so an Escape in the silent stretch is recorded, the status line says `cancelling`, and a note says when it will take effect. Against jserve since #451 something does arrive during prefill — a progress comment every 256 tokens — so the sink is called then too, and the note says the cancel lands at the next report, and it does: a live run against the 7B model pressed Escape at `reading 1024 of 2797` and was idle 2.77 seconds later, one report's interval, with no token yet. A server that sends no reports is silent until the first token, and before anything has arrived juanaco cannot tell which kind it is talking to, so the note then says only that it takes effect when something does.
 
+## How far a prompt may go
+
+**There is no limit on rounds** (#552). There was one, 8, for a model that asks for tools for ever, and what it did in practice was to stop a good one that was about to answer: eight rounds of reading, everything read sent again in each, and no reply. Somebody is watching juanaco, and has Escape. `rounds` sets one, `none` takes it away again, and jcode, which runs where nobody is watching, still has 8.
+
+**A model that goes round in a circle is stopped**: the same calls with the same results, for the third time, whatever was between them. It learns nothing from the third that it did not from the second. The same call with another result is not that, since asking again is how one waits.
+
+**`context` is what a prompt may come to**, all of it (#501): the files, the instructions, the conversation, and what the model reads, with an eighth kept for the answer. What a tool returned was once not held to it, and a prompt of 32,768 sent 83,071 bytes of results. One that does not fit is not sent; the model is told how long it was and how much room there is, and can ask for some of the lines. It goes by the server's own count where there is one.
+
+**However it is stopped, it answers.** The last results go to it with a line that says why there will be no more tools, and to answer with what it has. A note here says the same. If it asks for a tool all the same, that is the end.
+
+**Each tool call is shown as it is made**, between what was said before it and after, so that a long prompt can be followed. They were listed together at the end until there was no limit, and then the screen could say nothing for minutes.
+
+**What a prompt came to is the last thing said of it**, over all of its rounds: `-- 9 rounds, 171,204 in, 1,932 out, $0.36`. The dollars are there when `price` names the model: `price = claude-sonnet-5-5 2 10`, for a million tokens in and out. juanaco has no prices of its own, because a table would be wrong before long and nobody would know. The bottom line has the total since it was started, with a `+` when some of it was by a model with no price.
+
+It used to compare an estimate with the first round alone, so nine rounds looked like one. The estimate is in `/stats` now, and has the conversation in it, which it left out while the server's count did not.
+
 ## Keys and commands
 
 | key | what it does |
@@ -184,7 +200,7 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | command | what it answers |
 | --- | --- |
 | `/model` | what the server lists, each with its context, the one in use marked; `/model NAME` chooses, and a name the server does not list is refused on the spot |
-| `/stats` | tokens in and out across the session, **context used against the model's ceiling**, the layout budget, and the last request's rounds, attempts and seconds |
+| `/stats` | tokens in and out across the session and what they cost, what the estimate of the last prompt was worth, **context used against the model's ceiling**, the layout budget, and the last request's rounds, attempts and seconds |
 | `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget — and how many earlier prompts went with it |
 | `/rules` | what the model may read, edit and run, and what this session has agreed to |
 | `/new` | a fresh conversation: earlier prompts are no longer sent, and what follows is saved as a session of its own |
@@ -226,13 +242,14 @@ loop = on
 | --- | --- | --- |
 | `url` | `--url` | `http://127.0.0.1:8080/v1` |
 | `model` | `--model` | the server's |
-| `context` | `--context` | 8192 |
+| `context` | `--context` | 8192; everything a prompt comes to, see [below](#how-far-a-prompt-may-go) |
 | `tokens` | `--tokens` | 0, the server's |
 | `timeout` | `--timeout` | 600 |
 | `build` | `--build` | none |
 | `loop` | `--loop`, `--no-loop` | off; `/mode build` |
 | `format` | `--format` | `hunks`; `/mode whole` |
-| `rounds` | `--rounds` | 8; `/mode rounds` |
+| `rounds` | `--rounds` | none, which is no limit; `/mode rounds` |
+| `price` | `--price` | none; `MODEL IN OUT`, once for each model |
 | `attempts` | `--attempts` | 3; `/mode attempts` |
 | `yes` | `--yes`, `--ask` | off |
 | `allow`, `ask`, `deny` | none | see [the rules](#what-a-model-may-do) |

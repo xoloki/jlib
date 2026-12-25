@@ -576,7 +576,7 @@ const char* spell(outcome o) {
 const char* spell(ending e) {
     switch(e) {
     case ending::answered: return "answered";
-    case ending::bounded:  return "the round limit was reached";
+    case ending::bounded:  return "it would not stop asking for tools";
     case ending::refused:  return "refused";
     case ending::failed:   return "failed";
     }
@@ -906,7 +906,8 @@ attempts until_built(std::vector<ai::message> turns,
                      const builder& build,
                      const std::vector<std::string>& known,
                      unsigned int max_attempts,
-                     unsigned int max_rounds)
+                     const bounds& within,
+                     const watcher& seen)
 {
     attempts out;
 
@@ -920,7 +921,7 @@ attempts until_built(std::vector<ai::message> turns,
         out.made++;
 
         const conversation talk =
-            converse(turns, tools, send, max_rounds);
+            converse(turns, tools, send, within, seen);
 
         out.calls.insert(out.calls.end(), talk.calls.begin(), talk.calls.end());
 
@@ -928,6 +929,7 @@ attempts until_built(std::vector<ai::message> turns,
         // (#461) -- the build's complaint is added below only when it is
         // about to be sent.
         out.turns = talk.turns;
+        out.cut = talk.cut;
 
         if(talk.why != ending::answered) {
             out.why = settled::failed;
@@ -938,6 +940,8 @@ attempts until_built(std::vector<ai::message> turns,
         }
 
         const reply parsed = gather(talk.replies, known);
+
+        if(!parsed.edits.empty() || !parsed.refusals.empty()) out.tried = true;
 
         std::vector<std::pair<std::string, std::string> > now;
 
@@ -1000,7 +1004,9 @@ attempts until_built(std::vector<ai::message> turns,
         // retry where staying in it matters.
         said.role = "user";
         said.content = "That did not work. The build says:\n\n" +
-                       check.output +
+                       (within.context
+                            ? capped(check.output, std::size_t(double(within.context) / 4 * BYTES_PER_TOKEN))
+                            : check.output) +
                        "\n\nSend the change again with this fixed, in the "
                        "same format as before.";
 
@@ -1032,6 +1038,13 @@ void has_seen(const guard& may, const std::string& root, const std::string& name
     may.memory->built = false;
 
     if(may.remembered) may.remembered();
+}
+
+std::string say_call(const ran& c) {
+    if(!c.failed.empty()) return c.name + " failed: " + c.failed;
+
+    return c.name + (c.arguments.empty() ? std::string() : " " + c.arguments) +
+           (c.known ? "" : " -- no such tool");
 }
 
 builder build_with(const std::vector<tool>& tools, const std::string& build) {
@@ -1402,25 +1415,45 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
     return out;
 }
 
+namespace {
+
+/** What a turn costs to send, by the same estimate as everything else. */
+std::size_t cost_of(const ai::message& m) {
+    std::size_t c = estimate_tokens(m.content) + 4;   // the role's markup
+
+    for(const auto& t : m.tool_calls)
+        c += estimate_tokens(t.name) + estimate_tokens(t.arguments);
+
+    return c;
+}
+
+/** How the line begins that tells a model that there are no more tools. */
+const char* const NO_MORE = "\n\n[No more tools will be run for this request: ";
+
+}
+
 conversation converse(std::vector<ai::message> turns,
                       const std::vector<tool>& tools,
                       const exchange& send,
-                      unsigned int max_rounds)
+                      const bounds& within,
+                      const watcher& seen)
 {
     conversation out;
 
     const std::string declared = declare(tools);
 
+    // What has been asked and answered, and how many times.
+    std::map<std::string, unsigned int> before;
+
+    // How much of `within.context` there is, and how much is kept for the
+    // answer. What the server counted, where it counts.
+    std::size_t used = 0;
+    const std::size_t answer = within.context / 8;
+
+    // Rounds in a row in which nothing that was asked for fitted.
+    unsigned int starved = 0;
+
     for(;;) {
-        if(out.rounds >= max_rounds) {
-            out.turns = turns;
-            out.why = ending::bounded;
-            out.detail = "stopped after " + std::to_string(max_rounds) +
-                         " round(s) with the model still asking for tools";
-
-            return out;
-        }
-
         out.rounds++;
 
         ai::openai::answer a;
@@ -1463,6 +1496,21 @@ conversation converse(std::vector<ai::message> turns,
         said.role = "assistant";
         said.content = a.content;
 
+        // **Told that there are no more, and it asked.** Its calls are left
+        // out of the conversation, having no results that a next prompt could
+        // have after them; see #336.
+        if(!out.cut.empty() && !a.calls.empty()) {
+            out.replies.push_back(a.content);
+
+            if(!a.content.empty()) turns.push_back(said);
+
+            out.turns = turns;
+            out.why = ending::bounded;
+            out.detail = out.cut + ", and it was told to answer with what it had";
+
+            return out;
+        }
+
         // **Every call has an id before it is recorded** (#499), because its
         // result has to name it and the two must agree. The server's when it
         // sent one; otherwise invented here, unique across the conversation
@@ -1491,6 +1539,16 @@ conversation converse(std::vector<ai::message> turns,
             return out;
         }
 
+        if(a.prompt_tokens) used = a.prompt_tokens + a.completion_tokens;
+        else {
+            used = estimate_tokens(declared);
+
+            for(const ai::message& m : turns) used += cost_of(m);
+        }
+
+        std::string round;
+        bool fitted = false;
+
         for(std::size_t i = 0; i < a.calls.size(); i++) {
             const ai::openai::call& c = a.calls[i];
 
@@ -1506,21 +1564,47 @@ conversation converse(std::vector<ai::message> turns,
             for(std::size_t j = 0; j < tools.size(); j++)
                 if(tools[j].name == c.name) { found = &tools[j]; break; }
 
+            did.known = found != 0;
+
+            if(seen) seen(did);
+
             if(!found)
                 // Sent back rather than dropped: a model waiting for an answer
                 // it will never get asks again, forever, and the bound above
                 // becomes the only thing that stops it.
                 result = "error: no tool called \"" + c.name + "\"";
             else {
-                did.known = true;
-
                 try { result = found->run(c.arguments); }
                 catch(std::exception& e) {
                     did.failed = e.what();
 
+                    if(seen) seen(did);
+
                     result = std::string("error: ") + e.what();
                 }
             }
+
+            // **Held to the room there is** (#501). `context` was kept to by
+            // the files and the conversation, and a result went in whatever
+            // its length: one prompt of 32,768 sent 83,071 bytes of them.
+            const std::size_t takes = estimate_tokens(result);
+
+            if(within.context && used + takes + answer > within.context) {
+                const std::size_t room = within.context > used + answer ? within.context - used - answer : 0;
+
+                result = "error: that is about " + std::to_string(takes) + " tokens, and there is room "
+                         "for about " + std::to_string(room) + " more in this conversation. Ask for "
+                         "less, such as some of the lines, or answer with what you have.";
+
+                // Not the number, which is less each time it asks.
+                round += c.name + '\0' + c.arguments + '\0' + "too long" + '\0';
+            }
+            else {
+                round += c.name + '\0' + c.arguments + '\0' + result + '\0';
+                fitted = true;
+            }
+
+            used += estimate_tokens(result);
 
             out.calls.push_back(did);
 
@@ -1532,6 +1616,23 @@ conversation converse(std::vector<ai::message> turns,
 
             turns.push_back(back);
         }
+
+        starved = fitted ? 0 : starved + 1;
+
+        if(within.rounds && out.rounds >= within.rounds)
+            out.cut = "it had used its " + std::to_string(within.rounds) +
+                      (within.rounds == 1 ? " round" : " rounds") + " of tools";
+        else if(++before[round] >= 3)
+            out.cut = "it had asked for the same thing three times and been told the same";
+        else if(within.context && (used + answer >= within.context || starved >= 3))
+            out.cut = "the conversation had come to the " + std::to_string(within.context) +
+                      " tokens it may be";
+
+        // In the last result and not as a turn of its own: after a result it
+        // is the model's turn, and some servers hold to that.
+        if(!out.cut.empty())
+            turns.back().content += NO_MORE + out.cut +
+                                    ". Answer now with what you have, and say what you did not get to.]";
     }
 }
 
@@ -2140,16 +2241,6 @@ std::string elide(const std::string& text,
     return out;
 }
 
-/** What a turn costs to send, by the same estimate as everything else. */
-std::size_t cost_of(const ai::message& m) {
-    std::size_t c = estimate_tokens(m.content) + 4;   // the role's markup
-
-    for(const auto& t : m.tool_calls)
-        c += estimate_tokens(t.name) + estimate_tokens(t.arguments);
-
-    return c;
-}
-
 }
 
 std::vector<ai::message> remember(const std::vector<ai::message>& ended,
@@ -2168,6 +2259,9 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
 
         ai::message k = m;
 
+        // That was about this prompt, and the next one has its tools.
+        if(m.role == "tool") k.content = m.content.substr(0, m.content.rfind(NO_MORE));
+
         if(m.role == "user" && first) {
             k.content = request;
             first = false;
@@ -2176,8 +2270,8 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
             k.content = elide(m.content, written, known);
         // **A refusal is kept**: it is a line, it does not go stale the way a
         // file does, and without it the same thing is asked for again.
-        else if(m.role == "tool" && !(m.content.compare(0, 7, "error: ") == 0 && m.content.size() < 500))
-            k.content = result_note(std::to_string(m.content.size()),
+        else if(m.role == "tool" && !(k.content.compare(0, 7, "error: ") == 0 && k.content.size() < 500))
+            k.content = result_note(std::to_string(k.content.size()),
                                     std::size_t(&m - &ended[0]) < unread);
 
         out.push_back(k);
