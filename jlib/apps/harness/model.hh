@@ -395,6 +395,9 @@ struct options {
     /** The build command, split on whitespace.  Empty means none at all. */
     std::string build;
 
+    /** Where it runs, and what is open to it there (#520). */
+    sandbox::settings box;
+
     /**
      * Whether to ask for the reply as it is written.
      *

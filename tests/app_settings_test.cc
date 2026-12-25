@@ -164,6 +164,19 @@ void headers() {
 
     ok("no value", set("header", "X-One:  ", o, s) == "header X-One has no value");
 
+    // Where a build runs (#520).
+    ok("a sandbox, unless it is turned off", o.box.on && set("sandbox", "off", o, s).empty() && !o.box.on &&
+       set("sandbox", "on", o, s).empty() && o.box.on);
+    ok("  as many paths as there are", set("sandbox-read", "/opt/a", o, s).empty() &&
+       set("sandbox-read", "/opt/b/", o, s).empty() && set("sandbox-write", "/opt/c", o, s).empty() &&
+       o.box.read == std::vector<std::string>{ "/opt/a", "/opt/b" } &&
+       o.box.write == std::vector<std::string>{ "/opt/c" });
+    ok("  that are paths", set("sandbox-read", "opt", o, s) == "sandbox-read is an absolute path, or one from ~, "
+       "not 'opt'" && o.box.read.size() == 2, set("sandbox-read", "opt", o, s));
+    ok("  a network", set("network", "none", o, s).empty() &&
+       o.box.reach == jlib::apps::sandbox::network::none);
+    ok("  that is one of three", set("network", "on", o, s) == "network is none, loopback or all, not 'on'");
+
     ok("a line break in one, which would be another field",
        set("header", "X-One: a\r\nX-Two: b", o, s).find("control character") != std::string::npos);
 

@@ -141,6 +141,27 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "model") { o.model = v.value; return ""; }
     if(n == "build") { o.build = v.value; return ""; }
 
+    if(n == "sandbox") return onoff(o.box.on);
+
+    // As often as there are paths, as `allow` is.
+    if(n == "sandbox-read" || n == "sandbox-write") {
+        std::string path;
+
+        const std::string why = sandbox::parse_path(v.value, path);
+
+        if(!why.empty()) return n + " " + why;
+
+        (n == "sandbox-read" ? o.box.read : o.box.write).push_back(path);
+
+        return "";
+    }
+
+    if(n == "network") {
+        const std::string why = sandbox::parse_network(v.value, o.box.reach);
+
+        return why.empty() ? "" : n + " " + why;
+    }
+
     if(n == "key-command") { o.key_command = v.value; return ""; }
 
     if(n == "header") return add_header(v.value, o.headers);

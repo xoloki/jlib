@@ -246,7 +246,7 @@ int main() {
 
             try {
                 b.status = sys::run({ "sh", "-c", "printf 'y\\ny\\nn\\n' | \"$@\"", "sh", jcode, "--url", url,
-                                      "--root", t.path, "--yes", "--build", "echo built", "do it" }, b.out, b.err);
+                                      "--root", t.path, "--yes", "--no-sandbox", "--build", "echo built", "do it" }, b.out, b.err);
             }
             catch(std::exception& e) { b.err = e.what(); }
 
@@ -264,7 +264,7 @@ int main() {
 
             try {
                 b.status = sys::run({ "sh", "-c", "printf 'y\\nn\\n' | \"$@\"", "sh", jcode, "--url", url,
-                                      "--root", t.path, "--yes", "--build", "echo built", "do it", ".env" },
+                                      "--root", t.path, "--yes", "--no-sandbox", "--build", "echo built", "do it", ".env" },
                                     b.out, b.err);
             }
             catch(std::exception& e) { b.err = e.what(); }

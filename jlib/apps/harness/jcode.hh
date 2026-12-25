@@ -51,6 +51,7 @@
  */
 
 #include <jlib/apps/harness/rules.hh>
+#include <jlib/apps/harness/sandbox.hh>
 
 #include <jlib/ai/openai.hh>
 
@@ -482,6 +483,13 @@ struct guard {
 
     /** Called when `memory` has changed. */
     std::function<void()> remembered;
+
+    /**
+     * How a build is run (#520). **Where it was to be confined and cannot be,
+     * it is asked about every time**, whatever allows it: what was allowed is
+     * a build that can do no harm.
+     */
+    sandbox::manner how;
 };
 
 /**
@@ -505,8 +513,8 @@ void has_seen(const guard& may, const std::string& root, const std::string& name
  *   that is what git does not ignore, and elsewhere everything but `.git`.
  * - **`list_files`** says what there is (#544), which a model given a project
  *   it has not been told about wants first. A big one is an outline of it.
- * - **`build`** runs the command named in `build`, and **is not registered at
- *   all when that is empty**. A jcode given no `--build` cannot run anything.
+ * - **`build`** runs the command named in `build`, in a sandbox where there is
+ *   one (#520), and **is not registered at all when that is empty**. A jcode given no `--build` cannot run anything.
  *
  * ## What bounds them
  *
@@ -516,7 +524,7 @@ void has_seen(const guard& may, const std::string& root, const std::string& name
  * pointing out are one refusal rather than three checks that happen to agree.
  *
  * **No shell.** `build` is split on whitespace and run through
- * `sys::run(argv, ...)`, which starts a program with no `/bin/sh` involved.
+ * `sandbox::run(argv, ...)`, which starts a program with no `/bin/sh` involved.
  * So `&&`, `|` and `>` do not work, deliberately: `sys.hh` records that jlib
  * had five `shell()` callers interpolating strings they did not choose, two of
  * them `rm` and `mv` on a folder name from a mail server. A build that needs a

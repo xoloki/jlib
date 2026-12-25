@@ -43,6 +43,8 @@
 #include <string>
 #include <vector>
 
+#include "confined.hh"
+
 namespace ai = jlib::ai;
 
 using jlib::math::matrix;
@@ -54,6 +56,14 @@ static void ok(const std::string& what, bool good, const std::string& detail = "
     std::cout << (good ? "  ok   " : "  FAIL ") << what;
     if(!detail.empty()) std::cout << ": " << detail;
     std::cout << "\n";
+}
+
+static bool no_gpu = false;
+
+/** Metal did not come up: a failure, but in a sandbox, which has no GPU. */
+[[maybe_unused]] static void without_metal(const std::string& why) {
+    if(tests::confined()) no_gpu = true;
+    else ok("  the Metal backend comes up", false, why);
 }
 
 template<typename T>
@@ -2073,7 +2083,7 @@ int main() {
             // -- most likely a kernel that no longer compiles.  Reported as a
             // note, this test went on to pass with only the host backend and
             // exit 0, which is how a broken kernel reaches a green run.
-            ok("  the Metal backend comes up", false, e.what());
+            without_metal(e.what());
         }
         one_type<float>("float", b);
         the_reductions<float>("float", b);
@@ -2141,7 +2151,7 @@ int main() {
 #ifdef HAVE_METAL
         std::shared_ptr<jlib::metal::backend<_Float16> > g;
         try { g.reset(new jlib::metal::backend<_Float16>); b.push_back(g.get()); }
-        catch(std::exception& e) { ok("  the Metal backend comes up", false, e.what()); }
+        catch(std::exception& e) { without_metal(e.what()); }
 
         // **Inside the guard, with the float call sites above.**
         //
@@ -2216,6 +2226,12 @@ int main() {
     // carry only the usual claim: they pass.
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
               << " failure(s)\n";
+
+    if(!failures && no_gpu) {
+        std::cout << "SKIP: this is in a sandbox, where there is no GPU, so only the host was tried\n";
+
+        return 77;
+    }
 
     return failures ? 1 : 0;
 }
