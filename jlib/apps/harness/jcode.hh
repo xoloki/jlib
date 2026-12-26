@@ -494,6 +494,15 @@ struct guard {
     /** Whether a model may run commands (#543), and not only the build. */
     bool commands = false;
 
+    /**
+     * Called before anything is changed: by an edit, a build or a command that
+     * writes (#577).
+     *
+     * @return whether there is a snapshot to go back to, with which nothing in
+     *         the project can be lost
+     */
+    std::function<bool()> changing;
+
     /** Shows a person what a command writes, a line at a time. */
     std::function<void(const std::string&)> show;
 };

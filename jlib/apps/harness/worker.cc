@@ -77,6 +77,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.box = o.box;
     j.commands = o.commands;
     j.resumed = s.resumed;
+    j.undo = s.undo;
 
     j.context = o.context;
     j.tokens = o.tokens;
@@ -161,6 +162,14 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     may.how.box = j.box;
     may.commands = j.commands;
     may.show = [&](const std::string& line) { say(kind::build, line); };
+
+    // Before the first change, and the end of it however this ends.
+    may.changing = [&j]() { return j.undo && j.undo->begin().empty(); };
+
+    struct ending {
+        undo::history* of;
+        ~ending() { if(of) of->end(); }
+    } const over{ j.undo.get() };
 
     // Escape ends a build, and all that it started, and does not wait for it.
     may.how.wanted = [&r]() { return r.wanted(); };

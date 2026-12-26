@@ -2843,6 +2843,99 @@ int main() {
                 quit(*p);
             }
 
+            // What a prompt changed, and back (#577).
+            {
+                std::unique_ptr<tests::pty> p = start({ "--auto" });
+
+                sc.calls.clear();
+                writes("a.cc", "before");
+                asks(*p, "first");
+                answer(*p, "y");            // to auto, as it was started with it
+                tr.put("ignored.txt", "mine\n");
+
+                writes("a.cc", "by the model");
+                sc.calls = { { "c1", "run", R"({"command":"rm ignored.txt; echo x > new.txt","writes":true})" } };
+                std::string q = asks(*p, "second");
+
+                const bool snapshots = q.empty() && sandbox;
+
+                if(!sandbox) {
+                    answer(*p, "n");
+
+#if defined(__APPLE__)
+                    // In a sandbox itself, where there are snapshots all the same.
+                    says(*p, "/undo", "? undo what the last prompt changed?");
+                    p->send("y");
+                    until(*p, [&](const tests::vt&) { return tr.get("a.cc") == "before\n"; }, 5.0);
+                    ok("with no sandbox /undo is there all the same", tr.get("a.cc") == "before\n", shown(*p).dump());
+#else
+                    ok("with no snapshots /undo says why", says(*p, "/undo", "there are no snapshots here, since"), shown(*p).dump());
+#endif
+                }
+                else {
+                    ok("rm in auto is not asked about", snapshots && tr.get("ignored.txt").empty() && tr.get("a.cc") == "by the model\n", q + shown(*p).dump());
+
+                    sc.calls.clear();
+
+                    ok("/undo says what it would do, and asks", says(*p, "/undo", "? undo what the last prompt changed?") &&
+                       shown(*p).shows("-- to be as it was: a.cc") && shown(*p).shows("-- to be removed, being new: new.txt") &&
+                       shown(*p).shows("-- to come back: ignored.txt"), shown(*p).dump());
+
+                    p->send("n");
+                    p->settle(0.4);
+                    ok("  no does nothing", tr.get("a.cc") == "by the model\n" && question_on(shown(*p)).empty());
+
+                    says(*p, "/undo", "? undo what the last prompt changed?");
+                    p->send("y");
+                    until(*p, [](const tests::vt& v) { return v.shows("** undone: "); }, 5.0);
+                    ok("  yes puts it back, and what git never had", tr.get("a.cc") == "before\n" && tr.get("ignored.txt") == "mine\n" &&
+                       tr.get("new.txt").empty() && shown(*p).shows("** undone: 1 changed, 1 made, 1 deleted"), shown(*p).dump());
+
+                    writes("b.cc", "b");
+                    asks(*p, "third");
+                    ok("  which the model is told", sc.last_body.find("[The user has since undone what was changed for this request") != std::string::npos,
+                       sc.last_body.substr(sc.last_body.size() > 900 ? sc.last_body.size() - 900 : 0));
+                    ok("what was undone is gone once something else is changed", says(*p, "/redo", "nothing was undone, or something was changed since"), shown(*p).dump());
+
+                    ok("two of them", says(*p, "/undo 2", "? undo what the last 2 prompts changed?"), shown(*p).dump());
+                    p->send("y");
+                    until(*p, [&](const tests::vt&) { return tr.get("b.cc").empty(); }, 5.0);
+                    ok("  are undone", tr.get("b.cc").empty() && tr.get("a.cc") != "before\n", tr.get("a.cc"));
+
+                    says(*p, "/redo", "? bring back what was undone?");
+                    p->send("y");
+                    until(*p, [&](const tests::vt&) { return tr.get("b.cc") == "b\n"; }, 5.0);
+                    ok("  and brought back", tr.get("b.cc") == "b\n" && tr.get("a.cc") == "before\n", shown(*p).dump());
+
+                    tr.put("b.cc", "by hand\n");
+                    ok("what was changed by hand since is left", says(*p, "/undo", "left alone, being changed since by somebody else: b.cc") &&
+                       tr.get("b.cc") == "by hand\n", shown(*p).dump());
+
+                    p->send("/undo 2x\r");
+                    p->settle(0.5);
+                    ok("nor what only begins like a number", question_on(shown(*p)).empty() && shown(*p).shows("/undo is for the last prompt that changed something"),
+                       shown(*p).dump());
+                    ok("and not what is no number", says(*p, "/undo all", "/undo is for the last prompt that changed something"), shown(*p).dump());
+
+                    // What loses something is not asked about when it can be brought back.
+                    ::system(("cd " + tr.path + " && rm -rf .git && export GIT_CONFIG_GLOBAL=/dev/null && git init -q . && git add a.cc && "
+                              "git -c user.name=a -c user.email=a commit -q -m one").c_str());
+                    tr.put("a.cc", "not committed\n");
+                    sc.content = "Done.";
+                    sc.calls = { { "c1", "run", R"({"command":"git reset --hard && git branch -m other","writes":true})" } };
+                    q = asks(*p, "lose it");
+                    ok("git reset --hard in auto is not asked about", q.empty() && tr.get("a.cc") == "before\n", q + shown(*p).dump());
+                    says(*p, "/undo", "and what git has: branches, commits and what is staged");
+                    p->send("y");
+                    until(*p, [&](const tests::vt&) { return tr.get("a.cc") == "not committed\n"; }, 5.0);
+                    ok("  and can be undone", tr.get("a.cc") == "not committed\n" && tr.get(".git/HEAD").find("other") == std::string::npos, tr.get(".git/HEAD"));
+                    ::system(("rm -rf " + tr.path + "/.git && mkdir " + tr.path + "/.git && echo ref > " + tr.path + "/.git/HEAD").c_str());
+                }
+
+                sc.calls.clear();
+                quit(*p);
+            }
+
             // A paste (#569), as a terminal sends one that was asked to say so.
             {
                 std::unique_ptr<tests::pty> p = start({});

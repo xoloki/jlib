@@ -210,6 +210,7 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | `/stats` | tokens in and out across the session and what they cost, what the estimate of the last prompt was worth, **context used against the model's ceiling**, the layout budget, and the last request's rounds, attempts and seconds |
 | `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget — and how many earlier prompts went with it |
 | `/rules` | what the model may read, edit and run, and what this session has agreed to |
+| `/undo [N]`, `/redo` | put back what the last prompt changed, or the last N; and take that back; see [below](#undo) |
 | `/new` | a fresh conversation: earlier prompts are no longer sent, and what follows is saved as a session of its own |
 | `/sessions` | this project's saved sessions, newest first |
 | `/add NAME...` | offers these files too, from the next request, each with about what it costs |
@@ -366,13 +367,28 @@ A secret counts as read however it came: agreed to, let through by an `allow`, s
 
 **It counts at once**, in the middle of a prompt and between two calls of one reply. It does not answer a question that is up. It is not kept with a session: coming back to one starts from what the config or the flags say.
 
-**`auto` is for what git can bring back**, so these are asked about as before, and the question says that it was this:
+**`auto` is for what can be undone**, and with [a snapshot](#undo) that is all that happens in the project, `git reset --hard` with it. What cannot be is to destroy something elsewhere and to tell somebody something, so these are asked about as before, and the question says that it was this:
 
-- a git command by which something can be lost, or that makes history: `commit`, `reset`, `restore`, `stash`, `push`, `git checkout FILE`, and any with a force option. `git add`, `git switch` and to make a branch are not asked about, where they are all that the line does.
-- a path outside of the project
+- a path outside of the project. To read one too: a home directory is full of what nobody would know for a secret
 - a command or a build after a secret was read
 - what a rule of yours, or of ours, asks about: `AGENTS.md`, `.env`
 - **every command where there is no sandbox**, where `auto` is no more than `edits`
+
+**Where there can be no snapshot**, a git command by which something can be lost is asked about too, or that makes history: `commit`, `reset`, `restore`, `stash`, `git checkout FILE`, and any with a force option. `git add`, `git switch` and to make a branch are not, where they are all that the line does.
+
+### Undo
+
+**`/undo` puts back what the last prompt changed**, and `/undo 3` the last three that changed something (#577). It says which files first, and asks. `/redo` takes that back, until something else is changed.
+
+**Before the first change of a prompt all of the project is copied**, in whatever mode: `.git`, builds, and what git ignores, which is what git cannot bring back. On macOS a copy shares what is in the files with the project until one of the two changes, so one of jlib with its builds, 558 MB in 3,000 files, takes a twentieth of a second and next to no room. They are beside the sessions, where no command can write, and the last ten are kept, for `--resume` too.
+
+- **What you have changed since is yours.** What there was when the prompt ended is written down as well, and a file that is not as it was then is left alone, and named. With a commit made since, or something staged, all that git has is left.
+- **What you change while a prompt runs looks like the model's.** It is in the list, so read that before you say yes.
+- **The model is told**, by a line after what it had said, or it would go on as if it were there.
+- **A file that is put back has the time of now**, so that `make` builds again what was built from the other one.
+- **Nothing is put back through a link** that goes out of the project, were a model to leave one where a directory was. `/undo` is juanaco's own doing, and is in no sandbox.
+
+It does not reach what is outside of the project. And there are none on Linux so far, nor where the project is on another disk than your home directory: `/undo` says so, and `auto` asks about more.
 
 ### Writing and building with nobody asked
 

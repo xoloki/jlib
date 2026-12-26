@@ -86,6 +86,9 @@ void replay(const std::vector<std::vector<ai::message> >& conversation, transcri
  * was started with -- "build on" with no `--build` is a thing a user needs
  * told at the moment they type it, not one request later when nothing ran.
  */
+/** What /undo or /redo was agreed to: `n` prompts, or -1 for the last undo. */
+void go_back(state& s, transcript& t, int n);
+
 bool command(const std::string& line, state& s, transcript& t,
              const options& o, const session::store* store);
 

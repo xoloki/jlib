@@ -29,6 +29,7 @@
 #include <jlib/apps/harness/jcode.hh>
 #include <jlib/apps/harness/rules.hh>
 #include <jlib/apps/harness/session.hh>
+#include <jlib/apps/harness/undo.hh>
 
 #include <jlib/ai/openai.hh>
 
@@ -355,6 +356,16 @@ struct state {
      * write and build with nobody asked (#519), and whether it has been.
      */
     std::string held;
+
+    /** The snapshots of this project (#577), or none where nothing is saved. */
+    std::shared_ptr<undo::history> undo;
+
+    /** What the question is about, when it is that: so many prompts to undo, or
+     *  -1 for the last undo itself. */
+    int undoing = 0;
+
+    /** A prompt that was saved has had something added to it. */
+    bool amended = false;
     bool unattended = false;
 
     std::string mode_name() const {

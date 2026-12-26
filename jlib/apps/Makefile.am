@@ -74,7 +74,7 @@ EXTRA_DIST = browser/browse.hh browser/open.hh browser/pictures.hh browser/reade
              harness/commands.hh harness/input.hh harness/jcode.hh \
              harness/listing.hh \
              harness/markup.hh harness/model.hh harness/rules.hh harness/sandbox.hh harness/screen.hh \
-             harness/session.hh harness/settings.hh harness/terminal.hh \
+             harness/session.hh harness/settings.hh harness/terminal.hh harness/undo.hh \
              harness/worker.hh \
              jhttpd.conf.example jhttpd.service.example \
              jhttpd.logrotate.example
@@ -106,7 +106,7 @@ jm3u_LDADD   = $(JSYS_LA) $(JUTIL_LA)
 juanaco_SOURCES  = juanaco.cc harness/commands.cc harness/input.cc \
                    harness/jcode.cc harness/listing.cc harness/markup.cc harness/rules.cc harness/sandbox.cc harness/screen.cc \
                    harness/session.cc harness/settings.cc harness/terminal.cc \
-                   harness/worker.cc
+                   harness/undo.cc harness/worker.cc
 juanaco_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
 juanaco_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
                    $(CURSES_LIBS)

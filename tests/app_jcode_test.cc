@@ -1173,7 +1173,10 @@ static void the_tools_and_their_root() {
     std::cout << "\nthe tools, and the root they cannot leave:\n";
 
     // A little tree: root/in.txt, and a secret outside it.
-    const std::string base = "/tmp/jcode-tools-test";
+    // Its own, or two of these at once take it from under each other.
+    char unique[] = "/tmp/jcode-tools-test-XXXXXX";
+
+    const std::string base = ::mkdtemp(unique) ? unique : "/tmp/jcode-tools-test";
 
     ::system(("rm -rf " + base).c_str());
     ::system(("mkdir -p " + base + "/root/sub").c_str());
