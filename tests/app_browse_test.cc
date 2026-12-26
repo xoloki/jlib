@@ -188,7 +188,7 @@ static std::string site(const httpserver::request& r) {
     if(path == "/seen") return page("<title>Seen</title><p>Here is <img src=/a.jpg alt=one> and <img src=/bad.jpg alt=two> and <a href=/long>"
                                     "<img src=http://localhost:1/c.png alt=three></a>.<p>after");
     if(path == "/a.jpg") return httpserver::reply(200, "OK", slurp("image/jpeg/444.jpg"), "Content-Type: image/jpeg\r\n");
-    if(path == "/bad.jpg") return httpserver::reply(200, "OK", "RIFF1234WEBPVP8 ", "Content-Type: image/webp\r\n");
+    if(path == "/bad.jpg") return httpserver::reply(200, "OK", "GIF89a", "Content-Type: image/gif\r\n");
 
     if(path == "/enter") return page("<title>In</title><p>got " + r.body);
 
@@ -570,7 +570,7 @@ static void looking_at_pictures(const httpserver::server& s) {
     ok("and put away again", j.until([](const tests::vt& v) { return !v.shows("@@@") && v.find("after") < 8; }), j.dump());
 
     j.keys("\t\r");
-    ok("one that cannot be read says why", j.says("No picture: webp"), j.dump());
+    ok("one that cannot be read says why", j.says("No picture: gif"), j.dump());
     j.keys("\t");
     ok("one in a link is by `i`, and one that is elsewhere says so", j.says("i shows the picture, from localhost:1, ANOTHER SITE"), j.dump());
     j.keys("i");

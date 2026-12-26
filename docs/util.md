@@ -112,15 +112,19 @@ Everything in this layer reads UTF-8 and says that converting to it is the calle
 
 **The names mean what browsers mean by them**, which is not what they say. A page that claims to be ISO-8859-1 is read as Windows-1252, because it is. The 228 names are the Encoding Standard's, in a table made by `encoding_labels.py`, and finding the `<meta>` is held to html5lib-tests. The converting is the system's `iconv`.
 
-## image, two kinds of picture and no more
+## image, three kinds of picture and no more
 
-`image::decode()` reads PNG and JPEG and gives back pixels. It is for pictures out of pages, so it is for what a stranger has made, and a decoder is an old way into a program. The libraries that read everything have had holes in most of what they read. This reads the two that most pictures are in, in some nine hundred lines with the DEFLATE that PNG is packed in, and what is neither says which it is.
+`image::decode()` reads PNG, JPEG and WebP and gives back pixels. It is for pictures out of pages, so it is for what a stranger has made, and a decoder is an old way into a program. The libraries that read everything have had holes in most of what they read. This reads the three that most pictures are in, in some three thousand lines with their tables and the DEFLATE that PNG is packed in, and what is none of them says which it is.
 
-**It is held to the ones everybody uses.** PNG comes out as libpng has it, to the bit, for all of PngSuite, and JPEG within two parts in 255 of libjpeg. `tests/image/generate.sh` makes the answers.
+**It is held to the ones everybody uses.** PNG comes out as libpng has it, to the bit, for all of PngSuite, and JPEG within two parts in 255 of libjpeg. WebP is what libwebp has, to the bit, lossy ones as well: how colours are made as wide as the picture is not in any standard, and here it is as libwebp does it, since that is what a browser shows. `tests/image/generate.sh` makes the answers.
+
+**A WebP that nobody would write is still one.** `tests/image/webp.py` writes them out of nothing but a number, with any mode, transform, code and header that RFC 6386 and RFC 9649 allow. It found two things that neither cwebp's files nor Google's own test files have in them, and that libwebp and the RFC do not have alike: a picture that says it is in segments and not what they are, and a block that is sent as noughts to its end.
+
+**The Huffman tables of a lossless WebP are the thing to be careful of.** They are what CVE-2023-4863 was in. libwebp had them one after another in as much room as whole codes need, and found out that a code was not whole while it filled them. Here each has its own room, there is one level of them, and a code is looked at for being whole before there is a table.
 
 **A picture says how large it is in a few bytes**, and it may be a lie. There is a most that it may have, 25 million pixels, checked before anything is set aside for them, and what is unpacked is never more than the size it said has room for. A progressive JPEG may go over itself a hundred times and no more.
 
-**A JPEG that ends too soon is shown as far as it goes**, as a browser would. Colour management and animation are left out, and so are the rare kinds of JPEG. Whoever does not trust a picture still does well to decode it in a process that can do nothing else, which is what jynx does.
+**A JPEG or a WebP that ends too soon is shown as far as it goes**, as a browser would. Colour management is left out, animation but for the first picture, and the rare kinds of JPEG. Whoever does not trust a picture still does well to decode it in a process that can do nothing else, which is what jynx does.
 
 ## conf, and writing the grammar before the feature
 

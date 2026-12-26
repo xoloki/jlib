@@ -17,8 +17,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// PNG against libpng, JPEG against libjpeg, and both against what somebody
-// might make on purpose. tests/image/README.md says where the pictures are from.
+// PNG against libpng, JPEG against libjpeg, WebP against libwebp, and all of them
+// against what somebody might make on purpose. tests/image/README.md says where the pictures are from.
 
 #include <jlib/util/image.hh>
 #include <jlib/util/inflate.hh>
@@ -112,10 +112,9 @@ static void inflating() {
        !error_of([] { inflate::zlib("", 5); }).empty());
 }
 
-static void png() {
-    std::cout << "\nPNG, by PngSuite:\n";
-
-    std::istringstream answers(slurp("png/answers"));
+/** Each of those in a directory against its answers. */
+static void against(const std::string& kind, const std::string& whose, int expected, int broken) {
+    std::istringstream answers(slurp(kind + "/answers"));
     std::string name, size, sum;
     int all = 0, good = 0, refused = 0;
 
@@ -123,11 +122,11 @@ static void png() {
         if(size != "refused") answers >> sum;
         all++;
 
-        const std::string bytes = slurp("png/" + name);
+        const std::string bytes = slurp(kind + "/" + name);
         std::string got = "refused", hash;
 
         try {
-            const image::picture p = image::png(bytes);
+            const image::picture p = image::decode(bytes);
             got = std::to_string(p.width) + "x" + std::to_string(p.height);
             hash = sha256(p.rgba.data(), p.rgba.size()).substr(0, 32);
         }
@@ -137,8 +136,216 @@ static void png() {
         else std::cout << "  .. " << name << ": want " << size << ", got " << got << "\n";
     }
 
-    ok("each is what libpng says, to the bit", good == all && all == 175, std::to_string(good) + "/" + std::to_string(all));
-    ok("and those that are broken are errors", refused == 14, std::to_string(refused));
+    ok("each is what " + whose + " says, to the bit", good == all && all == expected, std::to_string(good) + "/" + std::to_string(all));
+    if(broken) ok("and those that are broken are errors", refused == broken, std::to_string(refused));
+}
+
+static void png() {
+    std::cout << "\nPNG, by PngSuite:\n";
+
+    against("png", "libpng", 175, 14);
+}
+
+/** How many rows of one there are, if the rest is not to be seen and what there is is as in the other. */
+static int rows_of(const image::picture& p, const image::picture& whole, bool lossy) {
+    if(p.width != whole.width || p.height != whole.height || p.rgba.size() != whole.rgba.size()) return -1;
+
+    const std::size_t wide = p.width * 4;
+    std::size_t rows = p.height;
+
+    while(rows && std::all_of(&p.rgba[(rows - 1) * wide], &p.rgba[(rows - 1) * wide] + wide, [](std::uint8_t v) { return v == 0; })) rows--;
+
+    // The last of them may yet have been smoothed into the next.
+    const std::size_t sure = rows == p.height || !lossy ? rows : rows > 8 ? rows - 8 : 0;
+
+    return std::equal(p.rgba.begin(), p.rgba.begin() + std::ptrdiff_t(sure * wide), whole.rgba.begin()) ? int(rows) : -1;
+}
+
+static void webp() {
+    std::cout << "\nWebP, by libwebp:\n";
+
+    against("webp", "libwebp", 78, 0);
+
+    // As much as there is, and the rest not to be seen.
+    // The last of these has its coefficients in eight parts.
+    for(const char* const k : { "photo", "exact", "photo-clear", "lossy-567" }) {
+        const std::string whole = slurp(std::string("webp/") + k + ".webp");
+        const image::picture p = image::webp(whole);
+
+        int most = 0, before = 0;
+        bool good = true;
+
+        for(std::size_t n = 0; n < whole.size(); n++) {
+            image::picture part;
+
+            try { part = image::webp(whole.substr(0, n)); }
+            catch(image::error&) {
+                good = good && !before;
+                continue;
+            }
+
+            const int rows = rows_of(part, p, k != std::string("exact"));
+
+            good = good && rows >= before;
+            before = rows;
+            most += rows > 0 && std::size_t(rows) < p.height;
+        }
+
+        ok(std::string("one that ends too soon has the rows there are of it, ") + k, good && most > 20, std::to_string(most) + " lengths, " + std::to_string(before));
+    }
+
+    const std::string photo = slurp("webp/photo.webp");
+    ok("what is after the end of it is not looked at", image::webp(photo + "more").rgba == image::webp(photo).rgba);
+
+    const auto with = [](std::string s, std::size_t at, const std::string& in) { return s.replace(at, in.size(), in); };
+
+    const std::size_t less = photo.size() - 200;
+    ok("nor what is after the end that it says it has", image::webp(with(photo, 4, { char(less), char(less >> 8) })).rgba == image::webp(photo.substr(0, less + 8)).rgba);
+
+    // In how large it says it is: at 26 in a lossy one, and in the first bits of the other.
+    std::string big = photo;
+    big.replace(26, 4, "\xff\x3f\xff\x3f");
+    std::string exact = slurp("webp/exact.webp");
+    exact.replace(21, 4, "\xff\xff\xff\x0f");
+    std::string canvas = slurp("webp/moves.webp");
+    canvas.replace(24, 6, "\xff\xff\xff\xff\xff\xff");
+
+    const auto why = [](const std::string& s) { return error_of([&] { image::webp(s); }); };
+
+    ok("a small file that says it is a large picture", why(big).find("larger") != std::string::npos && why(exact).find("larger") != std::string::npos &&
+       why(canvas).find("larger") != std::string::npos, why(big) + ", " + why(exact) + ", " + why(canvas));
+
+    std::string other = slurp("webp/photo-clear.webp"), outside = slurp("webp/moves.webp");
+    other[24] = char(other[24] + 1);
+    const std::size_t frame = outside.find("ANMF");
+    const std::string wrong = with(outside, frame + 14, std::string(1, char(19)));
+
+    outside[frame + 8] = 24;                // 48 across, with 21 of 67 to go
+    ok("one that is two sizes, or outside of itself", why(other).find("two sizes") != std::string::npos && why(outside).find("outside") != std::string::npos &&
+       why(wrong).find("two sizes") != std::string::npos, why(other) + ", " + why(outside) + ", " + why(wrong));
+
+    // Its header is of sixteen bytes, and here it is of thirteen.
+    ok("one that moves and hardly begins", why(with(outside, frame + 4, "\x0d")).find("too soon") != std::string::npos);
+
+    // 9.1: what kind of frame, which of four versions, and whether it is to be seen; and no width.
+    const char tag = photo[20];
+    ok("a lossy one that is not one", why(with(photo, 20, { char(tag | 1) })).find("header") != std::string::npos && why(with(photo, 20, { char(tag | 8) })).find("header") != std::string::npos &&
+       why(with(photo, 20, { char(tag & ~16) })).find("header") != std::string::npos && why(with(photo, 26, std::string(2, '\0'))).find("no size") != std::string::npos);
+
+    // How much there is of each pixel, which is by itself: 38 is where that is.
+    const std::string clear = slurp("webp/photo-clear.webp");
+    const auto hardly = [&clear](char how) {
+        const std::size_t n = (unsigned char)clear[34] | std::size_t((unsigned char)clear[35]) << 8;
+        std::string s = clear;
+        s.replace(34, 4 + n, std::string("\x0c\0\0\0", 4) + how + clear.substr(39, 11));
+        return n % 2 ? s.erase(50, 1) : s;
+    };
+    ok("less of how much there is than there is of it", why(hardly(0)).find("less of its transparency") != std::string::npos &&
+       why(hardly(1)).find("less of its transparency") != std::string::npos && why(hardly(2)).find("not one") != std::string::npos, why(hardly(0)) + ", " + why(hardly(1)));
+}
+
+/** Bits, from the lowest, for a lossless WebP that nobody would write. */
+struct packed {
+    std::string bytes;
+    int have = 0;
+
+    packed& put(int n, unsigned int v) {
+        for(int i = 0; i < n; i++, have++) {
+            if(have % 8 == 0) bytes += '\0';
+            bytes.back() = char((unsigned char)bytes.back() | (v >> i & 1) << (have % 8));
+        }
+        return *this;
+    }
+
+    /** Of so many pixels, and nothing done to it before. */
+    static packed of(unsigned int width, unsigned int height) { return packed().put(8, 0x2F).put(14, width - 1).put(14, height - 1).put(4, 0); }
+
+    /** A code of one symbol, that takes no bits. */
+    packed& one(unsigned int symbol) { return put(3, 5).put(8, symbol); }
+
+    /** How long the codes of the codes are, and then how long each of two and more are by them. */
+    packed& code(std::initializer_list<int> lengths) {
+        put(1, 0).put(4, unsigned(lengths.size()) - 4);
+        for(const int l : lengths) put(3, unsigned(l));
+        return *this;
+    }
+
+    std::string file() const {
+        const auto four_of = [](std::size_t n) { return std::string({ char(n), char(n >> 8), char(n >> 16), char(n >> 24) }); };
+        const std::string s = "WEBPVP8L" + four_of(bytes.size()) + bytes + std::string(bytes.size() % 2, '\0');
+
+        return "RIFF" + four_of(s.size()) + s;
+    }
+};
+
+static void lossless_on_purpose() {
+    std::cout << "\na lossless WebP that is made on purpose:\n";
+
+    const auto why = [](const packed& p) { return error_of([&] { image::webp(p.file()); }); };
+    const auto has = [&why](const packed& p, const char* what) { return why(p).find(what) != std::string::npos; };
+
+    // No transforms, no cache, one group: and in that green, red, blue, how much, and how far.
+    const auto plain = [](unsigned int w = 4, unsigned int h = 4) { return packed::of(w, h).put(3, 0); };
+
+    const image::picture p = image::webp(plain().one(7).one(1).one(9).one(255).one(0).file());
+    ok("one that is made here is one, of sixteen pixels in no bits", p.width == 4 && p.height == 4 && p.rgba.size() == 64 && p.rgba[60] == 1 &&
+       p.rgba[61] == 7 && p.rgba[62] == 9 && p.rgba[63] == 255);
+
+    // CVE-2023-4863 was of these: codes that are not whole, in a table that was
+    // as large as whole ones need. Three of one bit; one of two; and none.
+    ok("codes with more in them than there is room for", has(plain().code({ 0, 0, 1, 1, 1 }), "room for"));
+    ok("codes that are not all there", has(plain().code({ 0, 0, 2, 1, 0 }), "not all there") && has(plain().code({ 0, 0, 7, 7, 7 }), "not all there"));
+    ok("codes with nothing in them", has(plain().code({ 0, 0, 0, 0, 0 }), "nothing in it"));
+
+    // The same of the codes that the pixels are by: every length is one, or 15, or none.
+    const auto all_of = [&plain](int length) {
+        packed s = plain().code({ 0, 0, length == 0, length == 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, length == 15 });
+        return s.put(1, 0);
+    };
+    ok("or the codes after those", has(all_of(1), "room for") && has(all_of(15), "not all there") && has(all_of(0), "nothing in it"),
+       why(all_of(1)) + ", " + why(all_of(15)) + ", " + why(all_of(0)));
+
+    // 16 is the last again, and eight if there is none: 42 times six of them,
+    // and four. That is a code for red of all there are, and they are in order.
+    packed again = plain(1, 1).one(7).code({ 0, 0, 0, 0, 0, 0, 0, 0, 1 }).put(1, 0);
+    for(int i = 0; i < 42; i++) again.put(2, 3);
+    again.put(2, 1).one(9).one(255).one(0).put(8, 0x80);
+    ok("a run of the last that there was, of which there is none", image::webp(again.file()).rgba == std::vector<std::uint8_t>({ 1, 7, 9, 255 }), why(again));
+
+    // By 18, which is as many as 138 at once, twice, and then once more.
+    packed over = plain().code({ 0, 1, 0, 0 });
+    over.put(1, 0).put(7, 127).put(7, 127).put(7, 127);
+    ok("a run that goes past the end of them", has(over, "more in it than there may be"), why(over));
+    ok("and more of them than there are", has(plain().code({ 0, 1, 0, 0 }).put(1, 1).put(3, 7).put(16, 65535), "more in it than there may be"));
+
+    // A code of one symbol that there is not, as there are forty distances.
+    ok("a distance that there is not", has(plain().one(7).one(1).one(9).one(255).one(40), "nothing in it"));
+
+    ok("a cache of no size, or of too large a one", has(packed::of(4, 4).put(1, 0).put(1, 1).put(4, 0), "cache") && has(packed::of(4, 4).put(1, 0).put(1, 1).put(4, 12), "cache"));
+    ok("the same done to it twice", has(packed::of(4, 4).put(1, 1).put(2, 2).put(1, 1).put(2, 2), "twice"));
+    ok("a header of another kind", has(packed::of(4, 4).put(3, 0), "too soon") && has(packed().put(8, 0x2F).put(28, 0).put(1, 0).put(3, 1), "header"));
+
+    // Green by one bit: 20, or a length. How long those codes are is by one bit
+    // as well: one, or a run of nones.
+    const auto copies = [&plain](unsigned int length, unsigned int far) {
+        packed c = plain().code({ 0, 1, 0, 1 }).put(1, 0);
+        const auto nones = [&c](unsigned int n) { c.put(1, 1).put(7, n - 11); };
+
+        nones(20);
+        c.put(1, 0);
+        nones(138);
+        nones(97 + length);
+        c.put(1, 0);
+        nones(23 - length);
+
+        return c.one(1).one(9).one(255).one(far);
+    };
+
+    // Four, and then twelve of the one before each.
+    const image::picture q = image::webp(copies(6, 1).put(4, 0).put(1, 1).put(2, 3).file());
+    ok("a copy of what was before", q.rgba.size() == 64 && q.rgba[61] == 20 && q.rgba[63] == 255);
+    ok("or of what is before the beginning", has(copies(0, 0).put(3, 0).put(1, 1), "before the beginning"));
+    ok("or of more than there is room for", has(copies(6, 1).put(5, 0).put(1, 1).put(2, 3), "more of it than it says"));
 }
 
 static const char* const KINDS[] = { "444", "420", "422", "440", "411", "grey", "rgb", "worst", "optimized", "restarts", "restarts-blocks",
@@ -293,10 +500,12 @@ static void on_purpose() {
     std::vector<std::string> all;
     for(const char* const k : KINDS) all.push_back(slurp(std::string("jpeg/") + k + ".jpg"));
     for(const char* const k : { "basi6a16", "basn3p04", "tbbn3p08", "f99n0g04", "oi9n2c16", "s39i3p04" }) all.push_back(slurp(std::string("png/") + k + ".png"));
+    for(const char* const k : { "photo", "photo-clear", "exact", "exact-clear", "moves", "lossy-96", "lossy-582", "lossy-2428", "lossy-1603", "lossless-2",
+                                "lossless-3", "lossless-16", "lossless-27", "lossless-51" }) all.push_back(slurp(std::string("webp/") + k + ".webp"));
 
     const auto start = std::chrono::steady_clock::now();
 
-    for(int i = 0; i < 6000; i++) {
+    for(int i = 0; i < 10000; i++) {
         std::string s = all[random() % all.size()];
 
         for(unsigned int n = 1 + random() % 8; n > 0 && !s.empty(); n--) {
@@ -320,7 +529,7 @@ static void on_purpose() {
 
     const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 
-    ok("six thousand that are damaged are each a picture or an error", wrong == 0 && pictures > 500 && errors > 500 && took < 60,
+    ok("ten thousand that are damaged are each a picture or an error", wrong == 0 && pictures > 500 && errors > 500 && took < 60,
        std::to_string(pictures) + " and " + std::to_string(errors) + " in " + std::to_string(took));
 }
 
@@ -330,6 +539,8 @@ int main() {
     inflating();
     png();
     jpeg();
+    webp();
+    lossless_on_purpose();
     which();
     smaller();
     on_purpose();

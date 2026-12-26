@@ -125,7 +125,7 @@ private:
 /** Whether something is sent as a picture of a kind that util::image reads. */
 bool as_picture(const std::string& sent_as) {
     return util::content_type::valid(sent_as) &&
-        one_of(util::content_type::parse(sent_as).essence(), { "image/png", "image/jpeg", "image/jpg" });
+        one_of(util::content_type::parse(sent_as).essence(), { "image/png", "image/jpeg", "image/jpg", "image/webp" });
 }
 
 /** Requests, and what they have in common. */
@@ -947,7 +947,7 @@ file picture(const std::string& url, const page& from, const options& o) {
     s.outside(from.outside);
 
     try {
-        session::answer a = s.get(url, "image/png,image/jpeg;q=0.9", o.most_picture, false);
+        session::answer a = s.get(url, "image/png,image/jpeg;q=0.9,image/webp;q=0.8", o.most_picture, false);
 
         if(cut->is_cut()) throw error(limit.passed() ? url + " took too long" : url + " was stopped");
         if(!a.response.ok()) throw error(url + " answered " + std::to_string(a.response.status()));
@@ -974,7 +974,7 @@ page read(const std::string& bytes, const std::string& type, const std::string& 
     if(o.pictures && type.empty()) {
         const std::string kind = util::image::kind(bytes);
 
-        if(one_of(kind, { "png", "jpeg" })) return made_of_picture(where, "image/" + kind, bytes.size());
+        if(one_of(kind, { "png", "jpeg", "webp" })) return made_of_picture(where, "image/" + kind, bytes.size());
     }
 
     const std::shared_ptr<sys::cutoff> cut = o.cut ? o.cut : std::make_shared<sys::cutoff>();

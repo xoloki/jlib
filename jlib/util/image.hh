@@ -31,12 +31,12 @@ namespace jlib {
 namespace util {
 
 /**
- * Pictures: PNG and JPEG, and no others (#398).
+ * Pictures: PNG, JPEG and WebP, and no others (#398, #560).
  *
  * They are for pictures out of pages, and so for what a stranger has made, and
- * the two are what most of those are in. A decoder is an old way into a
+ * the three are what most of those are in. A decoder is an old way into a
  * program. What is here is small enough to be read from end to end, is held to
- * what libpng and libjpeg say, and is fuzzed; and whoever has a picture that
+ * what libpng, libjpeg and libwebp say, and is fuzzed; and whoever has a picture that
  * they do not trust still does well to decode it in a process that can do
  * nothing else.
  *
@@ -69,12 +69,12 @@ struct picture {
 const std::size_t MOST_PIXELS = 25000000;
 
 /**
- * What a file is, by how it begins: "png", "jpeg", or one that there is no
- * decoder for here, "gif", "webp", "avif", "svg". Empty for none of them.
+ * What a file is, by how it begins: "png", "jpeg", "webp", or one that there is
+ * no decoder for here, "gif", "avif", "svg". Empty for none of them.
  */
 std::string kind(std::string_view bytes);
 
-/** Decode a PNG or a JPEG. @throws error */
+/** Decode a PNG, a JPEG or a WebP. @throws error */
 picture decode(std::string_view bytes, std::size_t most_pixels = MOST_PIXELS);
 
 picture png(std::string_view bytes, std::size_t most_pixels = MOST_PIXELS);
@@ -84,6 +84,12 @@ picture png(std::string_view bytes, std::size_t most_pixels = MOST_PIXELS);
  * if that is anything.
  */
 picture jpeg(std::string_view bytes, std::size_t most_pixels = MOST_PIXELS);
+
+/**
+ * Lossy or lossless, and what libwebp says to the bit. One that ends too soon
+ * has the rows that there are of it, and the rest is not to be seen.
+ */
+picture webp(std::string_view bytes, std::size_t most_pixels = MOST_PIXELS);
 
 /**
  * Made to be so large, no larger than it was, each pixel out of all that it is

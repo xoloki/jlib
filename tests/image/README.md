@@ -4,4 +4,6 @@ What `util_image_test` is held to.
 
 `jpeg/` is one picture written as sixteen kinds of JPEG by libjpeg-turbo's `cjpeg`, each with what its `djpeg` makes of that, as a PNG.
 
+`webp/` is what `webp.py` writes out of nothing but a number, and six as cwebp and webpmux write them. `webp/answers` is what libwebp makes of each, as for PNG. `webp.py` follows RFC 6386 and RFC 9649 and uses all that they allow, which cwebp does not. Google's own [test files](https://chromium.googlesource.com/webm/libwebp-test-data) come out as libwebp has them as well, but do not say under what licence they are, and so are not here.
+
 `generate.sh` makes all of it but PngSuite again.
