@@ -178,6 +178,7 @@ TESTS = \
 	app_markup_test \
 	app_rules_test \
 	app_sandbox_test \
+	app_undo_test \
 	app_session_test \
 	app_settings_test \
 	app_jcode_run_test \
@@ -578,6 +579,11 @@ app_rules_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_sandbox_test_SOURCES  = app_sandbox_test.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc \
                             $(top_srcdir)/jlib/apps/harness/rules.cc
 app_sandbox_test_CPPFLAGS = $(AM_CPPFLAGS)
+
+# A project as it was before a prompt changed it, and back to that (#577).
+app_undo_test_SOURCES  = app_undo_test.cc $(top_srcdir)/jlib/apps/harness/undo.cc
+app_undo_test_CPPFLAGS = $(AM_CPPFLAGS)
+app_undo_test_LDADD    = $(JSYS_LA)
 
 # Where juanaco keeps its sessions (#503).  A turn is stored as ai::openai
 # writes one, so it needs libjai.

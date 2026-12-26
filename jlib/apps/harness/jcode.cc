@@ -1556,7 +1556,9 @@ tool command_tool(const std::string& root, const guard& may) {
             // left to be done unasked is what git can bring back, and not git.
             // Said, or who has chosen not to be asked wonders at which of the
             // words it was.
-            if(r.why == rules::BY_LEAVE && changes_git(command) && !git_loses_nothing(command))
+            // Nor can anything, with a snapshot of all of it.
+            if(r.why == rules::BY_LEAVE && changes_git(command) && !git_loses_nothing(command) &&
+               !(may.changing && may.changing()))
                 r = { rules::answer::ask, "it has git change something that could be lost, which auto does not cover" };
             else if(!given.empty() && r.says == rules::answer::allow)
                 r = { rules::answer::ask, r.why == rules::BY_LEAVE ? "it goes outside of the project, which auto does not cover" : "" };
@@ -1568,6 +1570,8 @@ tool command_tool(const std::string& root, const guard& may) {
 
             // It may have changed what a build runs.
             may.memory->built = false;
+
+            if(may.changing) may.changing();
         }
 
         sandbox::manner how = may.how;
@@ -1954,6 +1958,8 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                 if(!no.empty()) return no;
 
                 try {
+                    if(may.changing) may.changing();
+
                     // Yes to one that is not confined is yes to that.
                     sandbox::manner how = may.how;
 
@@ -3896,6 +3902,8 @@ delivered deliver(const reply& r, const std::string& root, const teller& say,
     }
 
     if(going.edits.empty()) return out;
+
+    if(may.changing) may.changing();
 
     bool wrote = false;
 

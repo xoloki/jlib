@@ -430,7 +430,12 @@ int main(int argc, char** argv) {
     std::unique_ptr<session::store> store;
     std::string no_store;
 
-    try { store.reset(new session::store(session::data_home(), o.root)); }
+    try {
+        store.reset(new session::store(session::data_home(), o.root));
+
+        // Beside the sessions, and by project as they are.
+        s.undo = std::make_shared<jlib::apps::undo::history>(store->directory() + "/undo", o.root);
+    }
     catch(std::exception& e) {
         no_store = e.what();
 
@@ -906,7 +911,7 @@ int main(int argc, char** argv) {
         // prompt must not answer the dialog -- so nothing else is read until
         // it is answered. Resize was handled above, and Ctrl-C arrives as a
         // signal rather than a key, so neither is trapped here.
-        if(!s.question.empty() && (confirm || !s.held.empty())) {
+        if(!s.question.empty() && (confirm || !s.held.empty() || s.undoing)) {
             jcode::consent said;
             const char* word = 0;
 
@@ -923,6 +928,19 @@ int main(int argc, char** argv) {
             t.add(kind::edit, "asked: " + s.question + " " + word);
 
             s.question.clear();
+
+            if(s.undoing) {
+                if(said == jcode::consent::yes) go_back(s, t, s.undoing);
+
+                s.undoing = 0;
+
+                keep(store.get(), o, s, t);
+
+                ui::flush();
+                sc.draw(t, s, prompt, caret);
+
+                continue;
+            }
 
             // **The question before a prompt goes** (#519), which no worker
             // is waiting for: the prompt is.

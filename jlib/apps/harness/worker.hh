@@ -149,6 +149,7 @@ struct job {
     std::string build;      ///< empty when /mode build is off, or none given
     sandbox::settings box;  ///< where it runs (#520)
     bool commands = true;   ///< whether the model may run commands (#543)
+    std::shared_ptr<undo::history> undo;   ///< to take a snapshot in (#577)
     bool resumed = false;   ///< whether the session was opened again (#573)
 
     std::string instructions;       ///< see options::instructions

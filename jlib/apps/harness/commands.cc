@@ -84,6 +84,7 @@ const char* HELP[] = {
     "/add NAME...     offer these files too, from the next request",
     "/drop NAME...    stop offering these",
     "/rules           what the model may read, edit and run, and what was agreed to",
+    "/undo [N]        put back what the last prompt changed, or the last N; /redo takes that back",
     "/new             start a fresh conversation: earlier prompts are not sent",
     "/sessions        this project's saved sessions, for --resume ID",
     "",
@@ -188,7 +189,7 @@ void keep(const session::store* store, const options& o, state& s, transcript& t
     // so its length is whether it has changed.
     const session::saved& was = s.session;
 
-    if(!was.id.empty() && now.conversation.size() == was.conversation.size() &&
+    if(!s.amended && !was.id.empty() && now.conversation.size() == was.conversation.size() &&
        now.url == was.url && now.model == was.model && now.format == was.format &&
        now.loop == was.loop && now.rounds == was.rounds &&
        now.attempts == was.attempts && now.names == was.names &&
@@ -205,6 +206,7 @@ void keep(const session::store* store, const options& o, state& s, transcript& t
 
         s.session = now;
         s.unsaved = false;
+        s.amended = false;
     }
     catch(std::exception& e) {
         if(!s.unsaved)
@@ -231,6 +233,69 @@ void replay(const std::vector<std::vector<ai::message> >& conversation, transcri
 
             for(const ai::tool_call& c : m.tool_calls)
                 t.add(kind::tool, c.name + " " + c.arguments);
+        }
+    }
+}
+
+namespace {
+
+/** What a file is called, for a line on the screen. */
+std::string shown(const std::string& name) {
+    std::string out = name;
+
+    for(char& c : out) if(static_cast<unsigned char>(c) < ' ' || c == 0x7f) c = '?';
+
+    return out;
+}
+
+/** `names`, a few of them. */
+std::string some_of(const std::vector<std::string>& names, std::size_t most) {
+    std::string out;
+
+    for(std::size_t i = 0; i < names.size() && i < most; i++) out += (i ? ", " : "") + shown(names[i]);
+
+    return out + (names.size() > most ? " and " + std::to_string(names.size() - most) + " more" : "");
+}
+
+void say_kept(transcript& t, const undo::plan& p) {
+    if(!p.kept.empty())
+        t.add(kind::note, "left alone, being changed since by somebody else: " + some_of(p.kept, 8));
+
+    if(p.git_kept)
+        t.add(kind::note, "and all that git has, for the same reason: a commit, or something staged");
+}
+
+}
+
+void go_back(state& s, transcript& t, int n) {
+    undo::plan p;
+
+    try { p = n < 0 ? s.undo->again() : s.undo->back(unsigned(n)); }
+    catch(std::exception& e) { t.add(kind::note, e.what()); return; }
+
+    std::vector<std::string> names;
+
+    for(const undo::change& c : p.files) if(c.name.back() != '/') names.push_back(c.name);
+
+    t.add(kind::edit, std::string(n < 0 ? "done again" : "undone") + ": " + undo::spell(p));
+
+    say_kept(t, p);
+
+    for(const std::string& f : p.failed) t.add(kind::note, "not put back: " + shown(f));
+
+    // **Or it goes on as if what it wrote were there.** With what it said of it,
+    // which is what it goes by.
+    if(!s.conversation.empty() && !s.conversation.back().empty()) {
+        ai::message& last = s.conversation.back().back();
+
+        if(last.role == "assistant") {
+            last.content += n < 0
+                ? "\n\n[The user has since brought back what they had undone: " + some_of(names, 20) + ".]"
+                : "\n\n[The user has since undone what was changed for " +
+                  (n == 1 ? std::string("this request") : "the last " + std::to_string(p.prompts) + " requests that changed something") +
+                  ", so it is not there any more: " + some_of(names, 20) + (p.git ? ", and what git had" : "") + ".]";
+
+            s.amended = true;
         }
     }
 }
@@ -529,6 +594,63 @@ bool command(const std::string& line, state& s, transcript& t,
                               (s.forgotten ? "; the " + std::to_string(s.forgotten) +
                                                  " oldest did not fit"
                                            : std::string()));
+
+        return true;
+    }
+
+    if(c == "undo" || c == "redo") {
+        if(s.working) {
+            t.add(kind::note, "a reply is still coming -- wait for it, or Escape it, and then /" + c);
+
+            return true;
+        }
+
+        if(!s.undo) { t.add(kind::note, "nothing is saved for this session, so there is nothing to go back to"); return true; }
+
+        const bool again = c == "redo";
+
+        int n = again ? -1 : 1;
+
+        if(w.size() > (again ? 1 : 2) || (w.size() == 2 && (w[1].find_first_not_of("0123456789") != std::string::npos ||
+                                                            w[1].size() > 3 || (n = std::atoi(w[1].c_str())) < 1))) {
+            t.add(kind::note, again ? "/redo has nothing after it" : "/undo is for the last prompt that changed something, and /undo 3 for three");
+
+            return true;
+        }
+
+        const undo::plan p = again ? s.undo->look_again() : s.undo->look(unsigned(n));
+
+        if(!p.prompts || (again && !s.undo->undone())) {
+            t.add(kind::note, again ? "nothing was undone, or something was changed since" :
+                              "there is nothing to undo" + (s.undo->missing().empty() ? "" : ": there are no snapshots here, since " + s.undo->missing()));
+
+            return true;
+        }
+
+        if(p.empty()) {
+            t.add(kind::note, "there is nothing left of it to put back");
+            say_kept(t, p);
+
+            return true;
+        }
+
+        std::vector<std::string> names[3];
+
+        for(const undo::change& f : p.files) if(f.name.back() != '/') names[int(f.what)].push_back(f.name);
+
+        const char* const what[] = { "to be as it was: ", "to be removed, being new: ", "to come back: " };
+
+        for(int i = 0; i < 3; i++) if(!names[i].empty()) t.add(kind::note, what[i] + some_of(names[i], 12));
+
+        if(p.git) t.add(kind::note, "and what git has: branches, commits and what is staged");
+
+        say_kept(t, p);
+
+        s.undoing = again ? -1 : int(p.prompts);
+        s.lasting = false;
+        s.question = again ? "bring back what was undone?"
+                   : p.prompts == 1 ? "undo what the last prompt changed?"
+                                    : "undo what the last " + std::to_string(p.prompts) + " prompts changed?";
 
         return true;
     }
