@@ -32,6 +32,7 @@
 #include <jlib/apps/harness/listing.hh>
 
 #include <jlib/sys/sys.hh>
+#include <jlib/util/json.hh>
 
 #include <algorithm>
 #include <cstdio>
@@ -336,6 +337,41 @@ static void applying_a_search_block() {
     // reason to prefer this format, so it is the assertion that matters.
     ok("  with only those bytes changed",
        read(t, "hello.cc") == "one\nTWO\nthree\n", read(t, "hello.cc"));
+
+    // **A new file** (#565), as the prompt says to write one, and as Claude did.
+    {
+        const auto wrote = [&](const std::string& reply) {
+            const std::vector<jcode::result> d = jcode::apply(jcode::parse(reply, std::vector<std::string>{ "hello.cc" }), t.path);
+
+            return d.size() == 1 ? std::string(jcode::spell(d[0].what)) + (d[0].why.empty() ? "" : ": " + d[0].why)
+                                 : std::to_string(d.size()) + " edits";
+        };
+
+        const auto block = [](const std::string& look, const std::string& put) {
+            return "<<<<<<< SEARCH\n" + look + "=======\n" + put + ">>>>>>> REPLACE\n";
+        };
+
+        std::string how = wrote("new.cc\n" + block("", "int a;\n\nint b;\n"));
+
+        ok("a block with nothing to look for makes a file", read(t, "new.cc") == "int a;\n\nint b;\n", how);
+
+        how = wrote("new.cc\n" + block("", "int c;\n"));
+
+        ok("  and not one that is there", read(t, "new.cc") == "int a;\n\nint b;\n" &&
+           how.find("nothing to look for") != std::string::npos, how);
+
+        how = wrote("blank.cc\n" + block("\n", "int d;\n") + "\nblank.cc\n" + block("int d;\n", "int e;\n"));
+
+        ok("  with an empty line for nothing, and a change to it as well", read(t, "blank.cc") == "int e;\n", how);
+
+        how = wrote("none.cc\n" + block("int a;\n", "int f;\n"));
+
+        ok("one that looks for something is refused, and says how to make one", read(t, "none.cc").empty() &&
+           how.find("to make it, leave SEARCH empty") != std::string::npos, how);
+
+        ok("a model is told of it", jcode::system_prompt({}, jcode::format::hunks, "").find("to make a new file") !=
+           std::string::npos);
+    }
 
     // A hunk that does not match refuses -- into the refusal, not the file.
     {
@@ -3648,6 +3684,177 @@ static void rules_held() {
             once(sandbox ? "run echo built: .env was read in this session"
                          : "run echo built: .env was read in this session, and a build could send it anywhere");
 
+            may.how.box.on = false;
+
+            fresh();
+            put("id_rsa", "KEY\n");
+            tool("read_file").run(R"({"path":"id_rsa"})");
+            build();
+        }
+
+        // Any command (#543).
+        {
+            fresh();
+            may.how.box.on = true;
+
+            const bool sandbox = jlib::apps::sandbox::missing().empty();
+
+            ok("there is no tool for commands unless there is to be one", tool("run").name.empty());
+
+            may.commands = true;
+
+            std::vector<std::string> output;
+            may.show = [&](const std::string& l) { output.push_back(l); };
+
+            const auto run = [&](const std::string& command, const std::string& more = "") {
+                jlib::util::json::object::ptr o = jlib::util::json::object::create();
+                o->add("command", command);
+                std::string j = o->str();
+                asked.clear();
+                told.clear();
+                output.clear();
+                return tool("run").run(j.substr(0, j.rfind('}')) + more + "}");
+            };
+
+            const std::string W = ", \"writes\": true";
+            const std::size_t each = sandbox ? 0 : 1;
+
+            yes = true;
+            put("three.txt", "one\ntwo\nthree\n");
+
+            std::string r = run("cat three.txt | head -2; pwd");
+
+            ok("one that reads: a shell, in the project", r.find("exit 0\none\ntwo\n/") == 0 && r.find("/root\n") != std::string::npos, r);
+            ok(sandbox ? "  and nobody is asked" : "  asked about where nothing holds it", asked.size() == each);
+            ok("  which a person sees", output.size() == 3 && output[0] == "one", std::to_string(output.size()));
+
+            r = run("seq 1 30");
+            ok("  the beginning of it", output.size() == 13 && output[12] == "... 18 more lines" && r.find("\n30\n") != std::string::npos,
+               output.empty() ? "" : output.back());
+
+            r = run("seq 1 20000");
+            ok("too much of it is both of its ends", r.size() < 33000 && r.find("exit 0\n1\n2\n") == 0 &&
+               r.find(" bytes left out of 108894]\n") != std::string::npos && r.rfind("\n20000\n") == r.size() - 7, r.substr(0, 80));
+
+            r = run("exit 3");
+            ok("one that fails", r.compare(0, 7, "exit 3\n") == 0 && (r.find("\"writes\": true") != std::string::npos) == sandbox, r);
+
+            for(const char* const none : { "", "  \n " }) ok("no command", run(none).find("error: no command given") == 0);
+
+            for(const char* const hidden : { "echo a\033[2K", "echo a\rrm b", "echo \xe2\x80\xae b", "echo \xe2\x81\xa6 b" })
+                ok("one that would not be seen as it is", run(hidden).find("error: the command has a control character") == 0 && asked.empty());
+
+            ok("  which é is not", run("echo \xc3\xa9 \xe2\x80\x94").find("exit 0\n") == 0);
+
+            yes = false;
+
+            if(sandbox) {
+                r = run("echo x > made; cat .env");
+                ok("one that says that it reads and does not", r.find("Operation not permitted") != std::string::npos &&
+                   get("made").empty() && r.find("hunter2") == std::string::npos && asked.empty(), r);
+            }
+
+            r = run("echo x > made", W);
+            ok("one that writes is asked about, and no is no", r.find("error: the user was asked, and said no to running") == 0 &&
+               get("made").empty() && asked.size() == 1 && lasting == sandbox, r);
+
+            yes = true;
+            may.memory->built = true;
+
+            ok("  yes is yes", run("echo x > made", W).find("exit 0\n") == 0 && get("made") == "x\n" && asked.size() == 1 && !may.memory->built);
+            ok("  this once", run("echo x > made", W).find("exit 0\n") == 0 && asked.size() == 1);
+
+            always = true;
+            run("echo y > made", W);
+            ok("a is for that one command", run("echo y > made", W).find("exit 0\n") == 0 && asked.size() == each, std::to_string(asked.size()));
+            run("echo z > made", W);
+            ok("  and not for another", asked.size() == 1);
+            always = false;
+
+            put("f.sh", "false\n");
+            run("true\ntrue", W);
+            ok("one of several lines is not all in the question, being above it", asked.size() == 1 &&
+               asked[0].find("run true \\n true ... (all of it is above): ") == 0, asked.empty() ? "" : asked[0]);
+
+            if(sandbox) {
+                run("echo made > $TMPDIR/from");
+                ok("what one that reads made can be put in the project",
+                   run("cp $TMPDIR/from into", W).find("exit 0\n") == 0 && get("into") == "made\n");
+            }
+            ok("  and one that is too long for anybody is not asked about",
+               run("echo " + std::string(5000, 'x'), W).find("error: that is too long to ask the user about") == 0 && asked.empty());
+
+            r = run("sleep 20", ", \"seconds\": 1");
+            ok("it has so long", r.find("[It was stopped after 1 seconds]") != std::string::npos, r);
+            ok("  which is a number", run("true", ", \"seconds\": 0").find("error: seconds is") == 0);
+
+            jcode::guard kept = may;
+
+            for(const auto& [says, text] : std::vector<std::pair<rules::answer, std::string> >{
+                    { rules::answer::deny, "run git push*" }, { rules::answer::ask, "run cat *" },
+                    { rules::answer::allow, "run touch *" } }) {
+                rules::rule rule;
+                rules::parse(says, text, "here", rule);
+                may.gate.add(rule);
+            }
+
+            ok("a rule denies one", run("true; git push").find("error: running \"true; git push\" is not allowed here") == 0 && asked.empty());
+            run("cat three.txt");
+            ok("  asks about one that reads", asked.size() == 1);
+            run("touch b", W);
+            ok("  and allows one that writes", asked.size() == each, std::to_string(asked.size()));
+            run("touch b; rm b", W);
+            ok("  and not what comes after it", asked.size() == 1);
+
+            may = kept;
+
+            if(sandbox) {
+                tool("read_file").run(R"({"path":".env"})");
+
+                run("cat three.txt");
+                ok("after a secret one that reads is still not asked about, having nowhere to send it", asked.empty());
+
+                run("true", W);
+                ok("  and one that writes is, with why", asked.size() == 1 && asked[0].find(".env was read in this session") != std::string::npos,
+                   asked.empty() ? "" : asked[0]);
+
+                // What a build may see of it (#520).
+                ::system(("git init -q " + root + "/repo && mkdir -p " + root + "/repo/build " + root + "/repo/tests").c_str());
+                const std::string repo = root + "/repo";
+                put(repo + "/.gitignore", ".env\nbuild/\n");
+                put(repo + "/.env", "hunter2\n");
+                put(repo + "/build/made.pem", "made\n");
+                put(repo + "/tests/its.pem", "tracked\n");
+
+                fresh();
+
+                const auto build = [&](const std::string& what) {
+                    for(const jcode::tool& t : jcode::toolbox(repo, "cat " + repo + "/" + what, 65536, may))
+                        if(t.name == "build") return t.run("{}");
+                    return std::string();
+                };
+
+                ok("a build does not see a secret that git ignores", build(".env").find("hunter2") == std::string::npos &&
+                   build(".env").find("exit 1") == 0, build(".env"));
+                ok("  and sees what a build or a project has made", build("build/made.pem") == "exit 0\nmade\n" &&
+                   build("tests/its.pem") == "exit 0\ntracked\n", build("tests/its.pem"));
+
+                may.memory->granted.insert("read .env");
+                ok("  nor what was agreed to", build(".env") == "exit 0\nhunter2\n", build(".env"));
+            }
+
+            jcode::ran did;
+            did.name = "run";
+            did.known = true;
+            did.arguments = R"({"command":"git log | head","writes":true})";
+            ok("how it is told of", jcode::say_call(did) == "run (writes) git log | head", jcode::say_call(did));
+            did.arguments = "{\"command\":\"" + std::string(1000, 'x') + "\",\"writes\":true}";
+            ok("  all of it, where it is asked about", jcode::say_call(did).size() == 1013);
+            did.arguments = "{\"command\":\"" + std::string(1000, 'x') + "\"}";
+            ok("  and not where it is not", jcode::say_call(did).size() == 408);
+
+            may.commands = false;
+            may.show = nullptr;
             may.how.box.on = false;
 
             fresh();

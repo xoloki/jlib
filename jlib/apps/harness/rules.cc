@@ -20,6 +20,7 @@
 
 #include <jlib/apps/harness/rules.hh>
 
+#include <algorithm>
 #include <cstdlib>
 
 #include <limits.h>
@@ -145,6 +146,93 @@ std::string in_words(const rule& r) {
            (r.where.empty() ? std::string() : ", " + r.where);
 }
 
+/** `text` in a regular expression, as itself. */
+std::string literal(const std::string& text) {
+    std::string out;
+
+    for(const char c : text) {
+        if(std::string(".^$*+?()[]{}|\\").find(c) != NONE) out += '\\';
+
+        out += c;
+    }
+
+    return out;
+}
+
+/** What covers() says, for paths under `root`, as a regular expression. */
+std::string regex_for(const rule& r, const std::string& root) {
+    std::string p = r.pattern;
+
+    const bool careful = r.says != answer::allow;
+    const bool directory = p.back() == '/';
+
+    if(directory) p.pop_back();
+
+    const bool anchored = p.find('/') != NONE;
+
+    if(p.compare(0, 2, "./") == 0) p = p.substr(2);
+
+    std::string out = "^" + literal(root == "/" ? "" : root) + "/" + (anchored ? "" : "(.*/)?");
+
+    for(std::size_t i = 0; i < p.size(); i++) {
+        const char c = p[i];
+
+        if(c == '*' && i + 1 < p.size() && p[i + 1] == '*') {
+            // As match() has it: any number of directories, or anything.
+            const bool whole = i + 2 < p.size() && p[i + 2] == '/' && (i == 0 || p[i - 1] == '/');
+
+            out += whole ? "(.*/)?" : ".*";
+            i += whole ? 2 : 1;
+        }
+        else if(c == '*') out += "[^/]*";
+        else if(c == '?') out += "[^/]";
+        else if(careful && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
+            out += std::string("[") + lower(c) + char(lower(c) - 'a' + 'A') + "]";
+        else out += literal(std::string(1, c));
+    }
+
+    return out + (careful ? "(/.*)?$" : directory ? "/.*$" : "$");
+}
+
+/** Whether a shell would take all of `command` for one, with nothing in it that
+ *  is another or goes to a file. By the characters and not by the quotes round
+ *  them: to be wrong about those is to be asked once more. */
+bool single(const std::string& command) {
+    return command.find_first_of(";|&<>`$(){}\n\r\\") == NONE;
+}
+
+/** `command`, and each of the parts that a shell might run by itself. */
+std::vector<std::string> parts_of(const std::string& command) {
+    std::vector<std::string> out{ command };
+
+    for(std::size_t at = 0; at < command.size(); ) {
+        const std::size_t end = std::min(command.find_first_of(";|&`(){}\n\r", at), command.size());
+        const std::string part = command.substr(at, end - at);
+        const std::size_t from = part.find_first_not_of(" \t");
+
+        if(from != NONE) out.push_back(part.substr(from, part.find_last_not_of(" \t") - from + 1));
+
+        at = end + 1;
+    }
+
+    return out;
+}
+
+/** Whether `r`, which is about running, is about `command`. */
+bool runs(const rule& r, const std::string& command) {
+    if(r.says == answer::allow)
+        return match(r.pattern, command, false, false) &&
+               (r.pattern.find('*') == NONE || single(command));
+
+    for(const std::string& part : parts_of(command))
+        if(match(r.pattern, part, false, true)) return true;
+
+    return false;
+}
+
+/** What is shown to anyone, see shown_to_anyone(). */
+const char* const SHOWN[] = { ".env.example", ".env.sample", ".env.template", ".env.dist", "*.pub" };
+
 /** Whether an `allow` was written with what `held` is about in mind. */
 bool names(const rule& allow, const rule& held) {
     return allow.pattern == held.pattern ||
@@ -156,8 +244,7 @@ bool names(const rule& allow, const rule& held) {
 bool shown_to_anyone(const std::string& target) {
     const std::string name = target.substr(target.rfind('/') + 1);
 
-    for(const char* const shown : { ".env.example", ".env.sample", ".env.template",
-                                    ".env.dist", "*.pub" })
+    for(const char* const shown : SHOWN)
         if(match(shown, name, true, false)) return true;
 
     return false;
@@ -318,8 +405,7 @@ ruling gate::judge(act what, const std::string& target, const std::string& full)
     for(const rule& r : m_rules) {
         if(r.what != what) continue;
 
-        if(!(file ? covers(r, target) : match(r.pattern, target, false, r.says != answer::allow)))
-            continue;
+        if(!(file ? covers(r, target) : runs(r, target))) continue;
 
         if(r.says == answer::allow) allowed.push_back(&r);
 
@@ -345,6 +431,63 @@ ruling gate::judge(act what, const std::string& target, const std::string& full)
         return { answer::allow, "" };
 
     return { answer::ask, "" };
+}
+
+closure close_path(const std::string& path) {
+    return { false, "^" + literal(path) + "(/.*)?$" };
+}
+
+std::vector<closure> gate::closed(act what, const std::string& root, const memory& known, bool ours) const {
+    std::vector<closure> out;
+
+    const auto close = [&](const rule& r) { out.push_back({ false, regex_for(r, root) }); };
+    const auto open = [&](const std::string& pattern) {
+        rule r;
+
+        r.says = answer::allow;
+        r.pattern = pattern;
+
+        out.push_back({ true, regex_for(r, root) });
+    };
+
+    if(ours) {
+        // The ones that an `allow` has by the very pattern first, since the
+        // others may be about the same file; see judge().
+        for(const bool same : { true, false })
+            for(const rule& h : m_held) {
+                if(h.what != what) continue;
+
+                const bool written = std::any_of(m_rules.begin(), m_rules.end(), [&](const rule& r) {
+                    return r.what == what && r.says == answer::allow && r.pattern == h.pattern;
+                });
+
+                if(written != same) continue;
+
+                close(h);
+
+                if(written) open(h.pattern);
+            }
+
+        if(what == act::read) for(const char* const shown : SHOWN) open(shown);
+
+        for(const rule& r : m_rules)
+            if(r.what == what && r.says == answer::allow && r.pattern.find_first_of("*?") == NONE &&
+               r.pattern.back() != '/') open(r.pattern);
+    }
+
+    for(const rule& r : m_rules) if(r.what == what && r.says == answer::ask) close(r);
+
+    // By the file, as it was agreed to.
+    for(const std::string& g : known.granted) {
+        const std::string one = std::string(spell(what)) + " ";
+
+        if(g.compare(0, one.size(), one) == 0)
+            out.push_back({ true, "^" + literal(root + "/" + g.substr(one.size())) + "$" });
+    }
+
+    for(const rule& r : m_rules) if(r.what == what && r.says == answer::deny) close(r);
+
+    return out;
 }
 
 bool gate::secret(const std::string& target, const std::string& full) const {

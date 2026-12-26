@@ -450,7 +450,7 @@ int main(int argc, char** argv) {
 
     if(has(first, "unavailable: ")) {
         // Which is what it is to say there, and all that can be tried of it.
-        if(tests::confined()) {
+        if(jlib::tests::confined()) {
             std::cout << "SKIP: this is in a sandbox, and macOS has no box inside of one: test it outside"
                       << std::endl;
             return 77;

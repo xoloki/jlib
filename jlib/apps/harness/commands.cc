@@ -563,7 +563,14 @@ bool command(const std::string& line, state& s, transcript& t,
 
         for(const std::string& l : gate_of(o).describe()) t.add(kind::note, "  " + l);
 
-        if(!o.build.empty())
+        if(o.commands)
+            t.add(kind::note, o.box.on && sandbox::missing().empty()
+                  ? "  but a command that only reads is not: it can change nothing, has no network, and does "
+                    "not see what is asked about here"
+                  : "  and so is one that only reads, since nothing would hold it to that");
+        else t.add(kind::note, "  the model may run no commands (commands = off)");
+
+        if(!o.build.empty() || o.commands)
             for(const std::string& l : sandbox::describe(o.box)) t.add(kind::note, "  " + l);
 
         for(const std::string& g : s.memory.granted)

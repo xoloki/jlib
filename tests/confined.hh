@@ -36,6 +36,7 @@
 extern "C" int sandbox_check(pid_t pid, const char* operation, int type, ...);
 #endif
 
+namespace jlib {
 namespace tests {
 
 inline bool confined() {
@@ -46,6 +47,7 @@ inline bool confined() {
 #endif
 }
 
+}
 }
 
 #endif // JLIB_TESTS_CONFINED_HH

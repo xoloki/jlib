@@ -30,6 +30,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -121,6 +122,19 @@ void defaults() {
 }
 
 void written() {
+    // A shell takes more than one command for a line (#543).
+    table("a command that is several", { "allow = run git diff*", "allow = run ls | head", "deny = run git push*",
+                                         "ask = run rm *" }, false, {
+        { "run", "git diff", "allow" }, { "run", "git diff --stat HEAD~1 -- 'a b'", "allow" },
+        { "run", "git diff; make install", "ask" }, { "run", "git diff && x", "ask" }, { "run", "git diff | sh", "ask" },
+        { "run", "git diff > a.cc", "ask" }, { "run", "git diff $(x)", "ask" }, { "run", "git diff `x`", "ask" },
+        { "run", "git diff\nx", "ask" }, { "run", "git diff & x", "ask" }, { "run", "git diff <(x)", "ask" },
+        { "run", "ls | head", "allow" }, { "run", "ls | head; x", "ask" },
+        { "run", "git push", "deny" }, { "run", "make && git push origin", "deny" }, { "run", "(git push)", "deny" },
+        { "run", "x\n  git push -f", "deny" }, { "run", "echo $(git push)", "deny" }, { "run", "GIT PUSH", "deny" },
+        { "run", "git diff; git push", "deny" }, { "run", "echo git push", "ask" },
+    });
+
     table("deny beats ask and ask beats allow, whatever the order",
           { "allow = read **", "deny = read private/", "ask = read private/notes.txt", "ask = read notes.txt",
             "allow = read notes.txt" }, false, {
@@ -304,6 +318,104 @@ void seen() {
     ok("  and with yes", g.describe().back().find("an edit is allowed (yes)") != std::string::npos);
 }
 
+/**
+ * What is closed to a program is what the gate would not let by, for every rule
+ * and every path here: it is the same thing said twice (#543), and a file that
+ * one has and the other has not is open.
+ */
+void closing() {
+    std::cout << "\nwhat is closed to a program:\n";
+
+    // With what a regular expression would take for something else in it.
+    const std::string root = "/tmp/a.b (c) [d]+\"e";
+
+    const std::vector<std::vector<std::string> > sets{
+        {}, { "allow = read .env" }, { "allow = read *.pem" }, { "allow = read **" }, { "allow = read .ENV" },
+        { "allow = read id_rsa", "deny = read keys/" }, { "deny = read secrets/" }, { "ask = read secrets/*.txt" },
+        { "deny = read ./top" }, { "deny = read a/**/z.c" }, { "ask = read a/**" }, { "deny = read ?.c" },
+        { "allow = read .ssh/" }, { "allow = read .ssh/id_rsa", "deny = read .ssh/id_rsa" },
+        { "deny = read x+(1).c", "ask = read [id].tsx" }, { "allow = read .env", "ask = read .env" },
+        { "deny = edit docs/" }, { "allow = edit AGENTS.md" }, { "allow = edit docs/AGENTS.md" }, { "ask = edit *.ac" },
+        { "allow = read **/.env" }, { "allow = read *", "deny = read *.c" }, { "deny = read src/.env.example" } };
+
+    const std::vector<std::string> paths{
+        "a.c", "z.c", "a/z.c", "a/b/z.c", "a/b/c/z.c", "b/a/z.c", "a/bz.c", ".env", "sub/.env", ".ENV", ".env.local",
+        ".env.example", "src/.env.example", ".envy", "x.env", "secrets", "secrets/a.txt", "secrets/b/a.txt",
+        "Secrets/a.txt", "my/secrets/a.txt", "secretsx/a", "top", "sub/top", "top/x", "server.pem", "keys/server.pem",
+        "id_rsa", "id_rsa.pub", "id_rsa.pem", ".ssh/id_rsa", ".ssh/config", ".ssh/x.pub", "home/.ssh/known", ".ssh",
+        "x+(1).c", "xx1.c", "[id].tsx", "i.tsx", "AGENTS.md", "docs/AGENTS.md", "agents.md", "CLAUDE.md/x",
+        "configure.ac", "docs", "docs/a.md", "a\nb.pem", "\xc3\xa9.pem", ".git-credentials" };
+
+    int wrong = 0, shut = 0, all = 0;
+
+    for(const std::vector<std::string>& set : sets) {
+        rules::gate g;
+
+        // An edit that no rule matches is one that has been agreed to, being in
+        // a command that was; so the two are compared with `yes`.
+        g.allow_edits(true);
+
+        for(const std::string& l : set) {
+            rules::rule r;
+            const std::size_t eq = l.find(" = ");
+            const std::string says = l.substr(0, eq);
+
+            rules::parse(says == "allow" ? rules::answer::allow : says == "ask" ? rules::answer::ask
+                                                                                : rules::answer::deny,
+                         l.substr(eq + 3), "here", r);
+            g.add(r);
+        }
+
+        for(const rules::act what : { rules::act::read, rules::act::edit }) {
+            const std::vector<rules::closure> closed = g.closed(what, root, rules::memory());
+
+            for(const std::string& p : paths) {
+                bool open = true;
+
+                for(const rules::closure& c : closed)
+                    if(std::regex_match(root + "/" + p, std::regex(c.regex))) open = c.open;
+
+                const bool want = g.judge(what, p, root + "/" + p).says == rules::answer::allow;
+
+                all++;
+                shut += !want;
+
+                if(open != want && ++wrong < 10)
+                    std::cout << "       " << (set.empty() ? "no rules" : set[0]) << ": " << rules::spell(what) << " "
+                              << p << (want ? " is closed\n" : " is open\n");
+            }
+        }
+    }
+
+    ok("the same as the gate says", wrong == 0 && shut > 300, std::to_string(wrong) + " of " + std::to_string(all));
+    ok("  which was more than one answer", shut < all - 300, std::to_string(shut) + " of " + std::to_string(all));
+
+    const auto is = [&](const std::vector<rules::closure>& closed, const std::string& path) {
+        bool open = true;
+        for(const rules::closure& c : closed) if(std::regex_match(path, std::regex(c.regex))) open = c.open;
+        return open;
+    };
+
+    rules::gate g;
+    rules::memory known;
+
+    known.granted.insert("read .env");
+    known.granted.insert("edit a.c");
+    g.add(rule("deny = read secrets/"));
+
+    ok("what was agreed to is open", is(g.closed(rules::act::read, "/r", known), "/r/.env"));
+    ok("  that file and no other", !is(g.closed(rules::act::read, "/r", known), "/r/sub/.env"));
+    ok("  and to that end", !is(g.closed(rules::act::read, "/r", rules::memory()), "/r/.env"));
+
+    known.granted.insert("read secrets/a");
+    ok("  but not what is denied", !is(g.closed(rules::act::read, "/r", known), "/r/secrets/a"));
+
+    ok("only the user's, where ours are left out", is(g.closed(rules::act::read, "/r", rules::memory(), false), "/r/x.pem") &&
+       !is(g.closed(rules::act::read, "/r", rules::memory(), false), "/r/secrets/a"));
+    ok("one path, and what is in it", !is({ rules::close_path("/r/a.b") }, "/r/a.b/c") &&
+       !is({ rules::close_path("/r/a.b") }, "/r/a.b") && is({ rules::close_path("/r/a.b") }, "/r/aab"));
+}
+
 int main() {
     defaults();
     seen();
@@ -311,6 +423,8 @@ int main() {
     patterns();
     wrong();
     rest();
+
+    closing();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": "
               << failures << " failure(s)\n";

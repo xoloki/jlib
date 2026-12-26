@@ -18,7 +18,6 @@
  */
 
 #include <jlib/apps/harness/sandbox.hh>
-#include <jlib/apps/harness/rules.hh>
 
 #include <algorithm>
 #include <cerrno>
@@ -26,6 +25,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -169,6 +169,27 @@ std::vector<std::string> temporary() {
     return all;
 }
 
+/** What programs are made of, and is the same for everybody. */
+const char* const SYSTEM[] = { "/usr", "/bin", "/sbin", "/System", "/Library", "/opt", "/nix", "/Applications",
+                               "/dev", "/private/etc", "/private/var/db", "/private/var/select" };
+
+/**
+ * A directory for those that only read, there until this program ends: what one
+ * leaves in it the next can use. Empty if none could be made.
+ */
+const std::string& scratch() {
+    struct made {
+        std::string at = real("/tmp") + "/juanaco-XXXXXX";
+
+        made() { if(!::mkdtemp(at.data())) at.clear(); }
+        ~made() { std::error_code ignored; if(!at.empty()) std::filesystem::remove_all(at, ignored); }
+    };
+
+    static const made it;
+
+    return it.at;
+}
+
 class descriptor {
 public:
     explicit descriptor(int fd = -1) : m_fd(fd) {}
@@ -199,10 +220,36 @@ std::vector<char*> pointers(std::vector<std::string>& from) {
 }
 
 /** The environment, but for what would only be refused. */
-std::vector<std::string> surroundings(bool confined, const settings& s) {
+std::vector<std::string> surroundings(bool confined, const manner& how) {
     std::vector<std::string> all;
 
-    for(char** e = environ; *e; e++) all.push_back(*e);
+    const settings& s = how.box;
+
+    // A key in the environment is a key that `env` prints, and what one that
+    // nobody was asked about prints is sent to a model.
+    const auto harmless = [](const std::string& e) {
+        const std::string name = e.substr(0, e.find('='));
+
+        if(name.compare(0, 3, "LC_") == 0) return true;
+
+        for(const char* const known : { "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TZ",
+                                        "PWD", "SDKROOT", "DEVELOPER_DIR" })
+            if(name == known) return true;
+
+        return false;
+    };
+
+    for(char** e = environ; *e; e++) if(!how.reads_only || harmless(*e)) all.push_back(*e);
+
+    const auto set = [&](const std::string& name, const std::string& value) {
+        all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string& e) {
+            return e.compare(0, name.size() + 1, name + "=") == 0;
+        }), all.end());
+
+        all.push_back(name + "=" + value);
+    };
+
+    if((confined && how.reads_only) || how.shares_scratch) set("TMPDIR", scratch());
 
     if(!confined || home().empty()) return all;
 
@@ -213,11 +260,16 @@ std::vector<std::string> surroundings(bool confined, const settings& s) {
     for(const std::vector<std::string>* const open : { &s.read, &s.write })
         for(const std::string& p : *open) if(within(config, real(p))) return all;
 
-    all.erase(std::remove_if(all.begin(), all.end(), [](const std::string& e) {
-        return e.compare(0, 18, "GIT_CONFIG_GLOBAL=") == 0;
-    }), all.end());
+    set("GIT_CONFIG_GLOBAL", "/dev/null");
 
-    all.push_back("GIT_CONFIG_GLOBAL=/dev/null");
+    // Two more that are in there, about which it complains each time.
+    if(!std::getenv("GIT_CONFIG_COUNT")) {
+        set("GIT_CONFIG_COUNT", "2");
+        set("GIT_CONFIG_KEY_0", "core.excludesFile");
+        set("GIT_CONFIG_VALUE_0", "/dev/null");
+        set("GIT_CONFIG_KEY_1", "core.attributesFile");
+        set("GIT_CONFIG_VALUE_1", "/dev/null");
+    }
 
     return all;
 }
@@ -239,6 +291,13 @@ pid_t start(std::vector<std::string> words, bool confined, const manner& how, in
     need(::posix_spawn_file_actions_adddup2(&open.it, out, STDOUT_FILENO), "its output");
     need(::posix_spawn_file_actions_adddup2(&open.it, out, STDERR_FILENO), "its errors");
 
+    // The name that it has got since is not in the macOS before 26.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    if(!how.where.empty())
+        need(::posix_spawn_file_actions_addchdir_np(&open.it, how.where.c_str()), how.where.c_str());
+#pragma GCC diagnostic pop
+
     short flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
 
     if(how.apart) flags |= POSIX_SPAWN_SETSID;
@@ -251,7 +310,7 @@ pid_t start(std::vector<std::string> words, bool confined, const manner& how, in
     // build could turn off the user's own agents, and for good.
     //
     // But for one that is given the network: no name can be looked up without.
-    if(confined && how.box.reach != network::all)
+    if(confined && (how.reads_only || how.box.reach != network::all))
         need(::posix_spawnattr_setspecialport_np(&with.it, MACH_PORT_NULL, TASK_BOOTSTRAP_PORT),
              "taking launchd away");
 #endif
@@ -265,7 +324,7 @@ pid_t start(std::vector<std::string> words, bool confined, const manner& how, in
     need(::posix_spawnattr_setsigdefault(&with.it, &all), "its signals");
     need(::posix_spawnattr_setflags(&with.it, flags), "a session of its own");
 
-    std::vector<std::string> settings = surroundings(confined, how.box);
+    std::vector<std::string> settings = surroundings(confined, how);
     std::vector<char*> argv = pointers(words), environment = pointers(settings);
 
     pid_t pid = -1;
@@ -295,6 +354,8 @@ outcome run_as(const std::vector<std::string>& words, bool confined, const manne
     bool ended = false, stopped = false, open = true;
     char some[65536];
 
+    const auto from = std::chrono::steady_clock::now();
+
     // **Until it has ended, and not until the pipe is closed**: what it left
     // running has the other end too.
     while(true) {
@@ -311,7 +372,11 @@ outcome run_as(const std::vector<std::string>& words, bool confined, const manne
         // has all that is left.
         if(open) n = ::read(in.get(), some, sizeof(some));
 
-        if(n > 0) o.output.append(some, std::min(std::size_t(n), MOST_OUTPUT - o.output.size()));
+        if(n > 0) {
+            o.output.append(some, std::min(std::size_t(n), MOST_OUTPUT - o.output.size()));
+
+            if(how.heard) how.heard(std::string(some, std::size_t(n)));
+        }
 
         if(n == 0) open = false;
 
@@ -322,6 +387,11 @@ outcome run_as(const std::vector<std::string>& words, bool confined, const manne
 
             // It is not said to have ended until it has, and what it started
             // is ended below, as it is after any other end.
+            ::kill(pid, SIGKILL);
+        }
+        else if(how.most.count() && std::chrono::steady_clock::now() - from > how.most) {
+            o.late = true;
+
             ::kill(pid, SIGKILL);
         }
 
@@ -380,7 +450,9 @@ std::string parse_network(const std::string& text, network& into) {
     return "";
 }
 
-profile profile_for(const std::string& root, const settings& s, bool apart) {
+profile profile_for(const std::string& root, const manner& how, const std::string& own) {
+    const settings& s = how.box;
+
     profile p;
     std::set<std::string> passed;
 
@@ -406,16 +478,38 @@ profile profile_for(const std::string& root, const settings& s, bool apart) {
     line("(allow sysctl-read)");
     line("(allow ipc-posix-sem ipc-posix-shm*)");
 
-    line("(allow file-read*)");
+    std::vector<std::string> readable = repository(root), writable;
+
+    if(how.reads_only) {
+        line("(allow file-read* (literal \"/\"))");
+
+        for(const char* const d : SYSTEM) line("(allow file-read* (subpath \"" + std::string(d) + "\"))");
+
+        // Three of the ones at the top are links.
+        for(const char* const l : { "/etc", "/tmp", "/var" })
+            line("(allow file-read-metadata (literal \"" + std::string(l) + "\"))");
+
+        if(!own.empty()) writable.push_back(own);
+
+        // Two that take no notice of TMPDIR: bash with what is between `<<X` and
+        // X, and diff with what comes from a pipe. By the names that they give
+        // their files, so that nobody else's are open.
+        line("(allow file-read-metadata file-write* (literal \"/private/var/tmp\"))");
+        line("(allow file-read* file-write* (regex #\"^/private/var/tmp/sh-thd-[0-9]+$\" "
+             "#\"^/private/tmp/diff\\.[A-Za-z0-9]+$\"))");
+    }
+    else {
+        line("(allow file-read*)");
+
+        writable = temporary();
+    }
 
     for(const std::string& h : homes()) line("(deny file-read* (subpath " + name(h) + "))");
 
-    std::vector<std::string> readable = repository(root), writable = temporary();
-
     for(const std::string& r : s.read) readable.push_back(real(r));
-    for(const std::string& w : s.write) writable.push_back(real(w));
+    for(const std::string& w : s.write) (how.reads_only ? readable : writable).push_back(real(w));
 
-    writable.push_back(root);
+    (how.reads_only ? readable : writable).push_back(root);
 
     // That the ones above are there, or no path could be followed to these.
     // Not what else is in them.
@@ -439,10 +533,20 @@ profile profile_for(const std::string& root, const settings& s, bool apart) {
          "(extension \"com.apple.sandbox.pty\")))");
 
     // Which is whichever the session has: with one of its own, none but these.
-    if(apart) line("(allow file-read* file-write* file-ioctl (literal \"/dev/tty\"))");
+    if(how.apart) line("(allow file-read* file-write* file-ioctl (literal \"/dev/tty\"))");
 
-    for(const std::string& own : rules::own_directories())
-        line("(deny file-read* file-write* (subpath " + name(own) + "))");
+    // What the rules keep from a model, by what is in it and not by whether it
+    // is there. Not to be renamed either, or it could be read by the new name.
+    for(const rules::closure& c : how.unread)
+        line(std::string(c.open ? "(allow" : "(deny") + " file-read-data" + (how.reads_only ? "" : " file-write*") +
+             " (regex " + name(c.regex) + "))");
+
+    if(!how.reads_only)
+        for(const rules::closure& c : how.unwritten)
+            line(std::string(c.open ? "(allow" : "(deny") + " file-write* (regex " + name(c.regex) + "))");
+
+    for(const std::string& dir : rules::own_directories())
+        line("(deny file-read* file-write* (subpath " + name(dir) + "))");
 
     line("(deny file-write* (subpath " + name(root + "/.git") + "))");
 
@@ -451,6 +555,8 @@ profile profile_for(const std::string& root, const settings& s, bool apart) {
     line("(deny file-write* (literal " + name(root) + "))");
 
     for(const std::string& a : above(root)) line("(deny file-write* (literal " + name(a) + "))");
+
+    if(how.reads_only) return p;
 
     if(s.reach == network::loopback) {
         line("(allow network-bind network-inbound (local ip \"localhost:*\"))");
@@ -498,11 +604,12 @@ const std::string& missing() {
 outcome run(const std::vector<std::string>& argv, const std::string& root, const manner& how) {
     if(argv.empty()) throw std::runtime_error("nothing to run");
 
-    if(!how.box.on) return run_as(argv, false, how);
+    // One that nobody was asked about is not to run where nothing holds it.
+    if(!how.box.on && !how.reads_only) return run_as(argv, false, how);
 
     if(!missing().empty()) throw std::runtime_error("no sandbox: " + missing());
 
-    const profile p = profile_for(real(root), how.box, how.apart);
+    const profile p = profile_for(real(root), how, how.reads_only ? scratch() : "");
 
     std::vector<std::string> words{ CONFINER, "-p", p.text };
 
@@ -513,9 +620,18 @@ outcome run(const std::vector<std::string>& argv, const std::string& root, const
     return run_as(words, true, how);
 }
 
-std::string explain(const settings& s) {
+std::string explain(const manner& how) {
+    const settings& s = how.box;
+
+    if(how.reads_only)
+        return "[This ran in a sandbox in which it can only read the project and the system's programs, and "
+               "write in $TMPDIR. It has no network, and files that may hold secrets are closed. If something "
+               "was \"not permitted\", that is why. What has to write in the project is to be asked for with "
+               "\"writes\": true.]";
+
     return std::string("[This ran in a sandbox: it can write only in the project and the temporary "
-                       "directories, cannot read the user's home directory, and ") +
+                       "directories, but not in .git, cannot read the user's home directory or files that may "
+                       "hold secrets, and ") +
            (s.reach == network::none ? "has no network"
             : s.reach == network::loopback ? "can connect only to this machine"
                                            : "can use the network") +
@@ -524,13 +640,13 @@ std::string explain(const settings& s) {
 }
 
 std::vector<std::string> describe(const settings& s) {
-    if(!s.on) return { "a build is not confined (sandbox = off): it can do anything that you can" };
+    if(!s.on) return { "a build or a command is not confined (sandbox = off): it can do anything that you can" };
 
     if(!missing().empty())
-        return { "a build is not confined, and is asked about each time: " + missing() };
+        return { "nothing is confined, so a build or a command is asked about each time: " + missing() };
 
     std::vector<std::string> all{
-        "a build is confined: it writes in the project, but not in .git, and in the temporary directories",
+        "a build, or a command that writes, is confined: it writes in the project, but not in .git, and in the temporary directories",
         std::string("  and ") + (s.reach == network::none ? "has no network"
                                  : s.reach == network::loopback ? "connects to this machine only"
                                                                 : "has the network") +

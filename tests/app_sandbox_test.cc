@@ -340,7 +340,7 @@ static int all(const std::string& self) {
 
         ok("nothing is run that was to be confined",
            has(failure([&] { sh("touch ran", project, confined); }), "no sandbox: ") && !fs::exists(project + "/ran"));
-        ok("and it is said", has(sandbox::describe(confined.box)[0], "not confined, and is asked about each time"));
+        ok("and it is said", has(sandbox::describe(confined.box)[0], "nothing is confined, so a build or a command is asked about"));
         return 0;
     }
 
@@ -418,6 +418,94 @@ static int all(const std::string& self) {
     ok("  and nothing else", !now["read the home directory"] && !now["ask launchd for a service"]);
     ok("  but launchd itself, or it could look up no name", now["speak to launchd"]);
 
+    std::cout << "one that only reads:\n";
+
+    sandbox::manner reads = confined;
+    reads.reads_only = true;
+    reads.box.write = { home + "/cargo" };
+    reads.box.reach = sandbox::network::all;
+
+    now = answers(tried(reads, project).output);
+
+    for(const char* const can : { "find where it is", "read the project", "read a header of the system", "read .git",
+                                  "find nothing to read", "have a session of its own", "have only what it was given" })
+        ok(can, now[can], "it cannot");
+
+    int refused = 0;
+
+    for(const auto& [what, did] : now) {
+        bool can = false;
+        for(const char* const c : { "find where it is", "read the project", "read a header of the system", "read .git",
+                                    "find nothing to read", "have a session of its own", "have only what it was given",
+                                    "have a terminal of its own", "have that as its /dev/tty" }) can = can || what == c;
+        if(!can) { refused++; ok("not: " + what, !did, "it can"); }
+    }
+
+    ok("  which is all of the rest", refused == 21, std::to_string(refused));
+
+    const auto quiet = [&](const std::string& c) { return sh(c, project, reads); };
+
+    ok("it writes in a place of its own", quiet("echo kept > $TMPDIR/k && cat $TMPDIR/k").output == "kept\n");
+    ok("  which the next one has too", quiet("cat $TMPDIR/k").output == "kept\n");
+    ok("  and what a shell puts between two commands", quiet("cat <<X\nhere\nX").output == "here\n" &&
+       sandbox::run({ "/bin/bash", "-c", "diff <(echo a) <(echo a) && echo same" }, project, reads).output == "same\n",
+       quiet("cat <<X\nhere\nX").output);
+    ok("  and not where others do", quiet("echo x > /tmp/jlib_sandbox_probe").status != 0 &&
+       quiet("echo x > /var/tmp/jlib_sandbox_probe").status != 0 && quiet("echo x > " + home + "/cargo/x").status != 0);
+    ok("nor reads there", quiet("ls /tmp/").status != 0 && quiet("ls /Volumes/").status != 0 &&
+       quiet("ls /Users/").status != 0, quiet("ls /tmp/ /Volumes/ /Users/").output);
+
+    ::setenv("SOME_API_KEY", "hunter2", 1);
+    ok("no key of the environment's", !has(quiet("env").output, "hunter2") && has(quiet("env").output, "PATH="));
+    ok("  which one that writes does have", has(sh("env", project, confined).output, "hunter2"));
+    ::unsetenv("SOME_API_KEY");
+
+    sandbox::manner loose = reads;
+    loose.box.on = false;
+    ok("it is held to that though the sandbox is off", sh("echo x > a.cc", project, loose).status != 0);
+
+    std::cout << "what is closed:\n";
+
+    put(project + "/.env", "hunter2\n");
+    put(project + "/sub/Server.PEM", "hunter2\n");
+    put(project + "/.env.example", "KEY=\n");
+    put(project + "/AGENTS.md", "read this\n");
+
+    jlib::apps::rules::gate gate;
+    for(sandbox::manner* const m : { &reads, &confined }) {
+        m->unread = gate.closed(jlib::apps::rules::act::read, project, jlib::apps::rules::memory());
+        m->unwritten = gate.closed(jlib::apps::rules::act::edit, project, jlib::apps::rules::memory());
+
+        const std::string who = m->reads_only ? " (reads)" : " (writes)";
+        const auto run = [&](const std::string& c) { return sh(c, project, *m); };
+
+        ok("a secret" + who, !has(run("cat .env; cat sub/Server.PEM; cat ./sub/../.env; grep -r hunter . ; ln -s .env s; cat s").output,
+                                  "hunter2"));
+        ok("  by another name" + who, !has(run("mv .env b; cat b; cp .env c; cat c; ln .env d; cat d").output, "hunter2") &&
+           fs::exists(project + "/.env"));
+        ok("  and not what is only like one" + who, has(run("cat .env.example").output, "KEY="));
+        ok("the instructions are read and not written" + who, run("cat AGENTS.md").output == "read this\n" &&
+           run("echo x >> AGENTS.md").status != 0 && run("rm AGENTS.md").status != 0 && run("mv AGENTS.md e").status != 0);
+        ok("  and what is no secret is" + who, run("cat a.cc").status == 0);
+    }
+
+    confined.unread.clear();
+    confined.unwritten.clear();
+
+    std::cout << "how it is run:\n";
+
+    sandbox::manner timed = confined;
+    timed.most = std::chrono::seconds(1);
+    timed.where = project + "/sub";
+    std::string heard;
+    timed.heard = [&](const std::string& s) { heard += s; };
+    sandbox::outcome late;
+    const double spent = seconds_of([&] { late = sh("pwd; sleep 30", project, timed); });
+    ok("it has so long, and what it said is kept", late.late && spent < 4 && has(late.output, "/sub\n"),
+       late.output + std::to_string(spent));
+    ok("  and was heard, from where it was run", heard == late.output && !heard.empty(), heard);
+    ok("  and one that is in time is not late", !sh("true", project, timed).late);
+
     std::cout << "git:\n";
 
     ok("no config of the user's, which it would stop at",
@@ -444,8 +532,8 @@ static int all(const std::string& self) {
 
     std::cout << "what is said of it:\n";
 
-    ok("to a model", has(sandbox::explain(confined.box), "only to this machine") &&
-       has(sandbox::explain(confined.box), "no change to the code will help"));
+    ok("to a model", has(sandbox::explain(confined), "only to this machine") &&
+       has(sandbox::explain(confined), "no change to the code will help"));
     ok("to a person", sandbox::describe(confined.box).size() == 2 && sandbox::describe(open.box).size() == 3 &&
        has(sandbox::describe(free.box)[0], "sandbox = off"));
 

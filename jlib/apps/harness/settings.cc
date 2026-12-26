@@ -142,6 +142,7 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "build") { o.build = v.value; return ""; }
 
     if(n == "sandbox") return onoff(o.box.on);
+    if(n == "commands") return onoff(o.commands);
 
     // As often as there are paths, as `allow` is.
     if(n == "sandbox-read" || n == "sandbox-write") {

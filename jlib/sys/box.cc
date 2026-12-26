@@ -573,6 +573,10 @@ std::string run(const std::string& name, const std::string& input, const limits&
             case FAILED: throw error(plain(rest));
             case NO_BOX: throw unavailable(plain(rest));
             }
+
+            // All of something, and none of these. How it ended is no answer to
+            // that: it may well have been by our own hand, just now.
+            throw error("it ended without an answer");
         }
     }
 

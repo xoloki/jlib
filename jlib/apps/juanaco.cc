@@ -281,6 +281,8 @@ void usage(std::ostream& o, const char* me) {
       << "                  whitespace; no shell is involved\n"
       << "  --loop          run it between attempts (/mode build on);\n"
       << "                  --no-loop does not\n"
+      << "  --no-commands   the model may not run commands. Otherwise it can,\n"
+      << "                  and is asked about those that write; --commands\n"
       << "  --no-sandbox    let the build do anything that you can; without it\n"
       << "                  it runs confined, or is asked about each time where\n"
       << "                  there is no sandbox; --sandbox confines it\n"
@@ -360,6 +362,7 @@ int main(int argc, char** argv) {
         { "--loop", "loop", "on" },     { "--no-loop", "loop", "off" },
         { "--color", "color", "on" },   { "--no-color", "color", "off" },
         { "--sandbox", "sandbox", "on" }, { "--no-sandbox", "sandbox", "off" },
+        { "--commands", "commands", "on" }, { "--no-commands", "commands", "off" },
         { "--mouse", "mouse", "on" },   { "--no-mouse", "mouse", "off" },
         { 0, 0, 0 }
     };
@@ -608,7 +611,7 @@ int main(int argc, char** argv) {
                           "asking");
 
     // Only when it is not as one would expect; /rules has it either way.
-    if(!o.build.empty() && (!o.box.on || !jlib::apps::sandbox::missing().empty()))
+    if((!o.build.empty() || o.commands) && (!o.box.on || !jlib::apps::sandbox::missing().empty()))
         for(const std::string& l : jlib::apps::sandbox::describe(o.box)) t.add(kind::note, l);
 
     if(!store) t.add(kind::note, "this session will not be saved: " + no_store);

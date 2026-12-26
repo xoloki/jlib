@@ -164,6 +164,9 @@ void headers() {
 
     ok("no value", set("header", "X-One:  ", o, s) == "header X-One has no value");
 
+    ok("commands, unless they are turned off", o.commands && set("commands", "off", o, s).empty() && !o.commands &&
+       set("commands", "maybe", o, s) == "commands is on or off, not 'maybe'");
+
     // Where a build runs (#520).
     ok("a sandbox, unless it is turned off", o.box.on && set("sandbox", "off", o, s).empty() && !o.box.on &&
        set("sandbox", "on", o, s).empty() && o.box.on);

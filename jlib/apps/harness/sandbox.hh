@@ -23,7 +23,8 @@
 /**
  * @file sandbox.hh
  *
- * Running the project's build where it can do little else (#520).
+ * Running the project's build, and a model's commands (#543), where they can do
+ * little else (#520).
  *
  * The rules (#519) decide whether a build runs. What it then does is up to the
  * tree, and a model that may write the tree can have a build do anything that
@@ -44,12 +45,25 @@
  *
  * `sandbox-read`, `sandbox-write` and `network` open what a project needs.
  *
+ * ## One that only reads
+ *
+ * `manner::reads_only` is for what nobody was asked about: **nothing it does may
+ * matter to anybody**. It writes in a directory of its own, `$TMPDIR`, and
+ * nowhere else, not in the temporary directories that others use; it has no
+ * network, this machine included; it is not given the environment, where people
+ * keep keys, but for a few that are none; and it reads the project and the system's
+ * programs and libraries, but not all else that is outside of the home
+ * directory, since what it reads is sent to a model.
+ *
  * ## What it is not
  *
  * It is not `sys::box`, which does one computation and has no files at all. And
  * what it can read outside of the home directory is all that the user can.
  */
 
+#include <jlib/apps/harness/rules.hh>
+
+#include <chrono>
 #include <functional>
 #include <string>
 #include <vector>
@@ -93,11 +107,31 @@ const std::string& missing();
 struct outcome {
     int status = 0;         ///< its own, or 128 and the signal that ended it
     std::string output;     ///< what it wrote to either, in that order
+    bool late = false;      ///< it was ended when its time was up
 };
 
 /** How something is run. */
 struct manner {
     settings box;
+
+    /** It changes nothing; see above. Only a sandbox can hold it to that. */
+    bool reads_only = false;
+
+    /** Its `$TMPDIR` is the one that those have, so that what one of them made
+     *  there can be put in the project. */
+    bool shares_scratch = false;
+
+    /** What is closed to it in the project, for reading and for writing. */
+    std::vector<rules::closure> unread, unwritten;
+
+    /** Where it is run, or empty for where this is. */
+    std::string where;
+
+    /** How long it may take, or 0 for as long as it does. */
+    std::chrono::seconds most{0};
+
+    /** Told what it writes as it does. */
+    std::function<void(const std::string&)> heard;
 
     /** A session of its own: no terminal to read keys from or to write to, and
      *  all that it started can be ended with it. Without, Ctrl-C at the
@@ -117,8 +151,8 @@ struct manner {
  */
 outcome run(const std::vector<std::string>& argv, const std::string& root, const manner& how);
 
-/** What a build in there can and cannot do, for a model that has seen one fail. */
-std::string explain(const settings& s);
+/** What one that failed in there could and could not do, for a model. */
+std::string explain(const manner& how);
 
 /** The same for a person, a line for each. */
 std::vector<std::string> describe(const settings& s);
@@ -129,9 +163,8 @@ struct profile {
     std::vector<std::string> parameters;    ///< `NAME=path`
 };
 
-/** @param apart whether it has a session of its own, whose terminal can then
- *         only be one that it made */
-profile profile_for(const std::string& root, const settings& s, bool apart);
+/** @param scratch the directory of its own of one that only reads */
+profile profile_for(const std::string& root, const manner& how, const std::string& scratch);
 
 }
 }

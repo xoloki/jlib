@@ -80,7 +80,12 @@ struct rule {
  * One that could never match, being absolute or having a `..` in it, is an
  * error: it would look like a file kept back, and not be one.
  *
- * For `run` it is the whole command, and `*` is anything.
+ * For `run` it is the whole command, and `*` is anything. An `allow` with a
+ * star in it is about one command and not several: `git diff*` is not
+ * `git diff; make install`, nor `git diff $(...)`. What holds back is read
+ * widely here too, and `deny = run git push*` is about each part of a line. A
+ * shell has more ways to say a thing than a pattern can know, so it is there to
+ * be asked or not, and the sandbox is the limit (#520).
  *
  * @return what is wrong with it, or empty
  */
@@ -123,6 +128,21 @@ struct ruling {
      *  done when none does. */
     std::string why;
 };
+
+/**
+ * Files that are closed, or open again, to a program that is run in the project:
+ * a regular expression for their whole path. **The last one that matches
+ * counts.**
+ */
+struct closure {
+    bool open = false;
+    std::string regex;
+
+    bool operator==(const closure&) const = default;
+};
+
+/** One for a file or a directory by its path, and all that is in it. */
+closure close_path(const std::string& path);
 
 /**
  * The rules in force.
@@ -179,6 +199,18 @@ public:
      * read: one of the names that usually are, or one that a rule holds back.
      */
     bool secret(const std::string& target, const std::string& full = std::string()) const;
+
+    /**
+     * The same answers, for a program that asks nobody (#543): what would be
+     * denied or asked about here is closed to it, unless `known` has it agreed
+     * to. `.git` and juanaco's own are not in it, being the sandbox's to close.
+     *
+     * @param root as the filesystem has it
+     * @param ours whether our own rules are in it, or only the user's: a
+     *             project's tests may well make a `.pem` and read it
+     */
+    std::vector<closure> closed(act what, const std::string& root, const memory& known,
+                                bool ours = true) const;
 
     /** The rules in force, a line for each, in the order they count. */
     std::vector<std::string> describe() const;

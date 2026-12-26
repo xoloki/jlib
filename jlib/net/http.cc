@@ -33,6 +33,8 @@
 #include <memory>
 #include <sstream>
 
+#include <poll.h>
+
 namespace jlib {
 namespace net {
 namespace http {
@@ -331,6 +333,28 @@ std::string form_encode(const std::map<std::string, std::string>& form) {
 
 // ---------------------------------------------------------------- connection
 
+namespace {
+
+/**
+ * Whether a connection that is owed nothing has something to be read all the
+ * same: that it was closed, or what nobody asked for. A server hangs up on one
+ * that is quiet for long enough, and that is only seen by whoever looks.
+ *
+ * **Before anything is sent**, and so without the question of whether a POST
+ * may be sent twice. A server that hangs up a moment later is still a failure.
+ */
+bool gone(sys::socketstream& s) {
+    auto* const buf = dynamic_cast<sys::basic_socketbuf<char>*>(s.rdbuf());
+
+    if(!buf || buf->get_socket() < 0) return false;
+
+    struct pollfd p = { buf->get_socket(), POLLIN, 0 };
+
+    return buf->in_avail() > 0 || ::poll(&p, 1, 0) > 0;
+}
+
+}
+
 connection::connection(const util::URL& origin, const options& o)
     : m_origin(origin), m_o(o)
 {
@@ -385,6 +409,8 @@ Response connection::send(const std::string& method, const util::URL& target,
                     " and that request is for " + origin_text(target));
 
     for(const fields::value_type& f : send) check_field(f.first, f.second);
+
+    if(m_sock && gone(*m_sock)) close();
 
     if(!m_sock || !*m_sock) {
         m_sock = transport(target, port, tls, m_o);
