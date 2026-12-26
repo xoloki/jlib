@@ -22,6 +22,9 @@
  * its output back from.
  */
 
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -106,6 +109,40 @@ int main() {
     }
 
     umask(mask);
+
+    // The names do not come from rand(), which a program may not have seeded.
+    std::string first, second;
+    std::srand(1);
+    {
+        sys::tfstream f;
+        first = f.get_path();
+    }
+    std::srand(1);
+    {
+        sys::tfstream f;
+        second = f.get_path();
+    }
+    ok("the same seed gave the same name", first != second);
+
+    const char* tmp = std::getenv("TMPDIR");
+    const std::string was_tmp = tmp ? tmp : "";
+
+    setenv("TMPDIR", "/nonexistent/sys_stream_test", 1);
+
+    std::string why;
+    try {
+        sys::tfstream f;
+    }
+    catch(sys::tfstream::exception& e) {
+        why = e.what();
+    }
+    ok("a missing TMPDIR is not named as the reason: " + why,
+       why.find(std::strerror(ENOENT)) != std::string::npos);
+
+    if(tmp)
+        setenv("TMPDIR", was_tmp.c_str(), 1);
+    else
+        unsetenv("TMPDIR");
 
     // With no descriptor to be had, the file cannot be opened.
     rlimit was = {};
