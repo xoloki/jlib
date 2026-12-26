@@ -141,10 +141,20 @@ namespace jlib {
                 throw exception("can't handle non-pcm format PCM_AC3");
             }
 
+            if(m_bits_per_sample != 8 && m_bits_per_sample != 16) {
+                throw exception("can't handle " + std::to_string(m_bits_per_sample) + " bit samples");
+            }
+
+            // util::get() takes a byte offset and checks nothing.
+            const int bytes = m_bits_per_sample / 8;
+
+            if(p < 0 || static_cast<std::size_t>(p) >= m_pcm.size() / bytes)
+                throw exception("sample " + std::to_string(p) + " is out of range");
+
             if(m_bits_per_sample == 8)
-                i += jlib::util::get<u_char>(m_pcm,p*m_bits_per_sample);
-            else if(m_bits_per_sample == 16)
-                i += jlib::util::get<short>(m_pcm,p*m_bits_per_sample);
+                i += jlib::util::get<u_char>(m_pcm,p*bytes);
+            else
+                i += jlib::util::get<short>(m_pcm,p*bytes);
             
             return i;
         }

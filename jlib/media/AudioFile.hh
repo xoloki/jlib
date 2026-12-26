@@ -99,7 +99,8 @@ namespace jlib {
             virtual void save(const std::string& filename);
 
             /**
-             * get the p'th sample from the pcm data
+             * get the p'th sample from the pcm data, counting every channel's;
+             * throws if there is no such sample, or it is not of 8 or 16 bits
              */
             virtual int get(int p) const;
 

@@ -21,6 +21,7 @@ MEDIA_TESTS = media_datastream_test \
               media_notestream_test \
               media_player_test \
               media_wavfile_test \
+              media_audiofile_test \
               media_wavstream_test \
               sys_ringbuffer_test \
               math_lookat_test \
@@ -221,6 +222,8 @@ media_player_test_SOURCES     = media_player_test.cc
 media_player_test_LDADD       = $(JMEDIA_LA) $(JSYS_LA)
 media_wavfile_test_SOURCES    = media_wavfile_test.cc
 media_wavfile_test_LDADD      = $(JMEDIA_LA) $(JSYS_LA)
+media_audiofile_test_SOURCES  = media_audiofile_test.cc
+media_audiofile_test_LDADD    = $(JMEDIA_LA) $(JSYS_LA)
 
 media_wavstream_test_SOURCES  = media_wavstream_test.cc
 media_wavstream_test_LDADD    = $(JMEDIA_LA) $(JSYS_LA)
