@@ -167,6 +167,11 @@ void headers() {
     ok("commands, unless they are turned off", o.commands && set("commands", "off", o, s).empty() && !o.commands &&
        set("commands", "maybe", o, s) == "commands is on or off, not 'maybe'");
 
+    const auto leave = [&](const std::string& v) { return set("yes", v, o, s).empty() ? jlib::apps::rules::spell(*o.leave) : "?"; };
+    ok("yes, or no, or all that a sandbox holds", *o.leave == jlib::apps::rules::leave::ask && std::string(leave("on")) == "edits" &&
+       std::string(leave("auto")) == "auto" && std::string(leave("off")) == "ask" &&
+       set("yes", "always", o, s) == "yes is on, off or auto, not 'always'");
+
     // Where a build runs (#520).
     ok("a sandbox, unless it is turned off", o.box.on && set("sandbox", "off", o, s).empty() && !o.box.on &&
        set("sandbox", "on", o, s).empty() && o.box.on);

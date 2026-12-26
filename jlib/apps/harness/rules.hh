@@ -39,6 +39,8 @@
  * the build then does is not seen from here: that is sandbox.hh (#520).
  */
 
+#include <atomic>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -52,6 +54,22 @@ enum class act { read, edit, run };
 
 enum class answer { allow, ask, deny };
 
+/**
+ * What is done without asking when no rule says (#570): nothing, edits, or all
+ * that can only change the project, commands and builds being held to that by
+ * the sandbox.
+ */
+enum class leave { ask, edits, automatic };
+
+/** One that several have, and that can be changed while they do: somebody who
+ *  is asked for the fifth time wants the sixth not to be. */
+typedef std::shared_ptr<std::atomic<leave> > standing;
+
+/** Why a command was allowed when it was by `leave::automatic`, which is worth
+ *  no more than the sandbox that it is run in. */
+extern const char* const BY_LEAVE;
+
+const char* spell(leave l);
 const char* spell(act a);
 const char* spell(answer a);
 
@@ -179,7 +197,10 @@ public:
     /**
      * What `yes` means: an edit that no rule matches is not asked about.
      */
-    void allow_edits(bool yes) { m_edits = yes; }
+    void allow_edits(bool yes) { *m_leave = yes ? leave::edits : leave::ask; }
+
+    /** The same and more, by what somebody else may change. */
+    void follow(const standing& s) { m_leave = s; }
 
     /** The build the user named, which is allowed when no rule matches. */
     void name_build(const std::string& command) { m_build = command; }
@@ -220,12 +241,16 @@ private:
     std::vector<rule> m_held;       ///< our own that ask
     std::vector<std::string> m_private;
 
-    bool m_edits = false;
+    standing m_leave = std::make_shared<std::atomic<leave> >(leave::ask);
     std::string m_build;
 };
 
 /** Where juanaco keeps its config and its sessions, each by every name it has. */
 std::vector<std::string> own_directories();
+
+/** `command`, and then each of the parts that a shell might run by itself. By the
+ *  characters and not by the quotes round them, so there may be too many. */
+std::vector<std::string> parts_of(const std::string& command);
 
 /** The one of the two that lets less through. */
 const ruling& stricter(const ruling& a, const ruling& b);

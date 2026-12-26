@@ -524,7 +524,7 @@ int main(int argc, char** argv) {
     // is #242's constraint and the reason until_built takes it as a functor:
     // every write is announced and confirmed, and a `write_file` would move
     // that decision inside the loop where nobody sees it.
-    const jcode::writer put = [&](const jcode::reply& parsed) -> bool {
+    const jcode::writer put = [&](const jcode::reply& parsed) -> jcode::delivered {
         // **The policy is jcode::deliver's, and only the voice is here.**
         // juanaco calls the same function with a dialog where this has a
         // [y/N] on stderr, so the two cannot disagree about what gets asked,

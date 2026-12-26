@@ -36,7 +36,8 @@ namespace jlib {
 namespace apps {
 namespace juanaco {
 
-/** Whether a submitted line is a command rather than a prompt. */
+/** Whether a submitted line is a command rather than a prompt: a slash and a
+ *  word, and not a path or several lines. */
 bool is_command(const std::string& line);
 
 /**

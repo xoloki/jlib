@@ -260,7 +260,17 @@ std::string apply(const setting& v, options& o, state& s) {
     // `loop` is /mode build: `build` names the command, and this says
     // whether it runs between attempts.
     if(n == "loop") return onoff(s.build);
-    if(n == "yes") return onoff(o.yes);
+    if(n == "yes") {
+        bool edits = false;
+
+        if(v.value == "auto") { *o.leave = rules::leave::automatic; return ""; }
+
+        if(!onoff(edits).empty()) return "yes is on, off or auto, not '" + v.value + "'";
+
+        *o.leave = edits ? rules::leave::edits : rules::leave::ask;
+
+        return "";
+    }
 
     // **Said about a project, by name, or not at all**: anywhere else it
     // would be a yes to projects nobody was thinking of.

@@ -39,7 +39,7 @@ rules::gate gate_of(const options& o) {
 
     for(const rules::rule& r : o.rules) g.add(r);
 
-    g.allow_edits(o.yes);
+    g.follow(o.leave);
     g.name_build(o.build);
 
     // Named, they are not one of the two that the gate knows about. By where
@@ -76,6 +76,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.build = s.build ? o.build : std::string();
     j.box = o.box;
     j.commands = o.commands;
+    j.resumed = s.resumed;
 
     j.context = o.context;
     j.tokens = o.tokens;
@@ -225,7 +226,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     std::size_t forgotten = 0, carried_cost = 0;
 
     // What the system turn then says of it comes out of the same budget.
-    const std::string aside = j.earlier.empty() ? std::string() : jcode::about_earlier();
+    const std::string aside = j.earlier.empty() ? std::string() : jcode::about_earlier(j.resumed);
     const std::size_t spent = plan.estimate + jcode::estimate_tokens(aside);
 
     const std::vector<ai::message> earlier =
@@ -529,7 +530,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     // the edits in this prompt's replies were written.
     std::vector<std::string> written;
 
-    const jcode::writer put = [&](const jcode::reply& parsed) -> bool {
+    const jcode::writer put = [&](const jcode::reply& parsed) -> jcode::delivered {
         return jcode::deliver(parsed, j.root, tell, ask, false, &written, may);
     };
 

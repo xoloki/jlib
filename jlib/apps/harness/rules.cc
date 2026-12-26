@@ -30,6 +30,22 @@ namespace jlib {
 namespace apps {
 namespace rules {
 
+std::vector<std::string> parts_of(const std::string& command) {
+    std::vector<std::string> out{ command };
+
+    for(std::size_t at = 0; at < command.size(); ) {
+        const std::size_t end = std::min(command.find_first_of(";|&`(){}\n\r", at), command.size());
+        const std::string part = command.substr(at, end - at);
+        const std::size_t from = part.find_first_not_of(" \t");
+
+        if(from != std::string::npos) out.push_back(part.substr(from, part.find_last_not_of(" \t") - from + 1));
+
+        at = end + 1;
+    }
+
+    return out;
+}
+
 namespace {
 
 const std::string::size_type NONE = std::string::npos;
@@ -201,23 +217,6 @@ bool single(const std::string& command) {
     return command.find_first_of(";|&<>`$(){}\n\r\\") == NONE;
 }
 
-/** `command`, and each of the parts that a shell might run by itself. */
-std::vector<std::string> parts_of(const std::string& command) {
-    std::vector<std::string> out{ command };
-
-    for(std::size_t at = 0; at < command.size(); ) {
-        const std::size_t end = std::min(command.find_first_of(";|&`(){}\n\r", at), command.size());
-        const std::string part = command.substr(at, end - at);
-        const std::size_t from = part.find_first_not_of(" \t");
-
-        if(from != NONE) out.push_back(part.substr(from, part.find_last_not_of(" \t") - from + 1));
-
-        at = end + 1;
-    }
-
-    return out;
-}
-
 /** Whether `r`, which is about running, is about `command`. */
 bool runs(const rule& r, const std::string& command) {
     if(r.says == answer::allow)
@@ -270,6 +269,18 @@ void add_private(std::vector<std::string>& into, const char* variable, const cha
     if(::realpath(dir.c_str(), real) && dir != real) into.push_back(real);
 }
 
+}
+
+const char* const BY_LEAVE = "auto";
+
+const char* spell(leave l) {
+    switch(l) {
+    case leave::ask:       return "ask";
+    case leave::edits:     return "edits";
+    case leave::automatic: return "auto";
+    }
+
+    return "?";
 }
 
 const char* spell(act a) {
@@ -426,9 +437,13 @@ ruling gate::judge(act what, const std::string& target, const std::string& full)
 
     if(said) return { answer::allow, in_words(*said) };
 
-    if(what == act::read || (what == act::edit && m_edits) ||
+    const leave now = *m_leave;
+
+    if(what == act::read || (what == act::edit && now != leave::ask) ||
        (what == act::run && !m_build.empty() && target == m_build))
         return { answer::allow, "" };
+
+    if(what == act::run && now == leave::automatic) return { answer::allow, BY_LEAVE };
 
     return { answer::ask, "" };
 }
@@ -536,8 +551,11 @@ std::vector<std::string> gate::describe() const {
 
     if(!m_build.empty()) out.push_back(line(answer::allow, "run", m_build + ": the build"));
 
+    const leave now = *m_leave;
+
     out.push_back(std::string("and otherwise a read is allowed, an edit is ") +
-                  (m_edits ? "allowed (yes)" : "asked about") + ", and a command is asked about");
+                  (now == leave::ask ? "asked about" : now == leave::edits ? "allowed (yes)" : "allowed (auto)") +
+                  ", and a command is " + (now == leave::automatic ? "allowed (auto), where it is confined" : "asked about"));
 
     return out;
 }

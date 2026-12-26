@@ -34,7 +34,7 @@ namespace jlib {
 namespace apps {
 namespace juanaco {
 
-ui::ui(bool colour, bool mouse) : terminal(mouse) {
+ui::ui(bool colour, bool mouse) : terminal(mouse, false, true) {
     if(colour && has_colors()) {
         start_color();
         use_default_colors();
@@ -634,13 +634,16 @@ void ui::status(const state& s) {
     // was nothing, so that the top line is the prompt's. When both do not
     // fit, the bounds go first, being what `/mode` says, then how, and
     // then with what.
-    const std::string how = "  " + s.mode_name() + (s.build ? "  build" : "");
+    // That it does not ask is there for as long as anything is.
+    const rules::leave leave = *s.leave;
+    const std::string unasked = leave == rules::leave::ask ? "" : std::string("  ") + rules::spell(leave);
+    const std::string how = "  " + s.mode_name() + (s.build ? "  build" : "") + "  " + rules::spell(leave);
 
     const std::string choices[][2] = {
         { counts + bounds + line, s.model_name() + how },
         { counts + line, s.model_name() + how },
-        { counts + line, s.model_name() },
-        { counts + line, "" }
+        { counts + line, s.model_name() + unasked },
+        { counts + line, unasked }
     };
 
     const std::size_t width = std::size_t(m_cols > 1 ? m_cols - 1 : 1);

@@ -604,16 +604,32 @@ std::string say_call(const ran& c);
  *  a model asks for it; `build` empty is one that has nothing to do. */
 builder build_with(const std::vector<tool>& tools, const std::string& build);
 
+/** What came of putting a reply's edits on disk. */
+struct delivered {
+    /** Whether anything reached it: not when every edit was refused, left alone
+     *  by the user, or already what the file held. */
+    bool wrote = false;
+
+    /** What could not be written, and why, which is for the model to put right
+     *  (#572). Not what a person or a rule said no to, which is an answer. */
+    std::vector<std::string> refused;
+
+    /** What was, by name. */
+    std::vector<std::string> written;
+
+    delivered() {}
+    delivered(bool w) : wrote(w) {}
+
+    operator bool() const { return wrote; }
+};
+
 /**
  * Puts a reply's edits on disk.
- *
- * @return whether anything reached it -- false when every edit was refused,
- *         left alone by the user, or already what the file held
  *
  * Injected because this is where the user is asked, and asking is the half of
  * "every write announced" that cannot live in a library.
  */
-typedef std::function<bool(const reply&)> writer;
+typedef std::function<delivered(const reply&)> writer;
 
 /** Why the attempts stopped. */
 enum class settled {
@@ -854,7 +870,7 @@ typedef std::function<void(const std::string&)> teller;
  * The lines `say` is given carry no prefix; jcode puts `jcode: ` in front of
  * each and juanaco puts them in the transcript.
  */
-bool deliver(const reply& r, const std::string& root, const teller& say,
+delivered deliver(const reply& r, const std::string& root, const teller& say,
              const asker& ask = asker(), bool dry_run = false,
              std::vector<std::string>* written = 0,
              const guard& may = guard());
@@ -888,8 +904,11 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
 /**
  * What the system turn adds when there is an earlier conversation (#550): what
  * the lines that remember() leaves mean. Once, so that each can be short.
+ *
+ * @param resumed whether the session was saved and opened again (#573): what a
+ *                model said then of what it cannot do may be so no longer
  */
-std::string about_earlier();
+std::string about_earlier(bool resumed = false);
 
 /**
  * Give a prompt from a session saved before #550 the lines that remember()

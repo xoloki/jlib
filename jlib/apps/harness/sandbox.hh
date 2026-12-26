@@ -33,7 +33,8 @@
  * ## What it may do
  *
  * - **Write** in the project and the temporary directories. Not to `.git`,
- *   where a hook is a program that git runs later, and outside of this.
+ *   where a hook is a program that git runs later, and outside of this; see
+ *   `manner::commits` for one that is about git.
  * - **Read** the project, and what is outside of the home directory: compilers
  *   and their headers. Not the home directory, which is where keys are.
  * - **Connect** to this machine and no other, tests having servers of their own.
@@ -123,6 +124,14 @@ struct manner {
 
     /** What is closed to it in the project, for reading and for writing. */
     std::vector<rules::closure> unread, unwritten;
+
+    /**
+     * It may write in `.git`, being a git command that somebody agreed to. **But
+     * for what git takes a program from, and would run outside of this**: hooks,
+     * the config, what says where those are, and a rebase that is half done,
+     * whose list can have commands in it.
+     */
+    bool commits = false;
 
     /** Where it is run, or empty for where this is. */
     std::string where;
