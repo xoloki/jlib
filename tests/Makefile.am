@@ -38,7 +38,7 @@ endif
 # is in TESTS unconditionally instead: gpgme is a hard dependency, and that
 # test exits 77 by itself when there is no engine to drive.
 if HAVE_SODIUM
-CURVE_TESTS = crypt_curve_test crypt_schnorr_test crypt_groth_test
+CURVE_TESTS = crypt_curve_test crypt_schnorr_test crypt_groth_test app_jcurve_test
 endif
 
 # x_window_test needs a live display, so it is gated rather than being an
@@ -535,6 +535,8 @@ crypt_schnorr_test_LDADD   = $(JUTIL_LA) $(JCRYPT_LA) $(SODIUM_LIBS)
 
 crypt_groth_test_SOURCES = crypt_groth_test.cc
 crypt_groth_test_LDADD   = $(JUTIL_LA) $(JCRYPT_LA) $(SODIUM_LIBS)
+app_jcurve_test_SOURCES  = app_jcurve_test.cc
+app_jcurve_test_LDADD    = $(JSYS_LA)
 
 crypt_gpg_test_SOURCES = crypt_gpg_test.cc
 crypt_gpg_test_LDADD   = $(JUTIL_LA) $(JSYS_LA) $(JCRYPT_LA) $(GPGME_LIBS) $(GPGERROR_LIBS)

@@ -49,12 +49,10 @@ or `cuda`.
   and when a site refused. `browser/reader` is what is on each row, which link
   is chosen and what is folded, and has no terminal in it, so it is tested by
   itself; `browser/browse` is the keys and the history.
-- `jcrypt` — GPGME encrypt/decrypt filter. `jcurve` — **a stub**: 48 lines,
-  `sodium_init()` and an empty `try` block. It is in `bin_PROGRAMS` and does
-  nothing, which is the same defect as the seven `return "";` functions deleted
-  from `crypt.cc`. #424 is the plan to make it the driver for the ristretto255
-  half, starting with `--gen-key`; nothing outside `tests/` drives that half
-  today, which is part of why #414–#423 sat unnoticed.
+- `jcrypt` — GPGME encrypt/decrypt filter. `jcurve` — the driver for the
+  ristretto255 half of `crypt`: `--gen-key`, `--public-key` and `--check`, one
+  `type:hex` to a line. It does not drive the proofs yet (#424), so for those
+  nothing outside `tests/` does.
 - `jhyper`, `jglxhyper`, `jglfwhyper`, `jhardhyper` — the 4-D hypercube/torus
   visualizations, named for their backend. Shared logic is in `Hyper.hh`
   (`HyperPlot<T, Plot>`, templated on the plot backend so the same code renders
