@@ -78,7 +78,7 @@ curve::Scalar challenge(const curve::Commitment& C, const curve::Commitment& C_a
 //   M   deliberately absent.  A ZeroProof is not usually used to sign
 //       anything, so there is no message parameter; see the note in groth.hh
 //       about what that means.
-//   R   proof.C.
+//   R   the statement, padded.
 //   a   proof.C_l, C_a, C_b, C_d -- all of it.  Fig. 2 names that message
 //       "c_l1, ca1, cb1, cd0, ..., c_ln, can, cbn, cd(n-1)", and the
 //       soundness proof rewinds "n + 1 different challenges on the same
@@ -90,7 +90,8 @@ curve::Scalar challenge(const curve::Commitment& C, const curve::Commitment& C_a
 // n is bound first.  The paper has no such term; the shape of a proof is
 // fixed in Fig. 2 and arrives over a wire here, so binding it explicitly
 // beats leaving it implied by the byte count.
-curve::Scalar challenge(const ZeroProof& proof, std::size_t n) {
+curve::Scalar challenge(const std::vector<curve::Commitment>& statement,
+                        const ZeroProof& proof, std::size_t n) {
     curve::Hash<curve::Scalar::HASHSIZE> hasher;
 
     hasher.update(curve::Scalar(n));
@@ -100,7 +101,7 @@ curve::Scalar challenge(const ZeroProof& proof, std::size_t n) {
     hasher.update(curve::Commitment::H());
 
     // R
-    for(const curve::Commitment& C : proof.C)
+    for(const curve::Commitment& C : statement)
         hasher.update(C);
 
     // a
@@ -131,10 +132,20 @@ std::size_t index_bits_for(std::size_t size) {
     return n;
 }
 
-// verify() indexes seven vectors by bit position and one by commitment
-// index, all with lengths taken from the proof itself.  This returns the
-// number of index bits when every one of those lengths agrees, and zero when
-// any of them does not.  Zero is never a valid proof -- one commitment hides
+// Pad up to 2^n by repeating the last commitment, so that every index of n
+// bits names one.  This is the paper's own step, section 3: "We can always
+// copy some commitments in the statement, so let us without loss of
+// generality assume N = 2^n."  A repeat is sound because the padding is
+// public and the real index is never among it.
+std::vector<curve::Commitment> pad(std::vector<curve::Commitment> C, std::size_t n) {
+    C.resize(std::size_t(1) << n, C.back());
+
+    return C;
+}
+
+// verify() indexes seven vectors by bit position, with lengths taken from the
+// proof itself.  This returns the number of index bits when every one of those
+// lengths agrees, and zero when any of them does not.  Zero is never a valid proof -- one commitment hides
 // nothing among the others -- so a caller can read it as "malformed".
 //
 // Fig. 2 asks for this.  Its first acceptance condition is not an equation at
@@ -149,9 +160,6 @@ std::size_t index_bits(const ZeroProof& proof) {
     // Bound n before using it as a shift count, and reject the degenerate
     // single-commitment case.
     if(n == 0 || n >= INDEX_BITS)
-        return 0;
-
-    if(proof.C.size() != (std::size_t(1) << n))
         return 0;
 
     if(proof.C_a.size() != n || proof.C_b.size() != n || proof.C_d.size() != n ||
@@ -187,18 +195,18 @@ BinaryProof prove(const curve::Scalar& m, const curve::Scalar& r) {
     const curve::Scalar z_a = r*x + s;
     const curve::Scalar z_b = r*(x - f) + t;
 
-    return BinaryProof{C, C_a, C_b, f, z_a, z_b};
+    return BinaryProof{C_a, C_b, f, z_a, z_b};
 }
 
-bool verify(const BinaryProof& proof) {
-    const curve::Scalar x = challenge(proof.C, proof.C_a, proof.C_b);
+bool verify(const BinaryProof& proof, const curve::Commitment& C) {
+    const curve::Scalar x = challenge(C, proof.C_a, proof.C_b);
 
     // Fig. 1:  c^x c_a = Com(f, z_a)
-    const curve::Point A_lhs = x * proof.C + proof.C_a;
+    const curve::Point A_lhs = x * C + proof.C_a;
     const curve::Point A_rhs = curve::Commitment(proof.f, proof.z_a);
 
     // Fig. 1:  c^(x-f) c_b = Com(0, z_b)
-    const curve::Point B_lhs = (x - proof.f) * proof.C + proof.C_b;
+    const curve::Point B_lhs = (x - proof.f) * C + proof.C_b;
     const curve::Point B_rhs = curve::Commitment(curve::Scalar::zero(), proof.z_b);
 
     return A_lhs == A_rhs && B_lhs == B_rhs;
@@ -217,15 +225,8 @@ ZeroProof prove(const std::vector<curve::Commitment>& C, std::size_t l, const cu
 
     ZeroProof proof;
 
-    // Pad up to 2^n by repeating the last commitment, so that every index of
-    // n bits names one.  This is the paper's own step, section 3: "We can
-    // always copy some commitments in the statement, so let us without loss of
-    // generality assume N = 2^n."  A repeat is sound because the padding is
-    // public and the real index is never among it.
-    proof.C = C;
-    proof.C.resize(std::size_t(1) << n, C.back());
-
-    const std::size_t N = proof.C.size();
+    const std::vector<curve::Commitment> c = pad(C, n);
+    const std::size_t N = c.size();
 
     const Index l_j(l);
 
@@ -287,7 +288,7 @@ ZeroProof prove(const std::vector<curve::Commitment>& C, std::size_t l, const cu
         curve::Point C_d_k = curve::Point::zero();
 
         for(std::size_t i = 0; i < N; i++)
-            C_d_k += proof.C[i] * p_x[i][j];
+            C_d_k += c[i] * p_x[i][j];
 
         C_d_k += curve::Commitment(curve::Scalar::zero(), rho[j]);
 
@@ -296,7 +297,7 @@ ZeroProof prove(const std::vector<curve::Commitment>& C, std::size_t l, const cu
 
     // Every first-round commitment is now set, which is the point at which
     // the challenge may be taken and not before.
-    const curve::Scalar x = challenge(proof, n);
+    const curve::Scalar x = challenge(c, proof, n);
 
     // Fig. 2:  f_j = l_j x + a_j;  z_aj = r_j x + s_j;  z_bj = r_j(x - f_j) + t_j
     for(std::size_t j = 0; j < n; j++) {
@@ -315,14 +316,17 @@ ZeroProof prove(const std::vector<curve::Commitment>& C, std::size_t l, const cu
     return proof;
 }
 
-bool verify(const ZeroProof& proof) {
+bool verify(const ZeroProof& proof, const std::vector<curve::Commitment>& C) {
     const std::size_t n = index_bits(proof);
 
-    if(n == 0)
+    // The list has to be one the proof's shape can be about.  Before pad(),
+    // which would cut a longer one short.
+    if(n == 0 || index_bits_for(C.size()) != n)
         return false;
 
-    const std::size_t N = proof.C.size();
-    const curve::Scalar x = challenge(proof, n);
+    const std::vector<curve::Commitment> c = pad(C, n);
+    const std::size_t N = c.size();
+    const curve::Scalar x = challenge(c, proof, n);
 
     // Each bit of the secret index is a binary proof in its own right -- the
     // paper's n parallel instances of section 2.3.  Fig. 2:
@@ -359,7 +363,7 @@ bool verify(const ZeroProof& proof) {
         for(std::size_t j = 0; j < n; j++)
             f_i *= i_j[j] ? proof.f[j] : (x - proof.f[j]);
 
-        P += proof.C[i] * f_i;
+        P += c[i] * f_i;
     }
 
     return (P + D) == curve::Commitment(curve::Scalar::zero(), proof.z_d);

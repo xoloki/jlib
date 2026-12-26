@@ -82,13 +82,12 @@ namespace groth {
  * A BinaryProof shows that C opens to 0 or 1 without revealing which.
  * Fig. 1, section 2.3 -- "Sigma-protocol for commitment to m in {0,1}".
  *
- * Note which of these is the statement and which the prover's first message:
- * the paper's statement is (ck, c) and its initial message is (c_a, c_b)
- * alone.  C is here because a Fiat-Shamir challenge has to bind the statement
- * as well as the first message.
+ * The statement c is not in here.  The paper's statement is (ck, c) and its
+ * initial message is (c_a, c_b): a proof is the latter and the responses, and
+ * verify() is handed c by whoever wants to know about it.  A proof that
+ * brought its own could only ever be checked against itself.
  */
 struct BinaryProof {
-    curve::Commitment C;    // the commitment being proven binary
     curve::Commitment C_a;
     curve::Commitment C_b;
     curve::Scalar f;
@@ -101,21 +100,21 @@ struct BinaryProof {
 // returning one that cannot verify is a worse answer than saying so.
 BinaryProof prove(const curve::Scalar& m, const curve::Scalar& r);
 
-bool verify(const BinaryProof& proof);
+// Whether the proof shows that C, in particular, opens to a bit.
+bool verify(const BinaryProof& proof, const curve::Commitment& C);
 
 // A ZeroProof shows that one of the commitments in C opens to zero, without
 // revealing which one.  Fig. 2, section 3.
 //
 // The secret index is proven bit by bit -- the paper's own construction, n
-// parallel instances of the section 2.3 protocol above -- so every vector but
-// C has exactly one entry per index bit n, and C holds exactly 2^n
-// commitments.
+// parallel instances of the section 2.3 protocol above -- so every vector has
+// exactly one entry per index bit n.  The list itself is the statement, and as
+// above it is not part of the proof.
 //
 // Those lengths are part of the proof, which means they come from whoever is
 // trying to convince us and are exactly as untrusted as its contents.
 // verify() establishes the shape before it indexes anything.
 struct ZeroProof {
-    std::vector<curve::Commitment> C;      // 2^n commitments, one of which is zero
     std::vector<curve::Commitment> C_l;    // n: commitments to the bits of the secret index
     std::vector<curve::Commitment> C_a;    // n
     std::vector<curve::Commitment> C_b;    // n
@@ -128,16 +127,20 @@ struct ZeroProof {
 
 // Proves that C[l] opens to zero with blinding factor r.
 //
-// C is padded up to the next power of two by repeating its last element, so
-// the proof's own C may be longer than the one passed in.  Throws if C holds
+// C is padded up to the next power of two by repeating its last element, and
+// verify() pads the same way.  So a proof for {a, b, c} is also one for
+// {a, b, c, c}, which claims nothing different.  Throws if C holds
 // fewer than two commitments (one hides nothing), if l is out of range, or
 // if C is too long to index.
 ZeroProof prove(const std::vector<curve::Commitment>& C, std::size_t l, const curve::Scalar& r);
 
+// Whether the proof shows that one of the commitments in C opens to zero.  C
+// is the list the verifier means, in the order the prover had it.
+//
 // Returns false for a malformed proof as readily as for a false one: a
 // verifier has nothing to say about the difference, and throwing would hand
 // the prover a way to pick which failure the caller sees.
-bool verify(const ZeroProof& proof);
+bool verify(const ZeroProof& proof, const std::vector<curve::Commitment>& C);
 
 }
 }
