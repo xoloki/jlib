@@ -50,6 +50,10 @@ namespace jlib {
         }
 
         void Email::create(const std::string& is) {
+            create(is, 0);
+        }
+
+        void Email::create(const std::string& is, unsigned int depth) {
             if(getenv("JLIB_NET_EMAIL_DEBUG")) {
                 std::cerr <<"jlib::net::Email::create(): entering"<<std::endl;
             }
@@ -131,7 +135,7 @@ namespace jlib {
 
             const std::string bound = ctype.get("boundary");
 
-            if(ctype.is("multipart") && !bound.empty()) {
+            if(depth < MAX_DEPTH && ctype.is("multipart") && !bound.empty()) {
                 // The boundary used to be found by splitting the header on
                 // ";" -- which splits inside a quoted value, so boundary="a;b"
                 // came out as boundary="a -- and then asking util::slice for
@@ -145,15 +149,19 @@ namespace jlib {
                 // delimiter that this gets right and the old loop did not.
                 for(std::string& part : util::split_multipart(m_raw.substr(header_end),
                                                              bound)) {
-                    m_attach.push_back(Email(std::move(part)));
+                    Email child;
+                    child.create(part, depth + 1);
+                    m_attach.push_back(std::move(child));
                 }
             }
-            else if(ctype.is("message", "rfc822")) {
+            else if(depth < MAX_DEPTH && ctype.is("message", "rfc822")) {
                 // The two empty branches that used to sit beside this one
                 // tested for "message" and then for "message/digest", which is
                 // not a media type -- the digest is multipart/digest, and it
                 // is handled by the multipart branch above.
-                m_attach.push_back(Email(m_raw.substr(header_end)));
+                Email child;
+                child.create(m_raw.substr(header_end), depth + 1);
+                m_attach.push_back(std::move(child));
             }
             else {
                 // **A mechanism is a token, so it is compared and not

@@ -73,6 +73,16 @@ namespace jlib {
             typedef rep_type::allocator_type allocator_type;            
 
             /**
+             * How many messages and multiparts deep create() will go.  What
+             * lies below is left unparsed, as the data() of the last one.
+             *
+             * Every level keeps its own copy of everything inside it, and is
+             * a stack frame: with no limit, 3M of nested message/rfc822 was
+             * enough to segfault.
+             */
+            static constexpr unsigned int MAX_DEPTH = 32;
+
+            /**
              * Default constructor.
              */
             Email();
@@ -233,6 +243,7 @@ namespace jlib {
         protected:
             std::string get_text(bool html, bool render, bool globbed, bool recurse) const;
             bool check(const std::string& buf);
+            void create(const std::string& is, unsigned int depth);
             
             std::string m_sort;
             std::string m_raw;
