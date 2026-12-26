@@ -14,10 +14,41 @@ unit=${3:-}   # set: replay this one input instead of fuzzing (see repro.sh)
 
 cd /src/jlib
 
-status=0
+lib=build-fuzz/jlib
+archives="$lib/net/.libs/libjnet.a $lib/util/.libs/libjutil.a $lib/sys/.libs/libjsys.a $lib/crypt/.libs/libjcrypt.a"
 
-for target in head_request grammar_head response_head target_path abnf_rules body_reader html_tokenizer html_tree css page encoding cookies image; do
+# **Can the fuzzer see what it is fuzzing?** Every object has to call both the
+# coverage runtime and AddressSanitizer's. One that does not still links, still
+# runs, and still comes back clean: a target that sees only itself looks exactly
+# like a parser with nothing wrong with it, and for three months that is what
+# these were. So it is asked of every object, every time, before anything runs.
+for archive in $archives; do
+    [ -s "$archive" ] || { echo "no $archive: is this the image's fuzz stage?" >&2; exit 2; }
+
+    nm -A "$archive" | awk -F: -v archive="$archive" '
+        { seen[$2] = 1 }
+        /__sanitizer_cov_/ { covered[$2] = 1 }
+        /__asan_/ { checked[$2] = 1 }
+        END {
+            for(o in seen) {
+                n++
+                if(!(o in covered) || !(o in checked)) { print archive ": " o " is not instrumented"; bad = 1 }
+            }
+            if(!n) { print archive ": nothing in it"; bad = 1 }
+            exit bad
+        }' >&2 || exit 2
+done
+
+status=0
+ran=0
+
+# Every .cc here is a target, so one that is added is one that is run.
+for source in tests/fuzz/*.cc; do
+    target=$(basename "$source" .cc)
+
     [ -n "$only" ] && [ "$only" != "$target" ] && continue
+
+    ran=$((ran + 1))
 
     echo "=== $target ==="
 
@@ -28,17 +59,14 @@ for target in head_request grammar_head response_head target_path abnf_rules bod
     # -n so a seed never overwrites a unit the corpus already minimised.
     cp -n "tests/fuzz/seeds/$target/"* "/corpus/$target/" 2>/dev/null || true
 
-    # -fsanitize=address as well as fuzzer: the invariant a fuzz target can
-    # assert is narrow, and the sanitizer supplies everything it cannot see.
-    if ! clang++ -std=c++20 -g -O1 \
-        -fsanitize=fuzzer,address \
-        -I. -Ibuild \
-        "tests/fuzz/$target.cc" \
-        -o "/tmp/fuzz_$target" \
-        build/jlib/net/.libs/libjnet.a \
-        build/jlib/util/.libs/libjutil.a \
-        build/jlib/sys/.libs/libjsys.a \
-        build/jlib/crypt/.libs/libjcrypt.a \
+    # The sanitizers as well as the fuzzer: the invariant a fuzz target can
+    # assert is narrow, and they supply everything it cannot see.
+    #
+    # shellcheck disable=SC2086
+    if ! clang++ -std=c++20 -g -O1 -fno-omit-frame-pointer -Wno-comment \
+        -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
+        -I. -Ibuild-fuzz \
+        "$source" -o "/tmp/fuzz_$target" $archives \
         -lssl -lcrypto -lsodium -lpthread
     then
         echo "  $target: BUILD FAILED"
@@ -78,5 +106,8 @@ for target in head_request grammar_head response_head target_path abnf_rules bod
         status=1
     fi
 done
+
+# A name with a typing mistake in it would otherwise run nothing, and pass.
+[ "$ran" -gt 0 ] || { echo "no such target: $only" >&2; exit 2; }
 
 exit "$status"

@@ -36,6 +36,13 @@ autogen/configure/make steps.  A .dockerignore keeps the host's build trees
 and generated autotools output out of the image so the container always
 bootstraps for its own platform.
 
+The fuzzers (`make fuzz`, or tests/fuzz/run.sh) use another stage of the same
+Dockerfile, with a build of the library that clang has instrumented:
+
+    docker build --target fuzz -t jlib-fuzz .
+
+A plain `docker build` skips it, clang included.
+
 The image also installs dovecot, nginx and tinyproxy, for the *_live_test
 programs: net_imap_live_test, net_pop3_live_test, net_http_live_test and
 sys_proxy_live_test.  Each starts a real server on a high port, drives jlib
