@@ -26,6 +26,7 @@
  * of the session, what it was started with, and what the worker has to say.
  */
 
+#include <jlib/apps/harness/fetch.hh>
 #include <jlib/apps/harness/jcode.hh>
 #include <jlib/apps/harness/rules.hh>
 #include <jlib/apps/harness/session.hh>
@@ -418,6 +419,9 @@ struct options {
 
     /** Whether the model may run commands (#543). */
     bool commands = true;
+
+    /** Whether it may read pages from the web (#518). */
+    fetch::when fetch = fetch::when::on;
 
     /**
      * Whether to ask for the reply as it is written.

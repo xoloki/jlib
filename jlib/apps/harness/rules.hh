@@ -50,7 +50,7 @@ namespace apps {
 namespace rules {
 
 /** What is to be done. A search is a read of every file it shows. */
-enum class act { read, edit, run };
+enum class act { read, edit, run, fetch };
 
 enum class answer { allow, ask, deny };
 
@@ -84,7 +84,7 @@ struct rule {
 };
 
 /**
- * Read a rule: `read`, `edit` or `run`, and then a pattern.
+ * Read a rule: `read`, `edit`, `run` or `fetch`, and then a pattern.
  *
  * ## Patterns for files
  *
@@ -104,6 +104,13 @@ struct rule {
  * widely here too, and `deny = run git push*` is about each part of a line. A
  * shell has more ways to say a thing than a pattern can know, so it is there to
  * be asked or not, and the sandbox is the limit (#520).
+ *
+ * ## Patterns for pages
+ *
+ * For `fetch` it is a host, `docs.python.org`, or one and where on it, with `*`
+ * for anything: `docs.rs/serde*`. An `allow` is that host and no other. What
+ * holds back is all that is under it as well, `deny = fetch example.org` being
+ * about `www.example.org` too.
  *
  * @return what is wrong with it, or empty
  */

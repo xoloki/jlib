@@ -76,6 +76,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.build = s.build ? o.build : std::string();
     j.box = o.box;
     j.commands = o.commands;
+    j.fetch = o.fetch;
     j.resumed = s.resumed;
     j.undo = s.undo;
 
@@ -213,7 +214,14 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         else say(kind::note, "cannot read " + j.root + "/" + n);
     }
 
-    const std::vector<jcode::tool> tools = jcode::toolbox(j.root, j.build, 64 * 1024, may);
+    std::vector<jcode::tool> tools = jcode::toolbox(j.root, j.build, 64 * 1024, may);
+
+    if(j.fetch != fetch::when::off) {
+        fetch::settings pages;
+
+        pages.how = j.fetch;
+        tools.push_back(fetch::make(may, pages));
+    }
 
     // Read again for every request, as the files are, so an edit to them
     // applies to the next prompt (#492).

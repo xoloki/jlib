@@ -699,6 +699,9 @@ bool command(const std::string& line, state& s, transcript& t,
                   : "  and so is one that only reads, since nothing would hold it to that");
         else t.add(kind::note, "  the model may run no commands (commands = off)");
 
+        if(o.fetch == fetch::when::off) t.add(kind::note, "  and fetch no pages (fetch = off)");
+        else if(o.fetch == fetch::when::ask) t.add(kind::note, "  and each site is asked about, in auto too (fetch = ask)");
+
         if(!o.build.empty() || o.commands)
             for(const std::string& l : sandbox::describe(o.box)) t.add(kind::note, "  " + l);
 

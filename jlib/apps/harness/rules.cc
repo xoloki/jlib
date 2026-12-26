@@ -229,6 +229,30 @@ bool runs(const rule& r, const std::string& command) {
     return false;
 }
 
+/** Whether `r`, which is about pages, is about the one at `url`. */
+bool leads_to(const rule& r, const std::string& url) {
+    const bool careful = r.says != answer::allow;
+
+    const std::size_t from = url.find("://") == NONE ? 0 : url.find("://") + 3;
+    const std::size_t end = std::min(url.find_first_of("/?", from), url.size());
+
+    std::string host = url.substr(from, end - from);
+
+    host = host.substr(0, host.find(':', host[0] == '[' ? host.find(']') : 0));
+
+    const std::size_t slash = r.pattern.find('/');
+    const std::string its = r.pattern.substr(0, slash);
+
+    if(!match(its, host, false, true) && !(careful && match("*." + its, host, false, true))) return false;
+
+    if(slash == NONE) return true;
+
+    // From the start of where it is, and for what holds back all that is below.
+    const std::string at = r.pattern.substr(slash), path = end < url.size() ? url.substr(end) : "/";
+
+    return match(at, path, false, careful) || (careful && match(at + "*", path, false, true));
+}
+
 /** What is shown to anyone, see shown_to_anyone(). */
 const char* const SHOWN[] = { ".env.example", ".env.sample", ".env.template", ".env.dist", "*.pub" };
 
@@ -288,6 +312,7 @@ const char* spell(act a) {
     case act::read: return "read";
     case act::edit: return "edit";
     case act::run:  return "run";
+    case act::fetch: return "fetch";
     }
 
     return "?";
@@ -313,15 +338,26 @@ std::string parse(answer says, const std::string& text, const std::string& where
 
     const std::size_t from = space == NONE ? NONE : text.find_first_not_of(" \t", space);
 
-    if((what != "read" && what != "edit" && what != "run") || from == NONE)
-        return name + " is read, edit or run and then a pattern, not '" + text + "'";
+    if((what != "read" && what != "edit" && what != "run" && what != "fetch") || from == NONE)
+        return name + " is read, edit, run or fetch and then a pattern, not '" + text + "'";
 
     into.says = says;
-    into.what = what == "read" ? act::read : what == "edit" ? act::edit : act::run;
+    into.what = what == "read" ? act::read : what == "edit" ? act::edit : what == "run" ? act::run : act::fetch;
     into.pattern = text.substr(from, text.find_last_not_of(" \t") - from + 1);
     into.where = where;
 
     if(into.what == act::run) return "";
+
+    if(into.what == act::fetch) {
+        std::string& p = into.pattern;
+
+        if(p.compare(0, 8, "https://") == 0) p = p.substr(8);
+
+        if(p.empty() || p[0] == '/' || p.find("://") != NONE || p.find_first_of(" \t@:") < p.find('/'))
+            return name + " fetch is a host, docs.python.org or *.python.org, and maybe where on it, not '" + text + "'";
+
+        return "";
+    }
 
     const std::string& p = into.pattern;
 
@@ -393,7 +429,7 @@ void gate::hold(act what, const std::string& pattern, const std::string& why) {
 }
 
 ruling gate::judge(act what, const std::string& target, const std::string& full) const {
-    const bool file = what != act::run;
+    const bool file = what == act::read || what == act::edit;
 
     if(file) {
         rule git;
@@ -416,7 +452,7 @@ ruling gate::judge(act what, const std::string& target, const std::string& full)
     for(const rule& r : m_rules) {
         if(r.what != what) continue;
 
-        if(!(file ? covers(r, target) : runs(r, target))) continue;
+        if(!(file ? covers(r, target) : what == act::run ? runs(r, target) : leads_to(r, target))) continue;
 
         if(r.says == answer::allow) allowed.push_back(&r);
 
@@ -443,7 +479,7 @@ ruling gate::judge(act what, const std::string& target, const std::string& full)
        (what == act::run && !m_build.empty() && target == m_build))
         return { answer::allow, "" };
 
-    if(what == act::run && now == leave::automatic) return { answer::allow, BY_LEAVE };
+    if(!file && now == leave::automatic) return { answer::allow, BY_LEAVE };
 
     return { answer::ask, "" };
 }
@@ -555,7 +591,8 @@ std::vector<std::string> gate::describe() const {
 
     out.push_back(std::string("and otherwise a read is allowed, an edit is ") +
                   (now == leave::ask ? "asked about" : now == leave::edits ? "allowed (yes)" : "allowed (auto)") +
-                  ", and a command is " + (now == leave::automatic ? "allowed (auto), where it is confined" : "asked about"));
+                  ", and a command is " + (now == leave::automatic ? "allowed (auto), where it is confined" : "asked about") +
+                  ", and a page " + (now == leave::automatic ? "allowed (auto), unless its address is long" : "by its site"));
 
     return out;
 }

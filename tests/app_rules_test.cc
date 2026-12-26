@@ -82,7 +82,8 @@ void table(const std::string& name, const std::vector<std::string>& written, boo
         const std::string what = q.what;
 
         const rules::ruling r = g.judge(what == "read"   ? rules::act::read
-                                        : what == "edit" ? rules::act::edit : rules::act::run,
+                                        : what == "edit" ? rules::act::edit
+                                        : what == "fetch" ? rules::act::fetch : rules::act::run,
                                         q.target);
 
         ok(what + " " + q.target + ": " + q.want, rules::spell(r.says) == std::string(q.want),
@@ -122,6 +123,19 @@ void defaults() {
 }
 
 void written() {
+    table("a page", { "allow = fetch docs.python.org", "allow = fetch *.rust-lang.org", "allow = fetch https://github.com/xoloki/*",
+                      "deny = fetch example.org", "ask = fetch docs.python.org/2", "deny = fetch github.com/xoloki/secret" }, false, {
+        { "fetch", "https://docs.python.org/3/", "allow" }, { "fetch", "https://docs.python.org:8443/3/", "allow" },
+        { "fetch", "https://docs.python.org/2/library", "ask" }, { "fetch", "https://python.org/", "ask" },
+        { "fetch", "https://docs.python.org.evil.org/", "ask" }, { "fetch", "https://a.docs.python.org/", "ask" },
+        { "fetch", "https://evil.org/docs.python.org", "ask" }, { "fetch", "https://evil.org/?docs.python.org/", "ask" },
+        { "fetch", "https://doc.rust-lang.org/std", "allow" }, { "fetch", "https://rust-lang.org/", "ask" },
+        { "fetch", "https://github.com/xoloki/jlib", "allow" }, { "fetch", "https://github.com/other/x", "ask" },
+        { "fetch", "https://github.com/xoloki/secret/a", "deny" }, { "fetch", "https://github.com/XOLOKI/Secret", "deny" },
+        { "fetch", "https://example.org/", "deny" }, { "fetch", "https://www.example.org/a", "deny" }, { "fetch", "https://notexample.org/", "ask" },
+        { "fetch", "https://EXAMPLE.org", "deny" },
+    });
+
     // A shell takes more than one command for a line (#543).
     table("a command that is several", { "allow = run git diff*", "allow = run ls | head", "deny = run git push*",
                                          "ask = run rm *" }, false, {
@@ -208,7 +222,8 @@ void wrong() {
 
     for(const std::string bad : { "", "read", "read ", "write a.c", "docs/**", "Read a", "read /etc/passwd",
                                   "read ~/.ssh/id_rsa", "edit ../x", "edit a/../../x", "edit a/..", "read a//b",
-                                  "read a/./b", "read .", "read ./" })
+                                  "read a/./b", "read .", "read ./",
+                                  "fetch ", "fetch /x", "fetch http://x.org", "fetch me@x.org", "fetch x.org:80", "fetch a b" })
     {
         rules::rule r;
 
@@ -297,7 +312,7 @@ void seen() {
         "allow  read        .env   (here)",
         "allow  edit        docs/   (here)",
         "allow  run         make: the build",
-        "and otherwise a read is allowed, an edit is asked about, and a command is asked about" };
+        "and otherwise a read is allowed, an edit is asked about, and a command is asked about, and a page by its site" };
 
     const std::vector<std::string> got = g.describe();
 

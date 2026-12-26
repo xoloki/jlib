@@ -148,6 +148,7 @@ struct job {
     std::string root;
     std::string build;      ///< empty when /mode build is off, or none given
     sandbox::settings box;  ///< where it runs (#520)
+    fetch::when fetch = fetch::when::on;    ///< whether it may read pages (#518)
     bool commands = true;   ///< whether the model may run commands (#543)
     std::shared_ptr<undo::history> undo;   ///< to take a snapshot in (#577)
     bool resumed = false;   ///< whether the session was opened again (#573)

@@ -871,7 +871,8 @@ std::string refused(const guard& may, rules::act what, const std::string& target
     }
 
     const std::string doing = std::string(what == rules::act::read ? "reading " :
-                                          what == rules::act::edit ? "editing " : "running ") +
+                                          what == rules::act::edit ? "editing " :
+                                          what == rules::act::run ? "running " : "fetching from ") +
                               "\"" + target + "\"";
 
     if(r.says == rules::answer::deny)
@@ -882,13 +883,16 @@ std::string refused(const guard& may, rules::act what, const std::string& target
     // **A build can send out what a model has read**, so once it has read
     // something that may be a secret a build is asked about, whatever was
     // allowed before: once, and again when there is something new to run.
-    const bool leak = what == rules::act::run && !known.secrets.empty() && !known.built;
+    // And a page's address can carry one, each time: there is nothing new to it
+    // that would tell one from the next.
+    const bool leak = !known.secrets.empty() && ((what == rules::act::run && !known.built) || what == rules::act::fetch);
 
     if(leak) {
         r.says = rules::answer::ask;
         r.why = known.secrets.back() + " was read in this session" +
+                (what == rules::act::fetch ? ", and an address can carry it out" :
                 (!loose && may.how.box.on && may.how.box.reach != sandbox::network::all
-                     ? "" : ", and a build could send it anywhere");
+                     ? "" : ", and a build could send it anywhere"));
     }
 
     if(r.says == rules::answer::allow) return std::string();
@@ -904,7 +908,7 @@ std::string refused(const guard& may, rules::act what, const std::string& target
     const consent c = may.ask(what, brief.empty() ? target : brief, r.why, !leak && !loose);
 
     if(c == consent::yes || c == consent::always) {
-        if(leak) known.built = true;
+        if(leak) known.built = known.built || what == rules::act::run;
         else if(c == consent::always && !loose) known.granted.insert(one);
 
         if(may.remembered && (leak || c == consent::always)) may.remembered();
@@ -1108,6 +1112,12 @@ attempts until_built(std::vector<ai::message> turns,
     return out;
 }
 
+std::string permitted(const guard& may, rules::act what, const std::string& target,
+                      const rules::ruling& r, const std::string& brief)
+{
+    return refused(may, what, target, r, brief);
+}
+
 void has_seen(const guard& may, const std::string& root, const std::string& name) {
     const std::string at = under(root, name);
 
@@ -1132,6 +1142,9 @@ std::string say_call(const ran& c) {
     if(!c.failed.empty()) return c.name + " failed: " + c.failed;
 
     // The one that somebody reads each time, so without what JSON puts in it.
+    if(c.name == "fetch" && c.known && !argument(c.arguments, "url").empty())
+        return "fetch " + argument(c.arguments, "url").substr(0, 400);
+
     if(c.name == "run" && c.known) {
         const std::string command = argument(c.arguments, "command");
 

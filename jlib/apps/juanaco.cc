@@ -284,6 +284,10 @@ void usage(std::ostream& o, const char* me) {
       << "                  whitespace; no shell is involved\n"
       << "  --loop          run it between attempts (/mode build on);\n"
       << "                  --no-loop does not\n"
+      << "  --fetch HOW     whether the model may read pages from the web: on,\n"
+      << "                  which asks about each site once, and in auto only\n"
+      << "                  about long addresses; ask, which asks in auto\n"
+      << "                  too; or off\n"
       << "  --no-commands   the model may not run commands. Otherwise it can,\n"
       << "                  and is asked about those that write; --commands\n"
       << "  --no-sandbox    let the build do anything that you can; without it\n"
@@ -357,7 +361,7 @@ int main(int argc, char** argv) {
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
         "rounds", "attempts", "instructions", "key-command", "header", "price",
-        "sandbox-read", "sandbox-write", "network", 0
+        "sandbox-read", "sandbox-write", "network", "fetch", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a

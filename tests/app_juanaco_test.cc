@@ -2554,7 +2554,8 @@ int main() {
         const auto says = [](tests::pty& p, const std::string& command, const std::string& want) {
             p.send(command + "\r");
 
-            return until(p, [&want](const tests::vt& v) { return v.shows(want); }, 5.0);
+            // It returns as soon as it is there: this is for a machine that is busy.
+            return until(p, [&want](const tests::vt& v) { return v.shows(want); }, 20.0);
         };
 
         const auto quit = [](tests::pty& p) {
@@ -2866,7 +2867,7 @@ int main() {
                     // In a sandbox itself, where there are snapshots all the same.
                     says(*p, "/undo", "? undo what the last prompt changed?");
                     p->send("y");
-                    until(*p, [&](const tests::vt&) { return tr.get("a.cc") == "before\n"; }, 5.0);
+                    until(*p, [&](const tests::vt&) { return tr.get("a.cc") == "before\n"; }, 20.0);
                     ok("with no sandbox /undo is there all the same", tr.get("a.cc") == "before\n", shown(*p).dump());
 #else
                     ok("with no snapshots /undo says why", says(*p, "/undo", "there are no snapshots here, since"), shown(*p).dump());
@@ -2887,7 +2888,7 @@ int main() {
 
                     says(*p, "/undo", "? undo what the last prompt changed?");
                     p->send("y");
-                    until(*p, [](const tests::vt& v) { return v.shows("** undone: "); }, 5.0);
+                    until(*p, [](const tests::vt& v) { return v.shows("** undone: "); }, 20.0);
                     ok("  yes puts it back, and what git never had", tr.get("a.cc") == "before\n" && tr.get("ignored.txt") == "mine\n" &&
                        tr.get("new.txt").empty() && shown(*p).shows("** undone: 1 changed, 1 made, 1 deleted"), shown(*p).dump());
 
@@ -2899,12 +2900,12 @@ int main() {
 
                     ok("two of them", says(*p, "/undo 2", "? undo what the last 2 prompts changed?"), shown(*p).dump());
                     p->send("y");
-                    until(*p, [&](const tests::vt&) { return tr.get("b.cc").empty(); }, 5.0);
+                    until(*p, [&](const tests::vt&) { return tr.get("b.cc").empty(); }, 20.0);
                     ok("  are undone", tr.get("b.cc").empty() && tr.get("a.cc") != "before\n", tr.get("a.cc"));
 
                     says(*p, "/redo", "? bring back what was undone?");
                     p->send("y");
-                    until(*p, [&](const tests::vt&) { return tr.get("b.cc") == "b\n"; }, 5.0);
+                    until(*p, [&](const tests::vt&) { return tr.get("b.cc") == "b\n"; }, 20.0);
                     ok("  and brought back", tr.get("b.cc") == "b\n" && tr.get("a.cc") == "before\n", shown(*p).dump());
 
                     tr.put("b.cc", "by hand\n");
@@ -2927,11 +2928,50 @@ int main() {
                     ok("git reset --hard in auto is not asked about", q.empty() && tr.get("a.cc") == "before\n", q + shown(*p).dump());
                     says(*p, "/undo", "and what git has: branches, commits and what is staged");
                     p->send("y");
-                    until(*p, [&](const tests::vt&) { return tr.get("a.cc") == "not committed\n"; }, 5.0);
+                    until(*p, [&](const tests::vt&) { return tr.get("a.cc") == "not committed\n"; }, 20.0);
                     ok("  and can be undone", tr.get("a.cc") == "not committed\n" && tr.get(".git/HEAD").find("other") == std::string::npos, tr.get(".git/HEAD"));
                     ::system(("rm -rf " + tr.path + "/.git && mkdir " + tr.path + "/.git && echo ref > " + tr.path + "/.git/HEAD").c_str());
                 }
 
+                sc.calls.clear();
+                quit(*p);
+            }
+
+            // A page (#518). This server is on this machine, so it is not to be had.
+            {
+                std::unique_ptr<tests::pty> p = start({});
+
+                const std::string here = url.substr(0, url.rfind('/')) + "/secret-of-this-machine";
+
+                sc.content = "Done.";
+                sc.calls = { { "c1", "fetch", "{\"url\":\"" + here + "\"}" } };
+
+                const std::string q = asks(*p, "read it");
+
+                ok("a page is asked about, with where it is", q.find("? fetch https://127.0.0.1:") == 0 && q.find("/secret-of-this-machine?") != std::string::npos, q + shown(*p).dump());
+
+                answer(*p, "y");
+
+                ok("  and this machine is not to be had for a yes", sc.last_body.find("error: could not fetch ") != std::string::npos,
+                   sc.last_body.substr(sc.last_body.size() > 700 ? sc.last_body.size() - 700 : 0));
+
+                quit(*p);
+
+                p = start({ "--fetch", "off" });
+                asks(*p, "read it");
+                ok("--fetch off is no such tool", shown(*p).shows("no such tool") && sc.last_body.find(R"("name":"fetch","description")") == std::string::npos, shown(*p).dump());
+                ok("  as /rules says", says(*p, "/rules", "and fetch no pages (fetch = off)"), shown(*p).dump());
+                quit(*p);
+
+                p = start({ "--auto", "--fetch", "ask" });
+
+                // To auto first, as it was started with it, where that is asked.
+                if(asks(*p, "read it").find("? fetch ") != 0) p->send("y");
+
+                until(*p, [](const tests::vt& v) { return question_on(v).find("? fetch ") == 0; }, 10.0);
+                ok("--fetch ask is asked about in auto", question_on(shown(*p)).find("? fetch https://127.0.0.1:") == 0, shown(*p).dump());
+                answer(*p, "n");
+                ok("  as /rules says", says(*p, "/rules", "and each site is asked about, in auto too (fetch = ask)"), shown(*p).dump());
                 sc.calls.clear();
                 quit(*p);
             }
