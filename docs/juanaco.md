@@ -256,6 +256,7 @@ loop = on
 | `build` | `--build` | none |
 | `loop` | `--loop`, `--no-loop` | off; `/mode build` |
 | `fetch` | `--fetch` | `on`: the model may [read pages](#reading-pages) from the web; `ask`, `off` |
+| `lend` | `--lend` | none; `gh GH_TOKEN`, once for each program, see [below](#lending-a-token) |
 | `commands` | `--commands`, `--no-commands` | on: the model may [run commands](#running-commands) |
 | `sandbox` | `--sandbox`, `--no-sandbox` | on, see [below](#where-a-build-runs) |
 | `sandbox-read`, `sandbox-write` | the same | none; a path, once for each |
@@ -469,6 +470,33 @@ network = all
 - **What is outside of the project is asked for by its path** (#568): `` ? read ~/src/models? for `ls ~/src/models` ``. Yes is for that command, and `a` is for the path, for all that come after in the session. One that writes says in its question what else it would read and write. A link is shown as what it goes to, one that may hold a secret says so, and juanaco's own config and sessions are not to be had.
 
 With no sandbox, which is Linux so far, every command is asked about, those that read as well. `commands = off` takes the tool away.
+
+### Lending a token
+
+**A command has no network and sees no key, and `gh` wants both** (#580). So a program can be lent something of juanaco's environment:
+
+```
+[~/src/jlib]
+lend  = gh GH_TOKEN
+allow = run gh issue view *
+allow = run gh issue list*
+```
+
+juanaco has to have it itself: `GH_TOKEN=$(gh auth token) juanaco`, say, which leaves it out of the shell. If it has not, the opening notes say so.
+
+**The program is not run where the command is.** A sandbox is for a whole line of commands, and with a token in it all that is on the line would have it, and the network to send it with. What is there by the name of `gh` is a stand-in, which hands its words to juanaco and waits. juanaco runs the real one in another sandbox, which has the token, the network and what macOS checks a certificate with, reads the project and writes nothing in it. So this works, with each call on its own:
+
+```
+for i in 568 569; do gh issue view $i --json title -q '.title'; done | grep -i tab
+```
+
+- **A rule is about a call**, by then without a shell round it: a `|` or a `;` in its words is only that. So `allow = run gh issue view *` is all of those, wherever they are, and nothing else on the line.
+- **Every other call is asked about, in `auto` too**, with all of its words to be seen: an issue or a comment is there for everybody once it is sent, and no `/undo` takes it back. Of a file that it sends, or what is piped to it, only the name is in the question, or a `-`. `a` is for that same call.
+- **After a secret was read each one is asked about**, whatever allows it.
+- **The token is not told.** It is taken out of what the program says, `gh auth token` above all. No command has it, nor the build.
+- **The program has a home of its own**, empty to begin with, and not your `~/.config/gh`. No command can write there, since a config can name programs to run.
+
+On Linux, where commands are not confined, nothing is lent: they see all of the environment, and each is asked about.
 
 ### Reading pages
 

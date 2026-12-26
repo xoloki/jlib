@@ -152,6 +152,10 @@ struct ruling {
     /** The rule that said so, in words; empty when none did, and it is what is
      *  done when none does. */
     std::string why;
+
+    /** It goes out of the machine, so that after a secret was read it is asked
+     *  about each time. */
+    bool out = false;
 };
 
 /**
@@ -221,6 +225,15 @@ public:
      */
     ruling judge(act what, const std::string& target,
                  const std::string& full = std::string()) const;
+
+    /**
+     * May a program that is lent something be called so (#580)?
+     *
+     * By the rules about running, each about all of the call: its words are what
+     * a shell has made of them, so that a `;` in one is a letter in it. **When
+     * none matches it is asked about**, whatever is done without asking else.
+     */
+    ruling judge_call(const std::string& call) const;
 
     /**
      * Whether what is in `target` may be a secret, however it came to be

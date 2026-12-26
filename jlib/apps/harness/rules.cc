@@ -541,6 +541,22 @@ std::vector<closure> gate::closed(act what, const std::string& root, const memor
     return out;
 }
 
+ruling gate::judge_call(const std::string& call) const {
+    const rule* said = 0;
+
+    for(const rule& r : m_rules)
+        if(r.what == act::run && match(r.pattern, call, false, r.says != answer::allow) && (!said || int(r.says) > int(said->says)))
+            said = &r;
+
+    ruling out;
+
+    out.says = said ? said->says : answer::ask;
+    out.why = said ? in_words(*said) : "";
+    out.out = true;
+
+    return out;
+}
+
 bool gate::secret(const std::string& target, const std::string& full) const {
     for(const rule& held : m_held)
         if(held.what == act::read && covers(held, target)) return !shown_to_anyone(target);

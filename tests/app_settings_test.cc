@@ -176,6 +176,10 @@ void headers() {
        o.fetch == jlib::apps::fetch::when::off && set("fetch", "ask", o, s).empty() && o.fetch == jlib::apps::fetch::when::ask &&
        set("fetch", "yes", o, s) == "fetch is on, off or ask, not 'yes'");
 
+    ok("what a program is lent, the later one instead", set("lend", "gh GH_HOST", o, s).empty() && set("lend", "gh GH_TOKEN", o, s).empty() &&
+       set("lend", "hub HUB_TOKEN", o, s).empty() && o.loans.size() == 2 && o.loans[0].names == std::vector<std::string>{ "GH_TOKEN" } &&
+       set("lend", "gh", o, s).find("lend is a program and what it is lent") == 0);
+
     // Where a build runs (#520).
     ok("a sandbox, unless it is turned off", o.box.on && set("sandbox", "off", o, s).empty() && !o.box.on &&
        set("sandbox", "on", o, s).empty() && o.box.on);

@@ -50,6 +50,7 @@
  * the contract and grows only with a failure to point at.
  */
 
+#include <jlib/apps/harness/lend.hh>
 #include <jlib/apps/harness/rules.hh>
 #include <jlib/apps/harness/sandbox.hh>
 
@@ -493,6 +494,9 @@ struct guard {
 
     /** Whether a model may run commands (#543), and not only the build. */
     bool commands = false;
+
+    /** What programs in them are lent (#580). */
+    std::vector<lend::loan> loans;
 
     /**
      * Called before anything is changed: by an edit, a build or a command that
