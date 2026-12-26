@@ -28,7 +28,7 @@
 # ETag and a 404 body nobody here thought of, and those are what an in-process
 # server can never provide.
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04 AS toolchain
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -65,6 +65,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         nginx-light \
     && rm -rf /var/lib/apt/lists/*
 
+# The tree, bootstrapped and not yet built.  Two builds start from here: the
+# fuzzers' and everybody else's.
+FROM toolchain AS source
+
 WORKDIR /src/jlib
 
 COPY autogen.sh configure.ac Makefile.am AUTHORS ChangeLog NEWS README.md ./
@@ -87,25 +91,47 @@ COPY debian/ ./debian/
 
 RUN ./autogen.sh
 
-RUN mkdir -p build && cd build && ../configure
-
-RUN cd build && make -j"$(nproc)"
-
-# clang, for the coverage-guided fuzzers in tests/fuzz (#268). Apple's clang
-# does not ship libFuzzer -- there is no libclang_rt.fuzzer_osx.a in the Xcode
-# toolchain -- and Ubuntu's does, which is why the fuzzers run here.
+# The coverage-guided fuzzers in tests/fuzz (#268), which `make fuzz` asks for
+# with --target fuzz.  They run here because Apple's clang does not ship
+# libFuzzer -- there is no libclang_rt.fuzzer_osx.a in the Xcode toolchain --
+# and Ubuntu's does.
 #
-# **A late layer, deliberately.** Adding clang to the dependency layer above
-# would invalidate the cached build of the entire tree for everyone who only
-# ever runs the suite, to install a compiler they never invoke.
-# **Without --no-install-recommends, unlike every other apt line here.** The
+# **A stage of its own, and not the last one**, so a plain `docker build` skips
+# it: whoever only runs the suite or packages a .deb installs no clang, and
+# whoever only fuzzes does not wait for the build below.
+#
+# **The library is built again in it, and that is the point.**  libFuzzer steers
+# by the branches it can see and AddressSanitizer checks the accesses it was
+# compiled around, and both see only what clang compiled with those flags.  For
+# as long as the targets were linked with the ordinary build, that was the
+# target's own thirty lines: the request parser's fuzzer could see 77 branches
+# where there are ten thousand.  Configured by the ordinary configure and built
+# by the ordinary makefiles, so there is no second list of files or of flags to
+# fall behind; tests/fuzz/inner.sh refuses to run if any object lacks them.
+#
+# clang goes in before the source, so editing the source does not install it
+# again.  **Without --no-install-recommends, unlike the apt line above.** The
 # sanitizer runtimes -- libclang_rt.fuzzer, libclang_rt.asan -- are recommended
 # by clang rather than depended on, so the lean install yields a compiler that
 # accepts -fsanitize=fuzzer,address and then fails at link with four missing
 # archives. libclang-rt-18-dev is the package, named for a version that will
 # move; letting apt follow the recommendation survives the next toolchain.
+FROM toolchain AS fuzz
+
 RUN apt-get update && apt-get install -y clang \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=source /src/jlib /src/jlib
+
+WORKDIR /src/jlib
+
+RUN mkdir -p build-fuzz && cd build-fuzz && \
+    flags="-g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined" && \
+    ../configure --disable-shared CC=clang CXX=clang++ CFLAGS="$flags" CXXFLAGS="$flags"
+
+RUN cd build-fuzz && for part in sys util crypt net; do \
+        make -j"$(nproc)" -C "jlib/$part" || exit 1; \
+    done
 
 # Where the fuzz corpus and any crashing inputs live inside the container.
 # They are copied in and out with `docker cp` rather than bind-mounted: a
@@ -115,5 +141,12 @@ RUN apt-get update && apt-get install -y clang \
 # boundary cost nothing; tens of thousands of small ones over FUSE would
 # dominate a run whose entire purpose is executions per second.
 RUN mkdir -p /corpus /artifacts
+
+# The ordinary build, and the image that a plain `docker build` makes.
+FROM source
+
+RUN mkdir -p build && cd build && ../configure
+
+RUN cd build && make -j"$(nproc)"
 
 CMD ["/bin/bash"]

@@ -11,8 +11,7 @@
  * some of the shape from the dictionary entries it harvests out of string
  * comparisons -- the `DE:` annotations in its output -- but past the first
  * few fields the search is spending its budget on heads the parser rejects in
- * the first few bytes. Measured on the four #268 targets: coverage went
- * static and stayed there, `target_path` adding nothing across 4.2M inputs.
+ * the first few bytes.
  *
  * `LLVMFuzzerCustomMutator` replaces that. Half the time it draws a whole
  * message from the RFC 9112 grammar -- valid by construction, because
@@ -22,7 +21,14 @@
  *
  * **Both halves are needed.** A grammar-only mutator tests the accepting path
  * and never the refusing one, and every bug #268 found was on the refusing
- * path. A byte-only mutator is what this file exists to improve on.
+ * path.
+ *
+ * **It reaches no further, as it turns out.** From the same seeds, three runs
+ * of seven minutes each, the inputs `head_request` kept reach 2146 branches and
+ * the ones kept here reach 2140. #354 said as much from a measurement that
+ * could not have said otherwise: the library was not instrumented then, and
+ * both targets stood still at the 47 branches of their own code. It is kept
+ * because it runs rule::generate() under the sanitizers.
  */
 #include "head_checks.hh"
 

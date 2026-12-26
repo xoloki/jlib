@@ -2,8 +2,8 @@
 #
 # Build and run the coverage-guided fuzzers (#268).
 #
-#     tests/fuzz/run.sh                    both targets, 600s each
-#     tests/fuzz/run.sh 3600               both targets, an hour each
+#     tests/fuzz/run.sh                    every target, 600s each
+#     tests/fuzz/run.sh 3600               every target, an hour each
 #     tests/fuzz/run.sh 3600 target_path   one target
 #
 # **Not part of `make check`.** A fuzzer in the suite either runs too briefly
@@ -38,9 +38,9 @@ crashes=${CRASHES:-$corpus-crashes}
 
 mkdir -p "$corpus" "$crashes"
 
-docker build -q -t jlib-check "$here" >/dev/null
+docker build -q --target fuzz -t jlib-fuzz "$here" >/dev/null
 
-cid=$(docker create jlib-check sh tests/fuzz/inner.sh "$seconds" "$only")
+cid=$(docker create jlib-fuzz sh tests/fuzz/inner.sh "$seconds" "$only")
 
 # The container is removed on every exit path, including Ctrl-C. `docker
 # create` without this leaks a stopped container per interrupted run.
