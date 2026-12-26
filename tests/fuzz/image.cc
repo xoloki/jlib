@@ -48,6 +48,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         return 0;
     }
 
+    if(data[0] % 4 == 2) {
+        try { JLIB_FUZZ_CHECK(inflate::gzip(in, 100000).size() <= 100000, in); }
+        catch(inflate::error&) {}
+        return 0;
+    }
+
     try {
         const image::picture p = image::decode(in, 1 << 18);
 

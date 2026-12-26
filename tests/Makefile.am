@@ -3,7 +3,7 @@
 AM_CPPFLAGS = -I$(top_srcdir) \
 	$(GPGME_CFLAGS) $(GPGERROR_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
-EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh httpserver.hh pty.hh vt.hh \
+EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh httpserver.hh packed.hh pty.hh vt.hh \
              scripted.hh html5lib wpt css-parsing-tests css-browser image
 
 JSYS_LA   = $(top_builddir)/jlib/sys/libjsys.la

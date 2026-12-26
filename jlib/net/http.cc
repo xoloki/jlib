@@ -26,6 +26,7 @@
 #include <jlib/sys/sslstream.hh>
 
 #include <jlib/util/abnf.hh>
+#include <jlib/util/inflate.hh>
 #include <jlib/util/util.hh>
 
 #include <algorithm>
@@ -161,6 +162,25 @@ namespace {
         return true;
     }
 
+    /** Whether to ask for it packed, and so whether to unpack it: options::gzip. */
+    bool packs(const options& o, const fields& send) { return o.gzip && !send.has("Accept-Encoding"); }
+
+    /** The body as it was before it was packed for the way: RFC 9110 8.4. */
+    void unpack(Response& r, std::size_t most) {
+        std::string coding;
+
+        for(const char c : r.fields().get("Content-Encoding")) coding += char(std::tolower((unsigned char)(c)));
+
+        // A 304, a HEAD, or one that was not read, says how it would have been.
+        if(r.body().empty() || coding.empty() || coding == "identity") return;
+
+        // 8.4.1.3 has the second be the first.
+        if(coding != "gzip" && coding != "x-gzip") throw error("a body packed as \"" + coding + "\", which was not asked for");
+
+        try { r.set_body(util::inflate::gzip(r.body(), most)); }
+        catch(util::inflate::error& e) { throw error("a body packed with gzip that cannot be unpacked: " + std::string(e.what())); }
+    }
+
     std::unique_ptr<sys::socketstream> transport(const util::URL& url,
                                                  unsigned int port,
                                                  bool tls,
@@ -246,17 +266,17 @@ namespace {
         // table -- and those questions are exactly where request smuggling
         // lives.  One request per connection is also all this client needs.
         //
-        // Accept-Encoding: identity, because RFC 9110 12.5.3 lets a server
-        // send any coding to a client that sends no Accept-Encoding at all.
-        // Nothing here can inflate a gzip body, so asking for one and then
-        // handing the caller compressed bytes it will try to parse as JSON is
-        // a failure worth ruling out rather than diagnosing later.
+        // Accept-Encoding: identity unless the caller wants otherwise, because
+        // RFC 9110 12.5.3 lets a server send any coding to a client that sends
+        // no Accept-Encoding at all, and handing a caller compressed bytes it
+        // will try to parse as JSON is a failure worth ruling out rather than
+        // diagnosing later.
         fields out;
 
         out.add("Host", host_field(url, port, tls));
         out.add("User-Agent", o.user_agent);
         out.add("Connection", "close");
-        out.add("Accept-Encoding", "identity");
+        out.add("Accept-Encoding", packs(o, send) ? "gzip" : "identity");
 
         if(!body.empty()) out.add("Content-Length", std::to_string(body.size()));
 
@@ -285,6 +305,8 @@ namespace {
         if(debug())
             std::cerr << r.status() << " " << r.reason()
                       << ", " << r.body().size() << " octets of body" << std::endl;
+
+        if(packs(o, send)) unpack(r, o.max_body);
 
         return r;
     }
@@ -433,7 +455,7 @@ Response connection::send(const std::string& method, const util::URL& target,
     out.add("Host", host_field(target, port, tls));
     out.add("User-Agent", m_o.user_agent);
     out.add("Connection", "keep-alive");
-    out.add("Accept-Encoding", "identity");
+    out.add("Accept-Encoding", !sink && packs(m_o, send) ? "gzip" : "identity");
 
     if(!body.empty()) out.add("Content-Length", std::to_string(body.size()));
 
@@ -515,6 +537,9 @@ Response connection::send(const std::string& method, const util::URL& target,
         std::cerr << r.status() << " " << r.reason() << ", request "
                   << m_served << " on this connection, "
                   << (m_live ? "kept" : "closed") << std::endl;
+
+    // After all that, as the connection is none the worse for a body that is.
+    if(!sink && packs(m_o, send)) unpack(r, m_o.max_body);
 
     return r;
 }

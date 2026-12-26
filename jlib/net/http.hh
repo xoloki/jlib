@@ -41,8 +41,8 @@ namespace net {
  *
  * What an OAuth2 token exchange needs and nothing else: GET, POST, a form
  * body, Content-Length and chunked responses, TLS, and a CONNECT proxy.  No
- * cookies, no keep-alive, no compression, no content negotiation, no HTTP/2,
- * no connection pool.
+ * cookies, no keep-alive, no content negotiation, no HTTP/2, no connection
+ * pool.  Compression only for a caller who asks for it: options::gzip.
  *
  * That list is here so it stays true.  Nothing in this tree has ever called
  * the old jlib::net::http -- it declared a Request and a Response that were
@@ -86,6 +86,20 @@ struct options {
 
     /** The most body octets to read.  A token response is a few hundred. */
     std::size_t max_body = 1 << 20;
+
+    /**
+     * Whether to say that a body may come packed with gzip, and unpack it.
+     *
+     * The Response then has the body as it was before, and its fields are as
+     * they were sent: Content-Length is of what came, and Content-Encoding says
+     * what has been undone.  `max_body` is for what comes and for what comes of
+     * it, since a few kilobytes can be made to say a gigabyte.  A body that is
+     * packed some other way, which nobody asked for, is an error.
+     *
+     * Not where there is a sink, which has the body as it arrives, or where the
+     * caller has sent an Accept-Encoding of its own and so knows what to do.
+     */
+    bool gzip = false;
 
     /**
      * How many 3xx to follow.  **Zero, and that is not timidity.**

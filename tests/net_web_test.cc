@@ -20,6 +20,7 @@
 // A page and its stylesheets, fetched from a server in this process.
 
 #include "httpserver.hh"
+#include "packed.hh"
 
 #include <jlib/net/web.hh>
 #include <jlib/util/page.hh>
@@ -332,6 +333,52 @@ static void what_it_is_written_in() {
     ok("what was sent as nothing is looked at", text(web::read(s.url("/none"))) == "guessed\n");
     ok("and a picture is not a page",
        error_of(s.url("/image")).find("image/png, 8 bytes") != std::string::npos, error_of(s.url("/image")));
+}
+
+static void packed_for_the_way() {
+    std::cout << "\npacked for the way:\n";
+
+    const auto as_asked = [](const httpserver::request& r, const std::string& body, const std::string& type) {
+        return r.head.find("Accept-Encoding: gzip\r\n") == std::string::npos ? sent(body, type)
+            : sent(tests::packed(body), type, 200, "Content-Encoding: gzip\r\n");
+    };
+
+    httpserver::server s([&](const httpserver::request& r) {
+        const std::string path = path_of(r);
+
+        if(path == "/a.css") return as_asked(r, ".x { display: none }", "text/css");
+        if(path == "/a.png") return as_asked(r, "bytes", "image/png");
+        if(path == "/much") return sent(tests::a_great_deal(), "text/html", 200, "Content-Encoding: gzip\r\n");
+
+        return as_asked(r, "<link rel=stylesheet href=a.css><p class=x>one<p>caf\xc3\xa9<img src=a.png alt=it>", "text/html; charset=utf-8");
+    });
+
+    const auto asked = [&s](const std::string& path) {
+        const char* last = "never";
+
+        for(const httpserver::request& r : s.requests())
+            if(path_of(r) == path) last = r.head.find("Accept-Encoding: gzip\r\n") != std::string::npos ? "gzip" : "not";
+
+        return last;
+    };
+
+    const std::string page = text(web::read(s.url("/")));
+
+    ok("a page, and its stylesheet", page.find("caf\xc3\xa9") == 0 && page.find("one") == std::string::npos && asked("/") == std::string("gzip") &&
+       asked("/a.css") == std::string("gzip"), page);
+
+    // It would be undone here, and it is to be nowhere but where pictures are.
+    ok("but never a picture", web::picture(s.url("/a.png"), web::page()).bytes == "bytes" && asked("/a.png") == std::string("not"));
+
+    web::options o;
+    o.most = 99999;
+    const std::string why = error_of(s.url("/much"), o);
+    o.most = 100000;
+
+    ok("and how much there may be is for what comes of it", why.find("more of it") != std::string::npos && error_of(s.url("/much"), o).empty(), why);
+
+    o.gzip = false;
+    ok("or not at all", text(web::read(s.url("/"), o)) == page && asked("/") == std::string("not"));
 }
 
 static void how_much() {
@@ -881,6 +928,7 @@ int main() {
     what_may_be_connected_to();
     a_connection_is_kept();
     what_it_is_written_in();
+    packed_for_the_way();
     how_much();
     being_refused();
     sending_a_form();

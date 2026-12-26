@@ -68,7 +68,7 @@ Ordering matters there in a way it does not in a CFG: `atom` matches every code 
 
 ## The HTTP client is narrow, and says so to stay that way
 
-What an OAuth2 token exchange needs and nothing else: GET, POST, a form body, Content-Length and chunked responses, TLS, a CONNECT proxy. No cookies, no keep-alive, no compression, no content negotiation, no HTTP/2, no connection pool.
+What an OAuth2 token exchange needs and nothing else: GET, POST, a form body, Content-Length and chunked responses, TLS, a CONNECT proxy. No cookies, no keep-alive, no content negotiation, no HTTP/2, no connection pool. A body may come packed with gzip if `options::gzip` says so, which it does not unless a caller asks: `max_body` is then for what comes and for what it unpacks to, so a few kilobytes cannot become a gigabyte.
 
 That list is in the header so it stays true. **The way a narrow thing becomes a broad one is by nobody writing down that it was meant to be narrow** — and there was no existing caller pulling it wider, because the old `jlib::net::http` declared a `Request` and a `Response` that were never defined anywhere.
 
@@ -81,6 +81,8 @@ That list is in the header so it stays true. **The way a narrow thing becomes a 
 **The address is somebody else's.** A URL somebody types is one thing, and the ones it leads to are the page's idea. So two rules live here and not in each caller. Once something has come from a public address, a redirect or a stylesheet may not lead to one on this network. And `?proxy=`, which in the rest of `jlib::net` chooses a proxy, means nothing in a URL that a page can write.
 
 **The check is on the address, at the moment of connecting.** `sys::address_check` is asked about each address a name resolves to, by the code about to connect to it. Looking the name up first and then connecting to the name would be two lookups, and whoever answers for the name may answer differently the second time. `web::options::allow` takes the same kind of check for callers with a rule of their own, and `sys::address::is_public()` is the one for a URL that came from a model.
+
+**A page and its stylesheets come packed with gzip** where a site can do that. Over forty well-known sites that made 25.7 MB into 4.0. `options::most` is for them unpacked. A picture is never asked for packed, as what a stranger made is to be undone where pictures are decoded and nowhere else.
 
 **`web::picture()` fetches one picture of a page**, and `web::read()` never does. The page says where its pictures are, in `content.pictures`. It is fetched as a stylesheet is, without cookies or a referrer, and a page from outside may not have one from inside. What comes back is bytes: nothing here decodes them. With `options::pictures`, a link straight to a PNG, a JPEG or a WebP is read as a page with that one picture in it, and its body is not: `http::options::reads` is asked when the head is here whether to have the rest.
 

@@ -146,6 +146,14 @@ struct options {
     /** The most of a picture, for picture(). A camera makes them of 25 MB. */
     std::size_t most_picture = 64 << 20;
 
+    /**
+     * Whether a page and its stylesheets may come packed with gzip, which is
+     * most of the time saved on a slow line. `most` is for them unpacked. A
+     * picture is never asked for so: what a stranger made is to be undone where
+     * pictures are, and not here.
+     */
+    bool gzip = true;
+
     unsigned int redirects = 10;
 
     /** Whether to have nothing to do with http, a redirect to it included. */

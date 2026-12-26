@@ -24,7 +24,6 @@
 #include <jlib/util/inflate.hh>
 
 #include <algorithm>
-#include <array>
 
 namespace jlib {
 namespace util {
@@ -38,26 +37,6 @@ std::uint32_t four(std::string_view s, std::size_t at) {
     std::uint32_t v = 0;
     for(std::size_t i = 0; i < 4; i++) v = v << 8 | (unsigned char)s[at + i];
     return v;
-}
-
-/** Of a chunk's name and what is in it: 5.5, and ISO 3309. */
-std::uint32_t crc32(std::string_view s) {
-    static const std::array<std::uint32_t, 256> TABLE = [] {
-        std::array<std::uint32_t, 256> t;
-
-        for(std::uint32_t n = 0; n < 256; n++) {
-            std::uint32_t c = n;
-            for(int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ c >> 1 : c >> 1;
-            t[n] = c;
-        }
-
-        return t;
-    }();
-
-    std::uint32_t c = 0xFFFFFFFF;
-    for(const char x : s) c = TABLE[(c ^ (unsigned char)x) & 0xFF] ^ c >> 8;
-
-    return ~c;
 }
 
 /** What IHDR says: 11.2.2. */
@@ -166,7 +145,7 @@ picture png(std::string_view s, std::size_t most) {
         // One that has a small letter first is not needed, and is not looked at.
         const bool needed = !(name[0] & 0x20);
 
-        if((needed || name == "tRNS") && crc32(s.substr(at + 4, length + 4)) != four(s, at + 8 + length))
+        if((needed || name == "tRNS") && inflate::crc32(s.substr(at + 4, length + 4)) != four(s, at + 8 + length))
             throw error("a checksum that is of something else");
 
         at += length + 12;

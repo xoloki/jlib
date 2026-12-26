@@ -110,6 +110,35 @@ static void inflating() {
        !error_of([] { inflate::zlib(of_hex("789ccb48cdc9c90700062c02"), 5); }).empty() &&
        !error_of([] { inflate::zlib(of_hex("789dcb48cdc9c90700062c0215"), 5); }).empty() &&
        !error_of([] { inflate::zlib("", 5); }).empty());
+
+    // RFC 1952: as it is, and then with everything in its header that there can be.
+    const std::string hello = of_hex("1f8b08000000000002ffcb48cdc9c957c8402701e3513d8d17000000"),
+        full = of_hex("1f8b081e00000000000303006100636e006300b1034bccc951c84f53c82c0100727cdabf09000000");
+
+    ok("by gzip", inflate::gzip(hello, 23) == "hello hello hello hello" && inflate::gzip(full, 9) == "all of it" && inflate::crc32("123456789") == 0xCBF43926);
+    ok("several of them, and what is after the last", inflate::gzip(hello + full + hello, 55) == "hello hello hello helloall of ithello hello hello hello" &&
+       inflate::gzip(hello + std::string(9, '\0'), 23).size() == 23 && inflate::gzip(hello + "\x1f", 23).size() == 23);
+
+    const auto why = [](const std::string& s, std::size_t most = 1000) { return error_of([&] { inflate::gzip(s, most); }); };
+    const auto with = [](std::string s, std::size_t at, char c) { s[at] = c; return s; };
+
+    ok("and no more than there may be, of all of them together", why(hello, 22).find("more of it") != std::string::npos &&
+       why(hello + full + hello, 54).find("more of it") != std::string::npos && why(hello + hello, 45).find("more of it") != std::string::npos);
+
+    // The second is a copy from one before its own beginning, which is of the first.
+    const std::string back = of_hex("1f8b0800000000000003") + of_hex("030200") + std::string(8, '\0');
+    ok("one of them has nothing of the one before", why(back).find("before the beginning") != std::string::npos &&
+       why(hello + back).find("before the beginning") != std::string::npos, why(hello + back));
+
+    ok("what is not gzip", why(with(hello, 0, 'x')).find("not gzip") != std::string::npos && why(with(hello, 2, 7)).find("not gzip") != std::string::npos &&
+       why(with(hello, 3, 32)).find("nobody") != std::string::npos);
+    ok("a header that says it is longer than all of it", why(of_hex("1f8b0804000000000003ffff") + hello).find("too soon") != std::string::npos);
+    ok("what is after it being of something else", why(with(hello, hello.size() - 5, 1)).find("checksum") != std::string::npos &&
+       why(with(hello, hello.size() - 1, 1)).find("length") != std::string::npos && why(with(full, 19, 1)).find("checksum") != std::string::npos);
+
+    int short_of_it = 0;
+    for(const std::string& s : { hello, full }) for(std::size_t n = 0; n < s.size(); n++) short_of_it += why(s.substr(0, n)).empty();
+    ok("nor any that ends too soon", short_of_it == 0, std::to_string(short_of_it));
 }
 
 /** Each of those in a directory against its answers. */
