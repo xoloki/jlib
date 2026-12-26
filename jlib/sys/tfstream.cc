@@ -20,8 +20,7 @@
 
 #include <jlib/sys/tfstream.hh>
 
-#include <sstream>
-
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 
@@ -31,8 +30,6 @@
 #include <unistd.h>
 
 const std::string BASE_PATH = "/tmp";
-const mode_t g_mode = 0700;
-const int MAX_TRY = 666;
 
 namespace {
 
@@ -51,26 +48,18 @@ namespace jlib {
 
         tfstream::tfstream() : std::fstream()// m_file.c_str(),std::ios_base::in | std::ios_base::out | std::ios_base::trunc )
         {
-            bool bunny = true;
-            int i=0;
-            std::string base = BASE_PATH, 
-                pre = "/.jlib";
-	    std::ostringstream os;
+            const char* tmp = std::getenv("TMPDIR");
+            m_dir = std::string(tmp ? tmp : BASE_PATH.c_str()) + "/.jlibXXXXXX";
 
-            if(std::getenv("TMPDIR")) {
-                base = std::getenv("TMPDIR");
+            // Makes a directory of a name nobody can guess, mode 0700.
+            if(!mkdtemp(m_dir.data())) {
+                const std::string why = std::strerror(errno);
+                throw exception("couldn't create a directory "+m_dir+": "+why);
             }
-            while(bunny) {
-		os.clear(); os << rand();
-                m_dir = base + pre + os.str();
-                if(!mkdir(m_dir.c_str(), g_mode)) {
-                    bunny = false;
-                    allow(m_dir, S_IRWXU);
-		    os.clear(); os << rand();
-                    m_file = m_dir + "/" + os.str();
-                }
-                if(i++ > MAX_TRY) throw exception("couldn't create tmp file, too many tries");
-            }
+
+            allow(m_dir, S_IRWXU);
+            m_file = m_dir + "/file";
+
             open(m_file.c_str(),std::ios_base::in | std::ios_base::out | std::ios_base::trunc );
 
             if(!is_open()) {
