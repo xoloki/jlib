@@ -82,6 +82,7 @@ TESTS = \
 	ai_backend_test \
 	ai_transformer_test \
 	ai_gguf_test \
+	ai_gguf_bounds_test \
 	ai_engine_test \
 	ai_openai_test \
 	ai_model_test \
@@ -620,6 +621,9 @@ ai_engine_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
 
 ai_gguf_test_SOURCES  = ai_gguf_test.cc  kquant_values.hh
 ai_gguf_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
+
+ai_gguf_bounds_test_SOURCES  = ai_gguf_bounds_test.cc
+ai_gguf_bounds_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
 ai_transformer_test_SOURCES  = ai_transformer_test.cc confined.hh
 ai_transformer_test_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
