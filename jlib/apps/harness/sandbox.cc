@@ -173,19 +173,20 @@ std::vector<std::string> temporary() {
 const char* const SYSTEM[] = { "/usr", "/bin", "/sbin", "/System", "/Library", "/opt", "/nix", "/Applications",
                                "/dev", "/private/etc", "/private/var/db", "/private/var/select" };
 
-/**
- * A directory for those that only read, there until this program ends: what one
- * leaves in it the next can use. Empty if none could be made.
- */
-const std::string& scratch() {
-    struct made {
-        std::string at = real("/tmp") + "/juanaco-XXXXXX";
+/** Where one that is lent something has its home: apart from the scratch
+ *  directory, and closed to all others by its name. */
+const char* const LENT = "/juanaco-lent-";
 
-        made() { if(!::mkdtemp(at.data())) at.clear(); }
-        ~made() { std::error_code ignored; if(!at.empty()) std::filesystem::remove_all(at, ignored); }
-    };
+/** A directory in /tmp that is gone when this program is. */
+struct passing {
+    std::string at;
 
-    static const made it;
+    explicit passing(const std::string& name) : at(real("/tmp") + name + "XXXXXX") { if(!::mkdtemp(at.data())) at.clear(); }
+    ~passing() { std::error_code ignored; if(!at.empty()) std::filesystem::remove_all(at, ignored); }
+};
+
+const std::string& lent_home() {
+    static const passing it(LENT);
 
     return it.at;
 }
@@ -199,6 +200,7 @@ public:
     descriptor& operator=(const descriptor&) = delete;
 
     void close() { if(m_fd >= 0) ::close(m_fd); m_fd = -1; }
+    void is(int fd) { close(); m_fd = fd; }
     int get() const { return m_fd; }
 
 private:
@@ -239,7 +241,12 @@ std::vector<std::string> surroundings(bool confined, const manner& how) {
         return false;
     };
 
-    for(char** e = environ; *e; e++) if(!how.reads_only || harmless(*e)) all.push_back(*e);
+    const auto among = [](const std::vector<std::string>& names, const std::string& e) {
+        return std::find(names.begin(), names.end(), e.substr(0, e.find('='))) != names.end();
+    };
+
+    for(char** e = environ; *e; e++)
+        if(among(how.lent, *e) || ((!how.reads_only || harmless(*e)) && !among(how.kept_back, *e))) all.push_back(*e);
 
     const auto set = [&](const std::string& name, const std::string& value) {
         all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string& e) {
@@ -250,6 +257,23 @@ std::vector<std::string> surroundings(bool confined, const manner& how) {
     };
 
     if((confined && how.reads_only) || how.shares_scratch) set("TMPDIR", scratch());
+
+    if(!how.front.empty()) {
+        const char* const path = std::getenv("PATH");
+
+        set("PATH", how.front + ":" + (path ? path : "/usr/bin:/bin"));
+    }
+
+    if(!how.lent.empty()) {
+        set("TMPDIR", lent_home());
+
+        for(const char* const n : { "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME" }) set(n, lent_home());
+
+        // Of gh's own, that it asks nobody and looks for no newer one of itself.
+        set("GH_CONFIG_DIR", lent_home() + "/gh");
+        set("GH_PROMPT_DISABLED", "1");
+        set("GH_NO_UPDATE_NOTIFIER", "1");
+    }
 
     if(!confined || home().empty()) return all;
 
@@ -274,7 +298,7 @@ std::vector<std::string> surroundings(bool confined, const manner& how) {
     return all;
 }
 
-pid_t start(std::vector<std::string> words, bool confined, const manner& how, int out) {
+pid_t start(std::vector<std::string> words, bool confined, const manner& how, int in, int out) {
     struct files {
         posix_spawn_file_actions_t it;
         files() { need(::posix_spawn_file_actions_init(&it), "posix_spawn_file_actions_init"); }
@@ -287,7 +311,9 @@ pid_t start(std::vector<std::string> words, bool confined, const manner& how, in
         ~attributes() { ::posix_spawnattr_destroy(&it); }
     } with;
 
-    need(::posix_spawn_file_actions_addopen(&open.it, STDIN_FILENO, "/dev/null", O_RDONLY, 0), "its input");
+    if(in < 0) need(::posix_spawn_file_actions_addopen(&open.it, STDIN_FILENO, "/dev/null", O_RDONLY, 0), "its input");
+    else need(::posix_spawn_file_actions_adddup2(&open.it, in, STDIN_FILENO), "its input");
+
     need(::posix_spawn_file_actions_adddup2(&open.it, out, STDOUT_FILENO), "its output");
     need(::posix_spawn_file_actions_adddup2(&open.it, out, STDERR_FILENO), "its errors");
 
@@ -310,7 +336,7 @@ pid_t start(std::vector<std::string> words, bool confined, const manner& how, in
     // build could turn off the user's own agents, and for good.
     //
     // But for one that is given the network: no name can be looked up without.
-    if(confined && (how.reads_only || how.box.reach != network::all))
+    if(confined && how.lent.empty() && (how.reads_only || how.box.reach != network::all))
         need(::posix_spawnattr_setspecialport_np(&with.it, MACH_PORT_NULL, TASK_BOOTSTRAP_PORT),
              "taking launchd away");
 #endif
@@ -346,7 +372,31 @@ outcome run_as(const std::vector<std::string>& words, bool confined, const manne
 
     ::fcntl(in.get(), F_SETFL, O_NONBLOCK);
 
-    const pid_t pid = start(words, confined, how, out.get());
+    // A file that has no name any more, so that it can be of any length and need
+    // not be written while the other end is read.
+    descriptor given;
+
+    if(!how.input.empty()) {
+        std::string name = real("/tmp") + "/juanaco-in-XXXXXX";
+
+        given.is(::mkstemp(name.data()));
+
+        if(given.get() < 0) need(errno, "its input");
+
+        ::unlink(name.c_str());
+        ::fcntl(given.get(), F_SETFD, FD_CLOEXEC);
+
+        for(std::size_t at = 0; at < how.input.size(); ) {
+            const ssize_t n = ::write(given.get(), how.input.data() + at, how.input.size() - at);
+
+            if(n < 0 && errno != EINTR) need(errno, "its input");
+            if(n > 0) at += std::size_t(n);
+        }
+
+        ::lseek(given.get(), 0, SEEK_SET);
+    }
+
+    const pid_t pid = start(words, confined, how, given.get(), out.get());
 
     out.close();
 
@@ -354,7 +404,7 @@ outcome run_as(const std::vector<std::string>& words, bool confined, const manne
     bool ended = false, stopped = false, open = true;
     char some[65536];
 
-    const auto from = std::chrono::steady_clock::now();
+    auto from = std::chrono::steady_clock::now();
 
     // **Until it has ended, and not until the pipe is closed**: what it left
     // running has the other end too.
@@ -381,6 +431,14 @@ outcome run_as(const std::vector<std::string>& words, bool confined, const manne
         if(n == 0) open = false;
 
         if(ended) break;
+
+        if(how.meanwhile) {
+            const auto began = std::chrono::steady_clock::now();
+
+            how.meanwhile();
+
+            from += std::chrono::steady_clock::now() - began;
+        }
 
         if(how.wanted && !how.wanted()) {
             stopped = true;
@@ -423,6 +481,12 @@ outcome run_as(const std::vector<std::string>& words, bool confined, const manne
     return o;
 }
 
+}
+
+const std::string& scratch() {
+    static const passing it("/juanaco-");
+
+    return it.at;
 }
 
 std::string parse_path(const std::string& text, std::string& into) {
@@ -490,6 +554,7 @@ profile profile_for(const std::string& root, const manner& how, const std::strin
             line("(allow file-read-metadata (literal \"" + std::string(l) + "\"))");
 
         if(!own.empty()) writable.push_back(own);
+        if(!how.lent.empty()) writable.push_back(lent_home());
 
         // Two that take no notice of TMPDIR: bash with what is between `<<X` and
         // X, and diff with what comes from a pipe. By the names that they give
@@ -574,13 +639,20 @@ profile profile_for(const std::string& root, const manner& how, const std::strin
 
     for(const std::string& a : above(root)) line("(deny file-write* (literal " + name(a) + "))");
 
-    if(how.reads_only) return p;
+    // The home of one that is lent something, from all that are not.
+    if(how.lent.empty())
+        line("(deny file-read* file-write* (regex " + name("^" + real("/tmp") + LENT + "[^/]*(/.*)?$") + "))");
 
-    if(s.reach == network::loopback) {
+    if(how.reads_only && how.lent.empty()) return p;
+
+    if(!how.lent.empty())
+        line("(allow mach-lookup (global-name \"com.apple.trustd.agent\") (global-name \"com.apple.trustd\"))");
+
+    if(how.lent.empty() && s.reach == network::loopback) {
         line("(allow network-bind network-inbound (local ip \"localhost:*\"))");
         line("(allow network-outbound (remote ip \"localhost:*\"))");
     }
-    else if(s.reach == network::all) {
+    else if(!how.lent.empty() || s.reach == network::all) {
         line("(allow network-bind network-inbound (local ip))");
         line("(allow network-outbound (remote ip))");
         // Who looks up names for everybody.

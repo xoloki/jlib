@@ -2976,6 +2976,61 @@ int main() {
                 quit(*p);
             }
 
+            // A program that is lent a token (#580): the test's own.
+            {
+                std::unique_ptr<tests::pty> p = start({ "--lend", "lendme LENDME_TOKEN" });
+
+                ok("what cannot be lent is said at the start", shown(*p).shows("lendme is not to be lent anything, not being there"), shown(*p).dump());
+                quit(*p);
+
+                ::mkdir((tr.path + "/tools").c_str(), 0755);
+                tr.put("tools/lendme", "#!/bin/sh\necho \"$1 has $LENDME_TOKEN\"\n");
+                ::chmod((tr.path + "/tools/lendme").c_str(), 0755);
+
+                const std::string path = std::getenv("PATH");
+
+                ::setenv("PATH", (tr.path + "/tools:" + path).c_str(), 1);
+
+                p = start({ "--lend", "lendme LENDME_TOKEN" });
+                ok("  nor for want of the token", shown(*p).shows("lendme is to be lent LENDME_TOKEN, which juanaco has not got"), shown(*p).dump());
+                quit(*p);
+
+                ::setenv("LENDME_TOKEN", "abcdefgh-1234", 1);
+                ::setenv("LENDME_OTHER", "other", 1);
+
+                p = start({ "--lend", "lendme LENDME_TOKEN" });
+                ok("  and nothing when it can be", !shown(*p).shows("lendme"), shown(*p).dump());
+                ok("/rules says what is lent", says(*p, "/rules", "lendme is lent LENDME_TOKEN, and each call is asked about"), shown(*p).dump());
+
+                sc.content = "Done.";
+                sc.calls = { { "c1", "run", R"({"command":"echo \"[$LENDME_TOKEN]\"; lendme it"})" } };
+
+                const std::string q = asks(*p, "use it");
+
+                if(sandbox) {
+                    ok("a call of it is asked about, by itself", q.find("? run lendme it?") == 0, q + shown(*p).dump());
+                    answer(*p, "y");
+                    ok("  and has it, which the command has not", sc.last_body.find("[]\\nit has [LENDME_TOKEN]") != std::string::npos &&
+                       sc.last_body.find("abcdefgh") == std::string::npos, sc.last_body.substr(sc.last_body.size() > 700 ? sc.last_body.size() - 700 : 0));
+                    // One that writes has all of the environment but that.
+                    sc.calls = { { "c1", "run", R"({"command":"echo \"[$LENDME_TOKEN][$LENDME_OTHER]\"","writes":true})" } };
+                    asks(*p, "and this");
+                    answer(*p, "y");
+                    ok("  nor one that writes", sc.last_body.find("[][other]") != std::string::npos, sc.last_body.substr(sc.last_body.size() > 700 ? sc.last_body.size() - 700 : 0));
+                    ok("  as the model is told", sc.last_body.find("There is lendme in it, with the user's own access") != std::string::npos);
+                }
+                else {
+                    ok("with no sandbox the command is asked about", q.find("? run echo") == 0, q);
+                    answer(*p, "n");
+                }
+
+                quit(*p);
+                sc.calls.clear();
+                ::unsetenv("LENDME_TOKEN");
+                ::unsetenv("LENDME_OTHER");
+                ::setenv("PATH", path.c_str(), 1);
+            }
+
             // A paste (#569), as a terminal sends one that was asked to say so.
             {
                 std::unique_ptr<tests::pty> p = start({});

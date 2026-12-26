@@ -104,6 +104,12 @@ std::string parse_network(const std::string& text, network& into);
  */
 const std::string& missing();
 
+/**
+ * A directory for those that only read, there until this program ends. Empty if
+ * none could be made. **Whatever is in it was written by a model.**
+ */
+const std::string& scratch();
+
 /** What came of running something. */
 struct outcome {
     int status = 0;         ///< its own, or 128 and the signal that ended it
@@ -121,6 +127,28 @@ struct manner {
     /** Its `$TMPDIR` is the one that those have, so that what one of them made
      *  there can be put in the project. */
     bool shares_scratch = false;
+
+    /**
+     * Names in the environment that it is given though it only reads, and with
+     * them the network, and what macOS checks a certificate with (#580). For one
+     * program that somebody has said is to have them, and nothing else on its
+     * line. It has a home of its own, which no other can write in: what would be
+     * there is its config, and that can name programs to run.
+     */
+    std::vector<std::string> lent;
+
+    /** And names that it is not given, being lent to somebody else. */
+    std::vector<std::string> kept_back;
+
+    /** What it reads, or nothing. */
+    std::string input;
+
+    /** A directory to go in front of its PATH, or none. */
+    std::string front;
+
+    /** Called several times a second while it runs. What that takes is not
+     *  counted in `most`. */
+    std::function<void()> meanwhile;
 
     /** What is closed to it in the project, for reading and for writing. */
     std::vector<rules::closure> unread, unwritten;

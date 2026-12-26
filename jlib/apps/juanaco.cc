@@ -288,6 +288,10 @@ void usage(std::ostream& o, const char* me) {
       << "                  which asks about each site once, and in auto only\n"
       << "                  about long addresses; ask, which asks in auto\n"
       << "                  too; or off\n"
+      << "  --lend 'P N'    in a command, program P is lent N of juanaco's\n"
+      << "                  environment and the network, and nothing else on\n"
+      << "                  the line is: --lend 'gh GH_TOKEN'. Each call is\n"
+      << "                  asked about, unless a rule allows it\n"
       << "  --no-commands   the model may not run commands. Otherwise it can,\n"
       << "                  and is asked about those that write; --commands\n"
       << "  --no-sandbox    let the build do anything that you can; without it\n"
@@ -361,7 +365,7 @@ int main(int argc, char** argv) {
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
         "rounds", "attempts", "instructions", "key-command", "header", "price",
-        "sandbox-read", "sandbox-write", "network", "fetch", 0
+        "sandbox-read", "sandbox-write", "network", "fetch", "lend", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a
@@ -631,6 +635,8 @@ int main(int argc, char** argv) {
     // Only when it is not as one would expect; /rules has it either way.
     if((!o.build.empty() || o.commands) && (!o.box.on || !jlib::apps::sandbox::missing().empty()))
         for(const std::string& l : jlib::apps::sandbox::describe(o.box)) t.add(kind::note, l);
+
+    for(const std::string& l : jlib::apps::lend::missing(o.loans)) t.add(kind::note, l);
 
     if(!store) t.add(kind::note, "this session will not be saved: " + no_store);
 

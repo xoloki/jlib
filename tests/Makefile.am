@@ -176,6 +176,7 @@ TESTS = \
 	util_abnf_compile_test \
 	util_utf8_test \
 	app_fetch_test \
+	app_lend_test \
 	app_jcode_test \
 	app_markup_test \
 	app_rules_test \
@@ -568,7 +569,7 @@ util_utf8_test_SOURCES  = util_utf8_test.cc
 app_jcode_test_SOURCES  = app_jcode_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
                           $(top_srcdir)/jlib/apps/harness/listing.cc \
                           $(top_srcdir)/jlib/apps/harness/rules.cc \
-                          $(top_srcdir)/jlib/apps/harness/sandbox.cc
+                          $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
 app_jcode_test_CPPFLAGS = $(AM_CPPFLAGS)
 # jcode::parse reads tool calls out of a reply now (#316), so it needs
 # ai::openai and therefore libjai.
@@ -590,9 +591,16 @@ app_sandbox_test_CPPFLAGS = $(AM_CPPFLAGS)
 # A page from the web, for a model to read (#518).
 app_fetch_test_SOURCES  = app_fetch_test.cc certificate.hh httpserver.hh $(top_srcdir)/jlib/apps/harness/fetch.cc \
                           $(top_srcdir)/jlib/apps/harness/jcode.cc $(top_srcdir)/jlib/apps/harness/listing.cc \
-                          $(top_srcdir)/jlib/apps/harness/rules.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc
+                          $(top_srcdir)/jlib/apps/harness/rules.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
 app_fetch_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_fetch_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+# A program that is lent a token, from inside of a sandbox (#580).
+app_lend_test_SOURCES  = app_lend_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
+                         $(top_srcdir)/jlib/apps/harness/listing.cc $(top_srcdir)/jlib/apps/harness/rules.cc \
+                         $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
+app_lend_test_CPPFLAGS = $(AM_CPPFLAGS)
+app_lend_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # A project as it was before a prompt changed it, and back to that (#577).
 app_undo_test_SOURCES  = app_undo_test.cc $(top_srcdir)/jlib/apps/harness/undo.cc
@@ -608,7 +616,7 @@ app_session_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 # What a setting may be, and what a request carries because of it (#511, #521).
 app_settings_test_SOURCES  = app_settings_test.cc $(top_srcdir)/jlib/apps/harness/settings.cc \
                              $(top_srcdir)/jlib/apps/harness/rules.cc \
-                             $(top_srcdir)/jlib/apps/harness/sandbox.cc
+                             $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
 app_settings_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_settings_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 

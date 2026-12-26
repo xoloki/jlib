@@ -144,6 +144,20 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "sandbox") return onoff(o.box.on);
     if(n == "commands") return onoff(o.commands);
 
+    if(n == "lend") {
+        lend::loan l;
+
+        const std::string why = lend::parse(v.value, l);
+
+        if(!why.empty()) return n + " " + why;
+
+        // A later one is instead, as a price is.
+        o.loans.erase(std::remove_if(o.loans.begin(), o.loans.end(), [&](const lend::loan& x) { return x.program == l.program; }), o.loans.end());
+        o.loans.push_back(l);
+
+        return "";
+    }
+
     if(n == "fetch") {
         if(v.value != "on" && v.value != "off" && v.value != "ask") return "fetch is on, off or ask, not '" + v.value + "'";
 

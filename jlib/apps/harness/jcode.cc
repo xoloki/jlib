@@ -885,12 +885,12 @@ std::string refused(const guard& may, rules::act what, const std::string& target
     // allowed before: once, and again when there is something new to run.
     // And a page's address can carry one, each time: there is nothing new to it
     // that would tell one from the next.
-    const bool leak = !known.secrets.empty() && ((what == rules::act::run && !known.built) || what == rules::act::fetch);
+    const bool leak = !known.secrets.empty() && ((what == rules::act::run && !known.built) || what == rules::act::fetch || r.out);
 
     if(leak) {
         r.says = rules::answer::ask;
         r.why = known.secrets.back() + " was read in this session" +
-                (what == rules::act::fetch ? ", and an address can carry it out" :
+                (r.out ? ", and this could send it anywhere" : what == rules::act::fetch ? ", and an address can carry it out" :
                 (!loose && may.how.box.on && may.how.box.reach != sandbox::network::all
                      ? "" : ", and a build could send it anywhere"));
     }
@@ -908,7 +908,7 @@ std::string refused(const guard& may, rules::act what, const std::string& target
     const consent c = may.ask(what, brief.empty() ? target : brief, r.why, !leak && !loose);
 
     if(c == consent::yes || c == consent::always) {
-        if(leak) known.built = known.built || what == rules::act::run;
+        if(leak) known.built = known.built || (what == rules::act::run && !r.out);
         else if(c == consent::always && !loose) known.granted.insert(one);
 
         if(may.remembered && (leak || c == consent::always)) may.remembered();
@@ -1449,6 +1449,17 @@ bool git_loses_nothing(const std::string& command) {
     return true;
 }
 
+/** What a model is told of programs that are lent something. */
+std::string lent(const guard& may, bool held) {
+    std::string all;
+
+    if(held) for(const lend::loan& l : may.loans) if(lend::missing({ l }).empty()) all += (all.empty() ? "" : ", ") + l.program;
+
+    return all.empty() ? "" : " There is " + all + " in it, with the user's own access, which is not in the environment: "
+                              "call it anywhere in a command, with writes false. Each call is checked by itself, "
+                              "and the user may be asked.";
+}
+
 /** The tool that runs a command (#543). */
 tool command_tool(const std::string& root, const guard& may) {
     tool t;
@@ -1462,6 +1473,7 @@ tool command_tool(const std::string& root, const guard& may) {
                 "$TMPDIR, and runs without the user being asked. Set writes to true for what has to change "
                 "files, build, run tests, or stage or switch branches with git: the user is then asked first."
               : "The user is asked first.") +
+        lent(may, held) +
         " For reading a file or finding a string, read_file and search are better.";
     t.parameters =
         R"({"type":"object","properties":{"command":{"type":"string",)"
@@ -1551,8 +1563,8 @@ tool command_tool(const std::string& root, const guard& may) {
             // the call that was made, see say_call(), and a question has a few
             // rows, so a long one is not there again.
             if(command.size() > 4000 || std::count(command.begin(), command.end(), '\n') > 40)
-                return "error: that is too long to ask the user about. Put it in a file, as an edit, "
-                       "and run that.";
+                return "error: nothing of it was run, no line and no file that it would have written: it is too "
+                       "long to ask the user about. Put it in a file, as an edit, and run that.";
 
             const bool here = shown.size() <= 160 && command.find('\n') == std::string::npos;
 
@@ -1615,6 +1627,43 @@ tool command_tool(const std::string& root, const guard& may) {
 
         // As it comes, and not all of it.
         const std::size_t enough = 12;
+
+        // With nothing to hold it there is no telling the two apart.
+        if(!held) how.kept_back.clear();
+
+        // A program that is lent something is not run in there, but a stand-in
+        // that asks here for each call.
+        sandbox::manner theirs = how;
+
+        if(held && !may.loans.empty()) close_to(theirs, may, root, true);
+
+        lend::desk desk(held ? may.loans : std::vector<lend::loan>(), top, theirs, [&](const std::vector<std::string>& call) {
+            const std::string all = lend::spell(call);
+            const bool here = all.size() <= 160 && all.find('\n') == std::string::npos;
+
+            rules::ruling said = may.gate.judge_call(all);
+
+            const std::string hidden = not_a_command(all);
+
+            if(!hidden.empty()) return "juanaco: " + hidden;
+
+            if(said.says != rules::answer::allow && !here && may.say) {
+                may.say("it calls:");
+
+                std::istringstream lines(all);
+
+                for(std::string l; std::getline(lines, l); ) may.say("  " + l);
+            }
+
+            return permitted(may, rules::act::run, all, said, here ? all :
+                all.substr(0, whole_characters(all, all.find('\n') < 100 ? all.find('\n') : 100)) + " ... (all of it is above)");
+        });
+
+        if(!desk.path().empty()) {
+            how.front = desk.path();
+            how.meanwhile = [&desk]() { desk.serve(); };
+        }
+
         std::size_t lines = 0;
         std::string line;
 

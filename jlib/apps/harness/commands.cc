@@ -699,6 +699,16 @@ bool command(const std::string& line, state& s, transcript& t,
                   : "  and so is one that only reads, since nothing would hold it to that");
         else t.add(kind::note, "  the model may run no commands (commands = off)");
 
+        for(const lend::loan& l : o.loans) {
+            std::string names;
+
+            for(const std::string& one : l.names) names += (names.empty() ? "" : ", ") + one;
+
+            t.add(kind::note, "  " + l.program + " is lent " + names + ", and each call is asked about, in auto too, unless a rule allows it");
+        }
+
+        for(const std::string& l : lend::missing(o.loans)) t.add(kind::note, "  " + l);
+
         if(o.fetch == fetch::when::off) t.add(kind::note, "  and fetch no pages (fetch = off)");
         else if(o.fetch == fetch::when::ask) t.add(kind::note, "  and each site is asked about, in auto too (fetch = ask)");
 

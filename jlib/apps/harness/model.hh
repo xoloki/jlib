@@ -423,6 +423,9 @@ struct options {
     /** Whether it may read pages from the web (#518). */
     fetch::when fetch = fetch::when::on;
 
+    /** What programs are lent of the environment (#580). */
+    std::vector<lend::loan> loans;
+
     /**
      * Whether to ask for the reply as it is written.
      *

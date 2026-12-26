@@ -1,0 +1,17 @@
+@@ -2861,7 +2861,16 @@
+ 
+                 if(!sandbox) {
+                     answer(*p, "n");
++
++#if defined(__APPLE__)
++                    // In a sandbox itself, where there are snapshots all the same.
++                    says(*p, "/undo", "? undo what the last prompt changed?");
++                    p->send("y");
++                    until(*p, [&](const tests::vt&) { return tr.get("a.cc") == "before\n"; }, 5.0);
++                    ok("with no sandbox /undo is there all the same", tr.get("a.cc") == "before\n", shown(*p).dump());
++#else
+                     ok("with no snapshots /undo says why", says(*p, "/undo", "there are no snapshots here, since"), shown(*p).dump());
++#endif
+                 }
+                 else {
+                     ok("rm in auto is not asked about", snapshots && tr.get("ignored.txt").empty() && tr.get("a.cc") == "by the model\n", q + shown(*p).dump());

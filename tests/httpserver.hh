@@ -172,6 +172,15 @@ private:
 
         reply = m_handler(r);
 
+        // It hangs up after one, so it says so, unless the test has said what
+        // it is to say: a client that keeps its connection would else find out
+        // or not, as the two of them happen to run.
+        const std::string head = jlib::util::http::fold(reply.substr(0, reply.find("\r\n\r\n")));
+        const std::size_t line = reply.find("\r\n");
+
+        if(line != std::string::npos && head.find("\r\nconnection:") == std::string::npos)
+            reply.insert(line, "\r\nConnection: close");
+
         s << reply << std::flush;
     }
 

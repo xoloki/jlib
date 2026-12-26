@@ -3862,7 +3862,7 @@ static void rules_held() {
                    run("cp $TMPDIR/from into", W).find("exit 0\n") == 0 && get("into") == "made\n");
             }
             ok("  and one that is too long for anybody is not asked about",
-               run("echo " + std::string(5000, 'x'), W).find("error: that is too long to ask the user about") == 0 && asked.empty());
+               run("echo " + std::string(5000, 'x'), W).find("error: nothing of it was run, no line and no file that it would have written: it is too long") == 0 && asked.empty());
 
             r = run("sleep 20", ", \"seconds\": 1");
             ok("it has so long", r.find("[It was stopped after 1 seconds]") != std::string::npos, r);
