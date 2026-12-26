@@ -137,6 +137,7 @@ TESTS = \
 	sys_asservent_test \
 	sys_servent_test \
 	sys_run_test \
+	sys_stream_test \
 	sys_socket_test \
 	sys_sigpipe_test \
 	sys_tls_sigpipe_test \
@@ -366,6 +367,9 @@ sys_box_test_LDADD              = $(JSYS_LA)
 
 sys_run_test_SOURCES            = sys_run_test.cc
 sys_run_test_LDADD              = $(JSYS_LA) $(JUTIL_LA)
+
+sys_stream_test_SOURCES         = sys_stream_test.cc
+sys_stream_test_LDADD           = $(JSYS_LA)
 
 sys_sync_test_SOURCES = sys_sync_test.cc
 sys_sync_test_LDADD   = $(JSYS_LA)

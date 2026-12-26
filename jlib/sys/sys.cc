@@ -353,8 +353,10 @@ namespace jlib {
                     }
                 }
                 is.read(buf,amt);
-                if(is.bad())
-                    throw io_exception("bad() istream in jlib::sys::getstring");
+                // failbit without eofbit is a stream that did not open, or
+                // that failed earlier: it would never reach the end.
+                if(is.bad() || (is.fail() && !is.eof()))
+                    throw io_exception("failed istream in jlib::sys::getstring");
                 num=is.gcount();
                 count += num;
                 s.append(buf,num);
@@ -374,8 +376,10 @@ namespace jlib {
                     }
                 }
                 is.read(c+count,amt);
-                if(is.bad())
-                    throw io_exception("bad() istream in jlib::sys::getstring");
+                // failbit without eofbit is a stream that did not open, or
+                // that failed earlier: it would never reach the end.
+                if(is.bad() || (is.fail() && !is.eof()))
+                    throw io_exception("failed istream in jlib::sys::getstring");
                 num=is.gcount();
                 count += num;
             }

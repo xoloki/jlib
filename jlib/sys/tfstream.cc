@@ -34,6 +34,18 @@ const std::string BASE_PATH = "/tmp";
 const mode_t g_mode = 0700;
 const int MAX_TRY = 666;
 
+namespace {
+
+/** Give the owner these bits, which the umask may have taken. */
+void allow(const std::string& path, mode_t bits) {
+    struct stat st;
+
+    if(!stat(path.c_str(), &st) && (st.st_mode & bits) != bits)
+        chmod(path.c_str(), (st.st_mode & 07777) | bits);
+}
+
+}
+
 namespace jlib {
     namespace sys {
 
@@ -53,12 +65,23 @@ namespace jlib {
                 m_dir = base + pre + os.str();
                 if(!mkdir(m_dir.c_str(), g_mode)) {
                     bunny = false;
+                    allow(m_dir, S_IRWXU);
 		    os.clear(); os << rand();
                     m_file = m_dir + "/" + os.str();
                 }
                 if(i++ > MAX_TRY) throw exception("couldn't create tmp file, too many tries");
             }
             open(m_file.c_str(),std::ios_base::in | std::ios_base::out | std::ios_base::trunc );
+
+            if(!is_open()) {
+                // The destructor does not run for this.
+                unlink(m_file.c_str());
+                rmdir(m_dir.c_str());
+                throw exception("couldn't open "+m_file);
+            }
+
+            // For whoever opens it again by its path.
+            allow(m_file, S_IRUSR | S_IWUSR);
         }
 
         tfstream::~tfstream() {

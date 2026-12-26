@@ -87,8 +87,7 @@ static void keys() {
     std::remove(OTHER.c_str());
 
     // A umask that would take the owner's write bit, which the mode survives.
-    // Set in a shell, not here: here it would also reach the files sys::run
-    // makes to capture the output.
+    // Set in a shell, so that only jcurve gets it.
     result made;
     made.status = jlib::sys::run({ "/bin/sh", "-c",
         "umask 0277; exec \"$0\" --gen-key --secret-out \"$1\"", jcurve, KEY },
