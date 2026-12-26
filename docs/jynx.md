@@ -32,6 +32,7 @@ The title is at the top, and the bottom line says where the page is from, or whe
 | `z` | open all the menus, or close them |
 | `i` | show the picture that is chosen, or put it away |
 | `>`, `<` | along, for code that is wider than the screen |
+| `L` | stay logged in to this site the next time as well, or do not any more |
 | `K` | forget all cookies, and so whoever you have logged in as |
 | `?`, `q` | help, leave |
 
@@ -79,11 +80,30 @@ With `--dump` on a terminal there is bold and underlining, and links can be clic
 | `--timeout N` | seconds for a connection and for each read; 20 |
 | `--max-time N` | seconds for all of a page; otherwise as long as it takes |
 | `--no-cookies` | keep none |
+| `--no-logins` | be nobody, also where `L` has said to stay logged in |
+| `--logins` | list the sites that are remembered |
+| `--forget SITE` | remember one no longer |
 | `--no-mouse` | leave the mouse to the terminal |
 
 Without `https://` in front, a name is a file if there is one of that name, and otherwise a site. `localhost` gets `http://`.
 
 **A page given to a model can speak to it.** What `--markdown` prints is a stranger's words, and "ignore your instructions" is text like any other. Control characters and those that are never drawn are taken out, so a model is told nothing that you could not see. What is there to be seen is for whoever gives it to the model to be careful of.
+
+## Staying logged in
+
+Log in to a site and press `L`, and jynx asks whether to stay logged in to it. If you say yes, you still are the next time. `L` again forgets it, and `--logins` lists what there is.
+
+**A login is a cookie, and whoever has a copy of it is in**, without your password or a second factor. So jynx is careful of where it goes:
+
+- **Only the sites that you name, one at a time.** Nothing else is kept from one time to the next. Your password never is.
+- **In your macOS Keychain, and never in a file.** Where there is no such place, which is so on Linux for now, jynx keeps none, and there is no option to have it anyway.
+- **It is taken out when you go to that site**, and not before.
+- **It goes over https and nothing else**, whatever the site says of it, until the site says that it ends, or until you have not been there for thirty days. If you log out at the site it is gone from the Keychain too.
+- **What is printed is never logged in.** `--dump`, `--markdown` and a pipe get the page as anybody has it, so a script or a model cannot be handed your account by mistake.
+
+**After an upgrade macOS asks you once for each site** whether jynx may have what is in the Keychain, since it is another program as far as macOS can tell. It asks for "jynx: " and the name of the site. If it asks when you have not just gone to that site, say no.
+
+**What this does not do.** A program that runs as you and means harm can ask macOS for a login and hope that you say yes, can look into jynx while it runs, and can see which sites are remembered, though not more than their names. It can also put something else in the place of a login, which jynx takes for no more than a site's own word. So this is for a forum or the news, and not for your bank or your mail.
 
 ## When there is no page
 
@@ -115,8 +135,8 @@ Of forty well-known sites tried in December 2026, thirty-two could be read, four
 
 **A picture may not take jynx over.** Decoding pictures is an old way into a browser, and an advertisement is a picture from somebody you have never heard of. jynx decodes each in a process of its own that can only compute: it has no files, no network, no terminal and no other programs, and it ends when the picture is done. What it sends back is checked for size and is only ever used as colours. Where the system has no way to confine a process like that, jynx shows no pictures, and there is no option to have them anyway.
 
-**One site may not use your login at another.** Cookies are kept in memory until jynx ends, and are never written down, so you are logged out by leaving, or by `K`. A cookie goes back only to whoever set it. A page's stylesheets neither send any nor leave any. A form on one site that is sent to another goes without your cookies there, unless that site has said that it wants them.
+**One site may not use your login at another.** Cookies are kept in memory until jynx ends, so you are logged out by leaving, or by `K`, but for a site that you have asked it to remember. A cookie goes back only to whoever set it. A page's stylesheets neither send any nor leave any. A form on one site that is sent to another goes without your cookies there, unless that site has said that it wants them.
 
 ## What it does not do yet
 
-Being logged in is not remembered from one time to the next. Forms cannot send files, and a button that is for a script does nothing. A box beside the text is as far as layout goes: a page in columns is read one column after another. Pictures that are a page's background are not shown, and printing a page prints what it says of its pictures and not the pictures.
+A login that needs a script cannot be made, and none is remembered on Linux. Forms cannot send files, and a button that is for a script does nothing. A box beside the text is as far as layout goes: a page in columns is read one column after another. Pictures that are a page's background are not shown, and printing a page prints what it says of its pictures and not the pictures.

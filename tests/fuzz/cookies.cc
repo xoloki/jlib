@@ -28,7 +28,47 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <string>
+
+static const std::time_t NOW = 1800000000;
+
+struct drawer : jlib::net::cookies::keeper {
+    std::string all;
+
+    std::vector<std::string> sites() override { return { "example.co.uk" }; }
+    std::string get(const std::string&) override { return all; }
+    void put(const std::string&, const std::string& what) override { all = what; }
+    void forget(const std::string&) override { all.clear(); }
+};
+
+/** What somebody may have put where cookies are kept: of that site, and only over https. */
+static void kept(const std::string& in)
+{
+    const auto d = std::make_shared<drawer>();
+    d->all = "jlib cookies 1 1800000000\n" + in;
+
+    jlib::net::cookies jar;
+    jar.keep_with(d);
+
+    const std::string all = jar.give("https://www.example.co.uk/a/b", {}, NOW);
+
+    for(const char c : all) JLIB_FUZZ_CHECK(((unsigned char)c >= 0x20 || c == '\t') && c != 0x7F, in);
+
+    JLIB_FUZZ_CHECK(jar.give("http://www.example.co.uk/a/b", {}, NOW).empty(), in);
+    JLIB_FUZZ_CHECK(jar.give("https://other.co.uk/a/b", {}, NOW).empty(), in);
+    JLIB_FUZZ_CHECK(jar.give("https://co.uk/a/b", {}, NOW).empty(), in);
+
+    // And what was made of it is had again as it was.
+    if(!jar.remember("https://www.example.co.uk/", NOW)) return;
+
+    jlib::net::cookies again;
+    again.keep_with(d);
+
+    JLIB_FUZZ_CHECK(again.give("https://www.example.co.uk/a/b", {}, NOW) == all, in);
+    JLIB_FUZZ_CHECK(again.trouble().empty(), in);
+}
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size)
@@ -36,6 +76,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     if(size > 4096) return 0;
 
     const std::string in(reinterpret_cast<const char*>(data), size);
+
+    kept(in);
 
     jlib::net::cookies jar;
 

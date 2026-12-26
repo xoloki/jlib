@@ -1,0 +1,3 @@
+www.example.co.uk - in=joey; Path=/; SameSite=Lax
+example.co.uk 1886400000 look=dark; Path=/; Domain=example.co.uk; SameSite=Strict
+www.example.co.uk 1886400000 =only; Path=/a; SameSite=None

@@ -28,6 +28,7 @@
 // not be asked about.
 
 #include <jlib/sys/box.hh>
+#include <jlib/sys/keychain.hh>
 
 #include "confined.hh"
 
@@ -95,7 +96,9 @@ static std::string started_with() {
     }
 
     for(char** e = environ; *e; e++) {
-        if(std::strstr(*e, "LIBRARY_PATH=") == nullptr) settings++;
+        // The second is macOS's own, out of nothing but who is running this:
+        // CoreFoundation sets it on being loaded, whatever came from outside.
+        if(std::strstr(*e, "LIBRARY_PATH=") == nullptr && std::strncmp(*e, "__CF_USER_TEXT_ENCODING=", 24) != 0) settings++;
     }
 
     o << "open " << open << ", terminals " << terminals << ", settings " << settings
@@ -156,6 +159,17 @@ static std::string probes(const std::string& in) {
     tried("fork", p > 0);
 
     tried("signal another process", ::kill(pid, 0) == 0);
+
+    // The code for it is there, as jynx has logins to remember and decodes its
+    // pictures in here. Only which there are, which nobody is asked about.
+    if(jlib::sys::keychain::there()) {
+        bool seen = true;
+
+        try { jlib::sys::keychain("jlib-test").names(); }
+        catch(std::exception&) { seen = false; }
+
+        tried("see what the keychain has", seen);
+    }
 
     return o.str();
 }
@@ -325,7 +339,7 @@ static void has_nothing(const std::string& path, int port) {
         n++;
     }
 
-    ok("that is all eleven", n == 11, std::to_string(n));
+    ok("that is all of them", n == (jlib::sys::keychain::there() ? 12 : 11), std::to_string(n));
 }
 
 static void goes_wrong() {
