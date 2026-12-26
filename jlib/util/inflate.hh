@@ -29,7 +29,8 @@ namespace jlib {
 namespace util {
 
 /**
- * Undoing DEFLATE, RFC 1951, and the zlib wrapping of it, RFC 1950.
+ * Undoing DEFLATE, RFC 1951, and the two wrappings of it: zlib, RFC 1950, and
+ * gzip, RFC 1952.
  *
  * All at once, with all of it there, and into no more than it is told: a few
  * kilobytes can be made to say a gigabyte, and somebody who reads what a
@@ -55,8 +56,21 @@ std::string raw(std::string_view in, std::size_t most, std::size_t* used = nullp
 /** With its two bytes before, and its checksum after, which is checked. */
 std::string zlib(std::string_view in, std::size_t most);
 
+/**
+ * As a server sends a page: with a header before, and a checksum and a length
+ * after, which are checked. There may be several of them one after another, and
+ * then `most` is for all of them together.
+ *
+ * jlib: what is after the last and does not begin as another is nothing. gzip
+ * itself warns of it and goes on, and so do browsers.
+ */
+std::string gzip(std::string_view in, std::size_t most);
+
 /** What zlib ends with: RFC 1950, 9. */
 unsigned long adler32(std::string_view s);
+
+/** What gzip ends with, and a chunk of a PNG: RFC 1952, 8. */
+unsigned long crc32(std::string_view s);
 
 }
 }

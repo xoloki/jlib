@@ -111,7 +111,7 @@ Of forty well-known sites tried in December 2026, thirty-two could be read, four
 
 **It may not read your files.** A link from a site to `file:///etc/passwd` is not followed. One from a file of yours to another is.
 
-**It may not go on for ever.** A page stops at 16 MB, its stylesheets together at another 16 MB, forty of them and 20 seconds, and redirects at ten. A server that sends slowly but never quite stops is another matter: `--max-time N` is a limit on the whole, and there is none unless you say so. When reading, Escape ends it.
+**It may not go on for ever.** A page stops at 16 MB, counted once it is unpacked, as a site may send it with gzip and a few kilobytes can be made to say a gigabyte. Its stylesheets stop at another 16 MB together, forty of them and 20 seconds, and redirects at ten. A server that sends slowly but never quite stops is another matter: `--max-time N` is a limit on the whole, and there is none unless you say so. When reading, Escape ends it.
 
 **A picture may not take jynx over.** Decoding pictures is an old way into a browser, and an advertisement is a picture from somebody you have never heard of. jynx decodes each in a process of its own that can only compute: it has no files, no network, no terminal and no other programs, and it ends when the picture is done. What it sends back is checked for size and is only ever used as colours. Where the system has no way to confine a process like that, jynx shows no pictures, and there is no option to have them anyway.
 

@@ -20,6 +20,7 @@
 #include <jlib/util/inflate.hh>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -179,7 +180,8 @@ const std::uint16_t DISTANCES[30] = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 6
 const std::uint8_t MORE_DISTANCE[30] = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
                                          13, 13 };
 
-void block(bits& in, const code& symbols, const code& distances, std::string& out, std::size_t most) {
+/** @param first where this begins in what there is, which no copy may be from before */
+void block(bits& in, const code& symbols, const code& distances, std::string& out, std::size_t first, std::size_t most) {
     for(;;) {
         const unsigned int s = symbols.read(in);
 
@@ -199,7 +201,7 @@ void block(bits& in, const code& symbols, const code& distances, std::string& ou
 
         const std::size_t back = DISTANCES[d] + in.take(MORE_DISTANCE[d]);
 
-        if(back > out.size()) throw error("a copy of what is before the beginning");
+        if(back > out.size() - first) throw error("a copy of what is before the beginning");
         if(length > most - out.size()) throw error("there is more of it than there may be");
 
         // One at a time where it is of itself, which is how a run is written.
@@ -208,15 +210,20 @@ void block(bits& in, const code& symbols, const code& distances, std::string& ou
     }
 }
 
-}
-
-std::string raw(std::string_view s, std::size_t most, std::size_t* used) {
-    bits in(s);
+/** As much room as there can be need of, which is 258 for two bits, so that it does not grow by being copied. */
+std::string room(std::string_view in, std::size_t most) {
     std::string out;
 
-    // As much as there can be, which is 258 for two bits, so that it does not
-    // grow by being copied. What is not used of it is not there.
-    out.reserve(std::min(most, s.size() * 1032));
+    // What is not used of it is not there.
+    out.reserve(std::min(most, in.size() * 1032));
+
+    return out;
+}
+
+/** One after what there is already, and `most` is for that as well. @return how much of the input it was */
+std::size_t append(std::string_view s, std::string& out, std::size_t most) {
+    const std::size_t first = out.size();
+    bits in(s);
 
     for(bool last = false; !last; ) {
         last = in.take(1);
@@ -250,7 +257,7 @@ std::string raw(std::string_view s, std::size_t most, std::size_t* used) {
 
             static const code SYMBOLS(FIXED.data(), 288, false), HOW_FAR(FIXED.data() + 288, 32, false);
 
-            block(in, SYMBOLS, HOW_FAR, out, most);
+            block(in, SYMBOLS, HOW_FAR, out, first, most);
             break;
         }
 
@@ -262,11 +269,11 @@ std::string raw(std::string_view s, std::size_t most, std::size_t* used) {
 
             if(symbols > 286 || distances > 30) throw error("more codes than there are");
 
-            std::uint8_t lengths[286 + 30] = {}, first[19] = {};
+            std::uint8_t lengths[286 + 30] = {}, of_lengths[19] = {};
 
-            for(std::size_t i = 0; i < n; i++) first[ORDER[i]] = std::uint8_t(in.take(3));
+            for(std::size_t i = 0; i < n; i++) of_lengths[ORDER[i]] = std::uint8_t(in.take(3));
 
-            const code how(first, 19, false);
+            const code how(of_lengths, 19, false);
 
             for(std::size_t i = 0; i < symbols + distances; ) {
                 const unsigned int c = how.read(in);
@@ -288,7 +295,7 @@ std::string raw(std::string_view s, std::size_t most, std::size_t* used) {
             // One code alone, or none, is let be: 3.2.7 has it for distances.
             block(in, code(lengths, symbols, std::count(lengths, lengths + symbols, 0) + 1 >= long(symbols)),
                   code(lengths + symbols, distances,
-                       std::count(lengths + symbols, lengths + symbols + distances, 0) + 1 >= long(distances)), out, most);
+                       std::count(lengths + symbols, lengths + symbols + distances, 0) + 1 >= long(distances)), out, first, most);
             break;
         }
 
@@ -297,7 +304,14 @@ std::string raw(std::string_view s, std::size_t most, std::size_t* used) {
         }
     }
 
-    const std::size_t end = in.align();
+    return in.align();
+}
+
+}
+
+std::string raw(std::string_view s, std::size_t most, std::size_t* used) {
+    std::string out = room(s, most);
+    const std::size_t end = append(s, out, most);
 
     if(used) *used = end;
 
@@ -340,6 +354,99 @@ std::string zlib(std::string_view in, std::size_t most) {
     for(std::size_t i = 0; i < 4; i++) sum = sum << 8 | (unsigned char)in[2 + used + i];
 
     if(sum != adler32(out)) throw error("its checksum is of something else");
+
+    return out;
+}
+
+unsigned long crc32(std::string_view s) {
+    static const std::array<std::uint32_t, 256> TABLE = [] {
+        std::array<std::uint32_t, 256> t;
+
+        for(std::uint32_t n = 0; n < 256; n++) {
+            std::uint32_t c = n;
+            for(int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ c >> 1 : c >> 1;
+            t[n] = c;
+        }
+
+        return t;
+    }();
+
+    std::uint32_t c = 0xFFFFFFFF;
+    for(const char x : s) c = TABLE[(c ^ (unsigned char)x) & 0xFF] ^ c >> 8;
+
+    return std::uint32_t(~c);
+}
+
+namespace {
+
+/** What there is before it: RFC 1952, 2.3. @return how long that is */
+std::size_t gzip_header(std::string_view in) {
+    const auto byte = [&in](std::size_t i) { return (unsigned int)(unsigned char)in[i]; };
+    const auto need = [&in](std::size_t n) { if(in.size() < n) throw error("it ends too soon"); };
+
+    // What it is before how much, as something short may be something else.
+    need(2);
+    if(in.substr(0, 2) != "\x1f\x8b") throw error("not gzip");
+
+    need(10);
+    if(byte(2) != 8) throw error("not gzip");
+
+    const unsigned int flags = byte(3);
+    std::size_t at = 10;
+
+    if(flags & 0xE0) throw error("something in its header that nobody has said the meaning of");
+
+    if(flags & 4) {
+        need(at + 2);
+        at += 2 + (byte(at) | byte(at + 1) << 8);
+        need(at);
+    }
+
+    // What it was called, and what somebody had to say of it.
+    for(const unsigned int flag : { 8u, 16u })
+        if(flags & flag) {
+            const std::size_t end = in.find('\0', at);
+
+            if(end == std::string_view::npos) throw error("it ends too soon");
+            at = end + 1;
+        }
+
+    if(flags & 2) {
+        need(at + 2);
+        if((byte(at) | byte(at + 1) << 8) != (crc32(in.substr(0, at)) & 0xFFFF)) throw error("its checksum is of something else");
+        at += 2;
+    }
+
+    return at;
+}
+
+}
+
+std::string gzip(std::string_view in, std::size_t most) {
+    std::string out = room(in, most);
+
+    do {
+        in.remove_prefix(gzip_header(in));
+
+        const std::size_t first = out.size();
+
+        in.remove_prefix(append(in, out, most));
+
+        if(in.size() < 8) throw error("it ends too soon");
+
+        const auto four = [&in](std::size_t at) {
+            unsigned long v = 0;
+            for(std::size_t i = 4; i-- > 0; ) v = v << 8 | (unsigned char)in[at + i];
+            return v;
+        };
+
+        const std::string_view made = std::string_view(out).substr(first);
+
+        if(four(0) != crc32(made)) throw error("its checksum is of something else");
+        if(four(4) != (made.size() & 0xFFFFFFFF)) throw error("a length that is not what it says");
+
+        in.remove_prefix(8);
+    } while(in.substr(0, 2) == "\x1f\x8b");
 
     return out;
 }

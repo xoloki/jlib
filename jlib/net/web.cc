@@ -320,6 +320,7 @@ private:
 
         o.timeout = m_o.timeout;
         o.max_body = most;
+        o.gzip = m_o.gzip;
         o.user_agent = m_o.user_agent;
         o.url_proxy = false;
         o.cut = m_cut;
@@ -940,6 +941,7 @@ file picture(const std::string& url, const page& from, const options& o) {
     // somebody has asked for this one, and was told whose it is.
     options mine = o;
     mine.own_styles = false;
+    mine.gzip = false;
 
     session s(mine, cut);
 

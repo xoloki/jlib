@@ -30,6 +30,7 @@
 
 #include "certificate.hh"
 #include "httpserver.hh"
+#include "packed.hh"
 
 #include <jlib/net/http.hh>
 #include <jlib/net/net.hh>
@@ -40,6 +41,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -231,6 +233,78 @@ static void bodies_of_every_shape() {
 
         ok("and a body larger than the cap is refused rather than allocated", capped);
     }
+}
+
+static void a_body_that_is_packed() {
+    std::cout << "\na body that is packed:\n";
+
+    httpserver::server s([](const httpserver::request& r) {
+        const auto has = [&r](const char* what) { return r.head.find(what) != std::string::npos; };
+        const std::string in = has("Accept-Encoding: gzip\r\n") ? "gzip" : has("Accept-Encoding: identity\r\n") ? "identity" : "own";
+
+        if(has(" /two ")) return httpserver::reply(200, "OK", tests::packed("two"), "Content-Encoding: X-GZip \r\n");
+        if(has(" /as-it-is ")) return httpserver::reply(200, "OK", in);
+        if(has(" /much ")) return httpserver::reply(200, "OK", tests::a_great_deal(), "Content-Encoding: gzip\r\n");
+        if(has(" /not ")) return httpserver::reply(200, "OK", "not that", "Content-Encoding: gzip\r\n");
+        if(has(" /other ")) return httpserver::reply(200, "OK", "???", "Content-Encoding: br\r\n");
+        if(has(" /none ")) return std::string("HTTP/1.1 304 No\r\nContent-Encoding: br\r\n\r\n");
+
+        return httpserver::reply(200, "OK", tests::packed("asked for " + in), "Content-Encoding: gzip\r\n");
+    });
+
+    http::options o;
+    o.gzip = true;
+
+    // By itself, and on a connection that is kept.
+    http::connection c(URL(s.url("/")), o);
+
+    const std::function<http::Response(const std::string&, const http::fields&)> ways[] = {
+        [&](const std::string& path, const http::fields& f) { return http::get(URL(s.url(path)), f, o); },
+        [&](const std::string& path, const http::fields& f) { return c.request("GET", URL(s.url(path)), f); }
+    };
+
+    for(const auto& get : ways) {
+        const auto why = [&get](const std::string& path) {
+            try { get(path, http::fields()); }
+            catch(http::error& e) { return std::string(e.what()); }
+            return std::string();
+        };
+
+        const http::Response r = get("/one", http::fields());
+
+        ok("is asked for, and is as it was before", r.body() == "asked for gzip" && r.fields().get("Content-Encoding") == "gzip", r.body());
+        ok("  by its other name as well, or not at all", get("/two", http::fields()).body() == "two" && get("/as-it-is", http::fields()).body() == "gzip");
+        ok("  and where there is no body there is nothing to undo", get("/none", http::fields()).status() == 304);
+
+        ok("  what is not what it says is an error, or what nobody asked for", why("/not").find("not gzip") != std::string::npos &&
+           why("/other").find("\"br\"") != std::string::npos, why("/not") + ", " + why("/other"));
+
+        http::fields own;
+        own.add("Accept-Encoding", "gzip, br");
+        ok("  whoever asks for it undoes it", get("/three", own).body() == tests::packed("asked for own"));
+    }
+
+    // 133 bytes, and what comes of them: that is what `max_body` is for as well.
+    const auto of_much = [&s](std::size_t most, bool kept) {
+        http::options m;
+        m.gzip = true;
+        m.max_body = most;
+
+        try {
+            http::connection one(URL(s.url("/")), m);
+            return (kept ? one.request("GET", URL(s.url("/much"))) : http::get(URL(s.url("/much")), http::fields(), m)).body().size();
+        }
+        catch(http::error&) { return std::size_t(0); }
+    };
+    ok("a hundred thousand out of 133 are no more than there may be", of_much(99999, false) == 0 && of_much(99999, true) == 0 &&
+       of_much(100000, false) == 100000 && of_much(100000, true) == 100000);
+
+    // Which is how all but one of the callers have it.
+    ok("and it is not asked for unless somebody says so", http::get(URL(s.url("/one"))).body() == tests::packed("asked for identity"));
+
+    std::string all;
+    c.request("GET", URL(s.url("/four")), http::fields(), "", [&all](std::string_view p) { all += p; return true; });
+    ok("nor for somebody who has it as it comes", all == tests::packed("asked for identity"));
 }
 
 static void posting_a_form() {
@@ -717,6 +791,7 @@ int main() {
     a_request_and_a_response();
     a_non_2xx_is_not_an_exception();
     bodies_of_every_shape();
+    a_body_that_is_packed();
     posting_a_form();
     what_it_refuses_to_send();
     redirects_are_off_and_stay_off();
