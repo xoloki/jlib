@@ -410,11 +410,13 @@ Commitment::Commitment(const Scalar& value)
 }
 
 Commitment::Commitment(const Scalar& value, const Scalar& blind)
-    : m_value(value),
-      m_blind(blind)
+    : Point(value * G() + blind * H())
 {
-    Point p = value * G() + blind * H();
-    static_cast<Point&>(*this) = p;
+}
+
+Commitment::Commitment(const Point& p)
+    : Point(p)
+{
 }
 
 }

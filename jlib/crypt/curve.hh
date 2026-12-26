@@ -249,9 +249,8 @@ public:
     // value is a deliberate act that consumes randomness, not a conversion.
     explicit Commitment(const Scalar& value);
     Commitment(const Scalar& value, const Scalar& blind);
-    
-    const Scalar& value() const;
-    const Scalar& blind() const;
+    // A commitment somebody else made, from its point.
+    explicit Commitment(const Point& p);
 
     /**
      * The two generators, created on first use.
@@ -266,11 +265,12 @@ public:
      */
     static const BasePoint& G();
     static const Point& H();
-
-protected:
-    Scalar m_value;
-    Scalar m_blind;
 };
+
+// A commitment is what gets handed to a verifier, inside a proof or beside
+// one, so it must hold nothing but its point.  The value and the blinding
+// factor are the opening, and they stay with whoever chose them.
+static_assert(sizeof(Commitment) == sizeof(Point), "a Commitment holds only its point");
     
 template<int N>
 Hash<N>::Hash() {

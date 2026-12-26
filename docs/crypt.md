@@ -61,6 +61,8 @@ Commitment(value, blind);   // value*G + blind*H
 
 A Pedersen commitment, with the homomorphism that the proofs are built on: `Com(v1,b1) + Com(v2,b2) == Com(v1+v2, b1+b2)`.
 
+A `Commitment` holds its point and nothing else. The value and blinding factor are the opening, which the caller keeps: a commitment goes to verifiers, and one that carried its opening would take the secret with it. `Commitment(point)` makes one from a point somebody sent.
+
 Binding rests entirely on **nobody knowing `log_G(H)`**. A party who knows it can open one commitment to any value at all. So `H` cannot be `h*G` for any `h` a prover could derive, which rules out the obvious construction of hashing to a scalar and multiplying:
 
 ```cpp
@@ -93,6 +95,16 @@ With no `message` these are proofs of knowledge, **not signatures** — they att
 
 Jens Groth and Markulf Kohlweiss, *One-out-of-Many Proofs: Or How to Leak a Secret and Spend a Coin*, EUROCRYPT 2015. `BinaryProof` is Fig. 1 (§2.3) and `ZeroProof` is Fig. 2 (§3), and the code is written so that it reads as those figures do — each equation cited at the site that implements it, so a reader can check it against the paper rather than against its author. Two differences in notation, noted at the top of `groth.hh`: the paper is multiplicative where `curve::Point` is additive, and the paper indexes `j` from 1 and `k` from 0 where the code runs both from 0, so **the code's `j` is the paper's `k`**.
 
+```cpp
+BinaryProof prove(const Scalar& m, const Scalar& r);
+bool        verify(const BinaryProof& proof, const Commitment& C);
+
+ZeroProof prove(const std::vector<Commitment>& C, std::size_t l, const Scalar& r);
+bool      verify(const ZeroProof& proof, const std::vector<Commitment>& C);
+```
+
+As with `schnorr`, `verify` takes the statement, and no proof carries it: the caller's `C` is what goes into the challenge and the equations.
+
 Checked against the paper, equation by equation: `f_j = l_j x + a_j`, `z_a = r_j x + s_j`, `z_b = r_j(x - f_j) + t_j`, `z_d = r x^n - sum rho_k x^k`, the two bit equations, and the product equation all match. So does the padding, which is the paper's own step, and so does the acceptance condition that is **not** an equation: *"Accept if and only if `c_l1, …, c_dn−1 ∈ C_ck`, `f_1, …, z_d ∈ Z_q`"* — every group element really a group element and every scalar really a scalar, before any equation is evaluated. That is `index_bits()` for the vector lengths and `from_bytes` for the elements.
 
 `ZeroProof` shows that **one of** a list of commitments opens to zero, without saying which. The secret index is proven a bit at a time, which is where the shape comes from:
@@ -102,14 +114,14 @@ flowchart TB
     P1["prover commits to each bit of the secret index: C_l, C_a, C_b, C_d"]
     X["challenge x = H(n, C, C_l, C_a, C_b, C_d) -- every commitment, none left out"]
     P2["prover responds: f, z_a, z_b, z_d"]
-    V1["verifier checks the shape: seven vectors of n, and C of exactly 2^n"]
+    V1["verifier checks the shape: seven vectors of n, and a list of its own that pads to 2^n"]
     V2["verifier checks n bit proofs, then one product equation"]
     P1 --> X --> P2 --> V1 --> V2
 ```
 
-Eight vectors, seven of them length `n` and one of length exactly `2^n`. Those lengths are **part of the proof**, which means they arrive from whoever is trying to convince us and are exactly as untrusted as the contents. `verify` establishes the shape before indexing anything, and returns `false` for a malformed proof as readily as for a false one — a verifier has nothing to say about the difference, and distinguishing them would hand the prover a way to pick which failure the caller sees.
+Seven vectors, each of length `n`. Those lengths are **part of the proof**, which means they arrive from whoever is trying to convince us and are exactly as untrusted as the contents. `verify` establishes the shape before indexing anything, and returns `false` for a malformed proof as readily as for a false one — a verifier has nothing to say about the difference, and distinguishing them would hand the prover a way to pick which failure the caller sees.
 
-`prove` pads the list up to `2^n` by repeating the last commitment, so the proof's own `C` may be longer than the one handed in. The padding is public and the real index is never among it. `ceil(log2(size))` is computed with integer arithmetic, because `std::log2` of a large power of two can land a hair either side of the integer and `std::ceil` then gives two different answers — here, two different proof sizes.
+`prove` and `verify` both pad the list up to `2^n` by repeating the last commitment, so a proof for `[a, b, c]` is also one for `[a, b, c, c]`, which claims nothing different. The padding is public and the real index is never among it. `ceil(log2(size))` is computed with integer arithmetic, because `std::log2` of a large power of two can land a hair either side of the integer and `std::ceil` then gives two different answers — here, two different proof sizes.
 
 ## The challenge is written once
 
