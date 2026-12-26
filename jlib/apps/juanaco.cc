@@ -249,7 +249,10 @@ void absorb(const event& e, state& s, transcript& t) {
  */
 bool can_run_its_own(const options& o, const state& s) {
     // Where there is no sandbox to be had it is asked about in any case.
-    return o.yes && s.build && !o.build.empty() &&
+    if(*o.leave == jlib::apps::rules::leave::automatic && o.commands && o.box.on &&
+       jlib::apps::sandbox::missing().empty()) return true;
+
+    return *o.leave != jlib::apps::rules::leave::ask && s.build && !o.build.empty() &&
            (!o.box.on || jlib::apps::sandbox::missing().empty()) &&
            gate_of(o).judge(jlib::apps::rules::act::run, o.build).says ==
                jlib::apps::rules::answer::allow;
@@ -295,6 +298,9 @@ void usage(std::ostream& o, const char* me) {
       << "  --rounds N      tool-call rounds a prompt may use, or none, which\n"
       << "                  is the default\n"
       << "  --attempts N    build attempts a prompt may use (default 3)\n"
+      << "  --auto          that, and builds and commands that write, where\n"
+      << "                  a sandbox holds them to the project; Shift-Tab\n"
+      << "                  goes between the three\n"
       << "  --yes           write without asking, except where a rule says\n"
       << "                  to; --ask asks. Rules are in the config: see\n"
       << "                  docs/juanaco.md\n"
@@ -331,7 +337,7 @@ void usage(std::ostream& o, const char* me) {
       << "  Lines under `[DIR]` apply when --root is in DIR, the most\n"
       << "  specific last. Options on the command line win.\n"
       << "\n"
-      << "  Enter sends, Ctrl-J adds a line, Ctrl-U clears the prompt,\n"
+      << "  Enter sends, Shift-Enter adds a line, Ctrl-U clears the prompt,\n"
       << "  Up and Down bring back what was sent, Ctrl-B and Ctrl-F or\n"
       << "  the Page keys read back and forward,\n"
       << "  Escape stops a reply, Ctrl-C or /quit leaves.\n";
@@ -358,6 +364,7 @@ int main(int argc, char** argv) {
     // flag that cannot undo the file is not overriding it.
     static const char* const SWITCHES[][3] = {
         { "--yes", "yes", "on" },       { "--ask", "yes", "off" },
+        { "--auto", "yes", "auto" },
         { "--stream", "stream", "on" }, { "--no-stream", "stream", "off" },
         { "--loop", "loop", "on" },     { "--no-loop", "loop", "off" },
         { "--color", "color", "on" },   { "--no-color", "color", "off" },
@@ -450,6 +457,8 @@ int main(int argc, char** argv) {
 
     const config cf = read_config(config_path(), o.root, bad);
 
+    s.leave = o.leave;
+
     if(!bad.empty()) {
         std::cerr << argv[0] << ": " << bad << "\n";
 
@@ -473,6 +482,7 @@ int main(int argc, char** argv) {
             }
 
             s.session = store->load(o.resume_id);
+            s.resumed = true;
         }
         catch(std::exception& e) {
             std::cerr << argv[0] << ": --resume: " << e.what() << "\n";
@@ -606,9 +616,8 @@ int main(int argc, char** argv) {
         t.add(kind::note, "with a key from " + words(o.key_command)[0] +
                           ", sent with every request");
 
-    if(!o.yes)
-        t.add(kind::note, "every write is asked about first; --yes skips the "
-                          "asking");
+    if(*o.leave == jlib::apps::rules::leave::ask)
+        t.add(kind::note, "every write is asked about first; Shift-Tab changes that");
 
     // Only when it is not as one would expect; /rules has it either way.
     if((!o.build.empty() || o.commands) && (!o.box.on || !jlib::apps::sandbox::missing().empty()))
@@ -818,6 +827,46 @@ int main(int argc, char** argv) {
 
         if(c == ui::NONE) continue;
 
+        // **How much is done without asking** (#570), and at once: the worker
+        // has the same one, and looks at it before each question. One that is
+        // up already is still to be answered.
+        if(c == ui::BACK_TAB) {
+            using jlib::apps::rules::leave;
+
+            const leave next = *o.leave == leave::ask ? leave::edits
+                             : *o.leave == leave::edits ? leave::automatic : leave::ask;
+
+            *o.leave = next;
+
+            // By hand is an answer to whether it may write code and run it.
+            if(next == leave::automatic) {
+                s.unattended = true;
+
+                if(!o.box.on || !jlib::apps::sandbox::missing().empty())
+                    t.add(kind::note, "auto is for edits here: with no sandbox, commands are asked about all the same");
+            }
+
+            sc.draw(t, s, prompt, caret);
+
+            continue;
+        }
+
+        // **All of a paste goes into the prompt, and none of it is a key**
+        // (#569): its line breaks were taken for Enter, and a `y` in one would
+        // have been the answer to a question. While there is one it goes into
+        // the prompt that is waiting behind it.
+        if(c == ui::PASTE) {
+            prompt.insert(caret, sc.pasted());
+            caret += sc.pasted().size();
+            deleting = false;
+
+            if(s.question.empty()) sc.follow();
+
+            sc.draw(t, s, prompt, caret);
+
+            continue;
+        }
+
         // Deleting twice running is one deletion to Ctrl-Y, and any other key
         // comes between.
         const bool again = deleting;
@@ -891,7 +940,7 @@ int main(int argc, char** argv) {
                     s.unattended = true;
 
                     if(said == jcode::consent::no) {
-                        o.yes = false;
+                        *o.leave = jlib::apps::rules::leave::ask;
 
                         t.add(kind::note, "every write is asked about first, then");
                     }
@@ -979,8 +1028,10 @@ int main(int argc, char** argv) {
                 if(!s.unattended && !o.unattended && can_run_its_own(o, s)) {
                     s.held = text;
                     s.lasting = false;
-                    s.question = "with --yes and the build on, a model can write code and run it "
-                                 "without asking you. Go on?";
+                    s.question = *o.leave == jlib::apps::rules::leave::automatic
+                        ? "with auto a model can write code and run it, in the sandbox, without asking you. Go on?"
+                        : "with --yes and the build on, a model can write code and run it "
+                          "without asking you. Go on?";
 
                     ui::flush();
                 }
@@ -992,9 +1043,9 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        // Ctrl-J: a newline in the prompt rather than a submission. Enter is
+        // Shift-Enter, or Ctrl-J: a newline in the prompt rather than a submission. Enter is
         // taken, and a coding request is a paragraph.
-        if(c == 10) {
+        if(c == 10 || c == ui::NEW_LINE) {
             prompt.insert(caret, 1, '\n');
             caret++;
             sc.draw(t, s, prompt, caret);

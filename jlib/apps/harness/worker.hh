@@ -149,6 +149,7 @@ struct job {
     std::string build;      ///< empty when /mode build is off, or none given
     sandbox::settings box;  ///< where it runs (#520)
     bool commands = true;   ///< whether the model may run commands (#543)
+    bool resumed = false;   ///< whether the session was opened again (#573)
 
     std::string instructions;       ///< see options::instructions
     bool instructions_named = false;

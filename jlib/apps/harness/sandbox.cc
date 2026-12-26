@@ -548,7 +548,25 @@ profile profile_for(const std::string& root, const manner& how, const std::strin
     for(const std::string& dir : rules::own_directories())
         line("(deny file-read* file-write* (subpath " + name(dir) + "))");
 
-    line("(deny file-write* (subpath " + name(root + "/.git") + "))");
+    if(!how.commits || how.reads_only) line("(deny file-write* (subpath " + name(root + "/.git") + "))");
+    else {
+        std::vector<std::string> kept = repository(root);
+
+        for(const std::string& g : kept) line("(allow file-write* (subpath " + name(g) + "))");
+
+        kept.push_back(root + "/.git");
+
+        for(const std::string& g : kept) {
+            // Of a submodule and of a work tree as well.
+            const std::string in = rules::close_path(g).regex;
+            const std::string dir = in.substr(0, in.size() - std::string("(/.*)?$").size());
+
+            line("(deny file-write* (regex " + name(dir + "/((modules|worktrees)/.+/)?(hooks|config|config\\.worktree|"
+                 "commondir|gitdir|remotes|branches|rebase-merge|rebase-apply|sequencer)(/.*)?$") + "))");
+            // Nor taken away, for one with another config to be put there.
+            line("(deny file-write* (literal " + name(g) + "))");
+        }
+    }
 
     // Moved somewhere else it would have another name, and so would what is
     // above it.
@@ -627,16 +645,19 @@ std::string explain(const manner& how) {
         return "[This ran in a sandbox in which it can only read the project and the system's programs, and "
                "write in $TMPDIR. It has no network, and files that may hold secrets are closed. If something "
                "was \"not permitted\", that is why. What has to write in the project is to be asked for with "
-               "\"writes\": true.]";
+               "\"writes\": true, and a path outside of it is to be named in \"also_reads\".]";
 
     return std::string("[This ran in a sandbox: it can write only in the project and the temporary "
-                       "directories, but not in .git, cannot read the user's home directory or files that may "
+                       "directories, but not in .git (a git command that the user agrees to can, but for hooks, "
+                       "config and rebases), cannot read the user's home directory or files that may "
                        "hold secrets, and ") +
            (s.reach == network::none ? "has no network"
             : s.reach == network::loopback ? "can connect only to this machine"
                                            : "can use the network") +
            ". If something was \"not permitted\" or a host was not found, that is why: no change to "
-           "the code will help, so say what it needs.]";
+           "the code will help, so " +
+           (how.shares_scratch ? "name the paths that it needs in \"also_reads\" or \"also_writes\", or " : "") +
+           "say what it needs.]";
 }
 
 std::vector<std::string> describe(const settings& s) {

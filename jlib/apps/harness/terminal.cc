@@ -20,6 +20,7 @@
 #include <jlib/apps/harness/terminal.hh>
 
 #include <clocale>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +31,7 @@
 // after it gets its own identifiers rewritten.
 #include <ncurses.h>
 
+#include <dlfcn.h>
 #include <langinfo.h>
 #include <termios.h>
 #include <unistd.h>
@@ -37,7 +39,50 @@
 namespace jlib {
 namespace apps {
 
-terminal::terminal(bool mouse, bool clicks) : m_mouse(mouse), m_clicks(clicks) {
+namespace {
+
+// How a terminal says where a paste begins and ends, once it was asked to. Past
+// KEY_MAX, as WHEEL is.
+const int PASTE_BEGINS = 0x1006, PASTE_ENDS = 0x1007;
+
+// Enter with a key held, from a terminal that says so.
+const int HELD_ENTER = 0x1008;
+
+/**
+ * Whether Shift is held, where that cannot be read (#571): Apple's Terminal
+ * sends the same for Enter with it and without. macOS tells any program which
+ * keys are, so it is asked when an Enter comes.
+ *
+ * Looked up when it is first wanted, which most who run this never do, and not
+ * linked: it is a large library for one question. Nowhere but in that terminal,
+ * and not over ssh, where the keyboard is another machine's.
+ */
+bool shift_held() {
+#if defined(__APPLE__)
+    typedef std::uint64_t (*flags_state)(std::int32_t);
+
+    static const flags_state ask = []() -> flags_state {
+        const char* const program = std::getenv("TERM_PROGRAM");
+
+        if(!program || std::strcmp(program, "Apple_Terminal") != 0 || std::getenv("SSH_CONNECTION")) return 0;
+
+        void* const lib = ::dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+
+        return lib ? reinterpret_cast<flags_state>(::dlsym(lib, "CGEventSourceFlagsState")) : 0;
+    }();
+
+    // Of the session's keyboards, all of them; and kCGEventFlagMaskShift.
+    return ask && (ask(0) & 0x20000);
+#else
+    return false;
+#endif
+}
+
+}
+
+terminal::terminal(bool mouse, bool clicks, bool text)
+    : m_mouse(mouse), m_clicks(clicks), m_text(text)
+{
     // Before initscr, and not optional: without it ncurses runs in the C
     // locale and draws each *byte* as a cell, so one four-byte character
     // becomes four cells of rubbish. jalpaca found that with a model that
@@ -108,6 +153,17 @@ terminal::terminal(bool mouse, bool clicks) : m_mouse(mouse), m_clicks(clicks) {
     // version, which macOS has, knows no button for the wheel turning
     // down. 1000 is presses, which a wheel's turn is reported as, and
     // 1006 is the form of report whose numbers are written out.
+    if(m_text) {
+        define_key("\033[200~", PASTE_BEGINS);
+        define_key("\033[201~", PASTE_ENDS);
+
+        // Shift-Enter in two spellings, and Option-Enter.
+        for(const char* k : { "\033[13;2u", "\033[27;2;13~", "\033\r" }) define_key(k, HELD_ENTER);
+
+        putp("\033[?2004h");
+        fflush(stdout);
+    }
+
     if(m_mouse) {
         define_key("\033[<", WHEEL);
         putp("\033[?1000h\033[?1006h");
@@ -115,7 +171,39 @@ terminal::terminal(bool mouse, bool clicks) : m_mouse(mouse), m_clicks(clicks) {
     }
 }
 
+void terminal::paste() {
+    m_pasted.clear();
+
+    // It comes all at once, however long it is. Longer than it could need, for
+    // a terminal that never says where it ends.
+    timeout(500);
+
+    bool after_return = false;
+
+    for(int c = getch(); c != PASTE_ENDS && c != ERR; c = getch()) {
+        const bool feed = c == '\n' && after_return;
+
+        after_return = c == '\r';
+
+        // `\r` is what a terminal makes of a line break, and `\r\n` one of two.
+        if(feed) continue;
+
+        // And with an Escape before it, which in here is no key.
+        if(c == '\r' || c == '\n' || c == HELD_ENTER) m_pasted += '\n';
+
+        // A tab moves the cursor by as much as it likes, and the prompt is
+        // drawn by counting.
+        else if(c == '\t') m_pasted += "    ";
+        else if(c >= ' ' && c < 256 && c != 0x7f) m_pasted += char(c);
+    }
+}
+
 void terminal::leave() {
+    if(m_text) {
+        putp("\033[?2004l");
+        fflush(stdout);
+    }
+
     if(m_mouse) {
         putp("\033[?1006l\033[?1000l");
         fflush(stdout);
@@ -182,8 +270,12 @@ int terminal::key(int wait) {
     case KEY_RIGHT:     return RIGHT;
     case KEY_DC:        return DELETE;
     case KEY_BACKSPACE: return BACKSPACE;
-    case KEY_ENTER:     return ENTER;
+    case KEY_ENTER:
+    case '\r':          return m_text && shift_held() ? int(NEW_LINE) : c == '\r' ? c : int(ENTER);
+    case HELD_ENTER:    return NEW_LINE;
     case KEY_BTAB:      return BACK_TAB;
+    case PASTE_BEGINS:  paste(); return PASTE;
+    case PASTE_ENDS:    return NONE;
     }
 
     return c;

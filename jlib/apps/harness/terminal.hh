@@ -20,6 +20,8 @@
 #ifndef JLIB_APPS_HARNESS_TERMINAL_HH
 #define JLIB_APPS_HARNESS_TERMINAL_HH
 
+#include <string>
+
 namespace jlib {
 namespace apps {
 
@@ -43,7 +45,9 @@ public:
         NONE = -1,   ///< none came in time
         RESIZE = 0x1010, PAGE_BACK, PAGE_ON, END, HOME, UP, DOWN, LEFT, RIGHT,
         DELETE, BACKSPACE, ENTER, BACK_TAB,
-        CLICK        ///< of the left button; see clicked_row()
+        CLICK,       ///< of the left button; see clicked_row()
+        PASTE,       ///< of any length; see pasted()
+        NEW_LINE     ///< Enter, with Shift held or Option
     };
 
     /**
@@ -61,8 +65,12 @@ public:
     /**
      * @param mouse  whether to ask for the wheel; see key()
      * @param clicks whether a click is a key as well, CLICK
+     * @param text   whether what is typed may have several lines. A paste is
+     *               then one key, PASTE, and not each of the keys that are in
+     *               it, where a line break is the same as Enter; and Enter with
+     *               Shift held is NEW_LINE
      */
-    explicit terminal(bool mouse, bool clicks = false);
+    explicit terminal(bool mouse, bool clicks = false, bool text = false);
 
     terminal(const terminal&) = delete;
     terminal& operator=(const terminal&) = delete;
@@ -101,6 +109,9 @@ public:
     int clicked_row() const { return m_click_row; }
     int clicked_column() const { return m_click_col; }
 
+    /** What the last PASTE was: text and line breaks, whatever else was in it. */
+    const std::string& pasted() const { return m_pasted; }
+
 protected:
     // Whether the locale has the characters boxes are drawn with.
     bool m_boxes = false;
@@ -109,11 +120,16 @@ private:
     /** The next key as curses has it, and the wheel; key() without the names. */
     int raw(int wait);
 
+    /** Read up to where a paste ends. */
+    void paste();
+
     // How long a key is waited for, in milliseconds; terminal.cc says why.
     static const int PULSE = 50;
 
     bool m_mouse = false;
     bool m_clicks = false;
+    bool m_text = false;
+    std::string m_pasted;
     int m_click_row = -1;
     int m_click_col = -1;
 };

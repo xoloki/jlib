@@ -318,6 +318,43 @@ void seen() {
     ok("  and with yes", g.describe().back().find("an edit is allowed (yes)") != std::string::npos);
 }
 
+/** What is done without asking, which can be changed while it is asked (#570). */
+void leaving() {
+    std::cout << "\nask, edits, auto:\n";
+
+    const rules::standing now = std::make_shared<std::atomic<rules::leave> >(rules::leave::ask);
+
+    rules::gate g;
+    g.follow(now);
+    g.name_build("make");
+    g.add(rule("ask = run git *"));
+    g.add(rule("deny = edit vendor/"));
+    g.add(rule("ask = edit b.cc"));
+
+    // Copied before it is changed, as a worker's is.
+    const rules::gate its = g;
+
+    const auto says = [&](rules::act what, const std::string& on) { return std::string(rules::spell(its.judge(what, on).says)); };
+    const auto all = [&]() {
+        return says(rules::act::edit, "a.cc") + " " + says(rules::act::run, "x; y") + " " + says(rules::act::run, "make");
+    };
+    const auto held = [&]() {
+        return says(rules::act::edit, "AGENTS.md") + " " + says(rules::act::edit, "b.cc") + " " + says(rules::act::edit, "vendor/x") + " " +
+               says(rules::act::run, "x; git push") + " " + says(rules::act::read, ".env") + " " + says(rules::act::edit, ".git/config");
+    };
+
+    const std::string HELD = "ask ask deny ask ask deny";
+
+    ok("ask", all() == "ask ask allow" && held() == HELD, all() + ", " + held());
+    *now = rules::leave::edits;
+    ok("edits", all() == "allow ask allow" && held() == HELD, all() + ", " + held());
+    ok("  and it is said", its.describe().back().find("an edit is allowed (yes), and a command is asked about") != std::string::npos);
+    *now = rules::leave::automatic;
+    ok("auto, and what is held is held", all() == "allow allow allow" && held() == HELD, all() + ", " + held());
+    ok("  and it is said", its.describe().back().find("a command is allowed (auto)") != std::string::npos);
+    ok("  a command by nothing but that", its.judge(rules::act::run, "x").why == rules::BY_LEAVE);
+}
+
 /**
  * What is closed to a program is what the gate would not let by, for every rule
  * and every path here: it is the same thing said twice (#543), and a file that
@@ -424,6 +461,7 @@ int main() {
     wrong();
     rest();
 
+    leaving();
     closing();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": "

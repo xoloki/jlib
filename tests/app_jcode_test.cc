@@ -358,7 +358,7 @@ static void applying_a_search_block() {
         how = wrote("new.cc\n" + block("", "int c;\n"));
 
         ok("  and not one that is there", read(t, "new.cc") == "int a;\n\nint b;\n" &&
-           how.find("nothing to look for") != std::string::npos, how);
+           how.find("it is there already, with 15 bytes in it") != std::string::npos, how);
 
         how = wrote("blank.cc\n" + block("\n", "int d;\n") + "\nblank.cc\n" + block("int d;\n", "int e;\n"));
 
@@ -988,6 +988,83 @@ static void until_the_build_passes() {
 
     ok("  as a user turn, not a tool result without a call",
        saw.find("That did not work") != std::string::npos, saw);
+}
+
+/** What was refused goes back to the model (#572), and through the real writer. */
+static void a_refusal_is_sent_back() {
+    std::cout << "\na refused edit is sent back:\n";
+
+    tree t;
+    t.put("a.cc", "one\ntwo\n");
+    t.put("there.txt", "old\n");
+
+    const auto block = [](const std::string& name, const std::string& look, const std::string& put) {
+        return name + "\n<<<<<<< SEARCH\n" + look + "=======\n" + put + ">>>>>>> REPLACE\n\n";
+    };
+
+    std::vector<std::string> replies, heard;
+    int builds = 0;
+
+    const auto go = [&](unsigned int most, const jcode::asker& ask) {
+        std::size_t at = 0;
+        heard.clear();
+        builds = 0;
+
+        return jcode::until_built({ { "user", "go" } }, {},
+            [&](const std::vector<ai::message>& turns, const std::string&) {
+                heard.push_back(turns.back().content);
+                oa::answer a;
+                a.content = at < replies.size() ? replies[at++] : "Nothing more.";
+                return a;
+            },
+            [&](const jcode::reply& r) { return jcode::deliver(r, t.path, [](const std::string&) {}, ask); },
+            [&]() { builds++; jcode::built b; b.passed = true; return b; }, { "a.cc" }, most);
+    };
+
+    const jcode::asker yes = [](const jcode::result&) { return jcode::consent::yes; };
+    const jcode::asker no = [](const jcode::result&) { return jcode::consent::no; };
+
+    replies = { block("a.cc", "one\n", "ONE\n") + block("there.txt", "", "new\n"), block("there.txt", "old\n", "new\n") };
+
+    jcode::attempts got = go(3, yes);
+
+    ok("one of two is, and is put right", got.why == jcode::settled::built && got.made == 2 && heard.size() == 2 &&
+       read(t, "a.cc") == "ONE\ntwo\n" && read(t, "there.txt") == "new\n", std::to_string(got.made));
+    ok("  with why, and what need not be sent", heard.size() == 2 &&
+       heard[1].find("Refused, so it is not there:\n\n- there.txt: it is there already, with 4 bytes") != std::string::npos &&
+       heard[1].find("not to be sent again:\n\n- a.cc\n") != std::string::npos, heard.back());
+    ok("  and it is built when all of it is there", builds == 1, std::to_string(builds));
+
+    replies = { block("a.cc", "two\n", "TWO\n") + block("there.txt", "none\n", "x\n"), "It is not wanted." };
+    got = go(3, yes);
+    ok("one that is given up leaves the rest, which is built", got.why == jcode::settled::built && builds == 1 &&
+       read(t, "a.cc") == "ONE\nTWO\n", jcode::spell(got.why));
+
+    replies = { block("there.txt", "none\n", "x\n"), "It is not wanted." };
+    got = go(3, yes);
+    ok("  and with no rest there is nothing", got.why == jcode::settled::nothing && builds == 0, jcode::spell(got.why));
+
+    replies = { block("there.txt", "none\n", "x\n"), block("there.txt", "none\n", "y\n"), block("there.txt", "none\n", "z\n") };
+    got = go(2, yes);
+    ok("it counts as an attempt", got.made == 2 && heard.size() == 2, std::to_string(got.made));
+
+    replies = { block("a.cc", "ONE\n", "1\n") };
+    got = go(3, no);
+    ok("a no is an answer, and is not sent back", got.made == 1 && heard.size() == 1 && got.why == jcode::settled::nothing &&
+       read(t, "a.cc") == "ONE\nTWO\n", std::to_string(got.made));
+
+    replies = { "Do it so:\n\n```\nmake check\n```\n\nand that is all.\n" };
+    got = go(3, yes);
+    ok("nor is an answer with some code in it", got.made == 1 && heard.size() == 1, std::to_string(got.made));
+
+    // Two changes to one file, which had no content to be told apart by.
+    replies = { block("a.cc", "ONE\n", "1\n"), block("a.cc", "TWO\n", "2\n") };
+    std::size_t at = 0;
+    got = jcode::until_built({ { "user", "go" } }, {},
+        [&](const std::vector<ai::message>&, const std::string&) { oa::answer a; a.content = replies[at++ % 2]; return a; },
+        [&](const jcode::reply& r) { return jcode::deliver(r, t.path, [](const std::string&) {}, yes); },
+        [&]() { jcode::built b; b.passed = read(t, "a.cc") == "1\n2\n"; b.output = "exit 1\nno"; return b; }, { "a.cc" }, 3);
+    ok("a second change to the same file is not the first again", got.why == jcode::settled::built && got.made == 2, got.detail);
 }
 
 /** The four ways it stops that are not "the build passed". */
@@ -3788,6 +3865,182 @@ static void rules_held() {
             ok("it has so long", r.find("[It was stopped after 1 seconds]") != std::string::npos, r);
             ok("  which is a number", run("true", ", \"seconds\": 0").find("error: seconds is") == 0);
 
+            // What is outside of the project, by its path (#568).
+            {
+                const std::string away = base + "/away";
+                ::system(("mkdir -p " + away + "/sub && ln -s " + away + " " + root + "/link").c_str());
+                put(away + "/x", "far\n");
+                put(away + "/.env", "hunter2\n");
+
+                char at[PATH_MAX];
+                const std::string real = ::realpath(away.c_str(), at) ? at : "";
+                const auto also = [](const std::string& how, const std::string& p) { return ", \"also_" + how + "\": [\"" + p + "\"]"; };
+
+                yes = true;
+
+                if(sandbox) {
+                    ok("one that reads elsewhere is refused", run("cat " + away + "/x").find("far") == std::string::npos && asked.empty());
+
+                    r = run("cat " + away + "/x", also("reads", away + "/x"));
+                    ok("  and one that says so is asked about, by the path", r == "exit 0\nfar\n" && asked.size() == 1 && lasting &&
+                       asked[0] == "read " + real + "/x: for `cat " + away + "/x`", asked.empty() ? r : asked[0]);
+
+                    yes = false;
+                    r = run("cat " + away + "/x", also("reads", away));
+                    ok("  no is no", r.find("error: the user was asked, and said no to reading") == 0, r);
+                    yes = true;
+
+                    run("cat link/x", also("reads", "link"));
+                    ok("  a link is where it goes", asked.size() == 1 && asked[0].find("read " + real + ": ") == 0, asked.empty() ? "" : asked[0]);
+
+                    run("true", also("reads", away + "/.env"));
+                    ok("  one that may hold a secret says so", asked.size() == 1 && asked[0].find("it may hold a secret, and is for") != std::string::npos);
+                    ok("  and has been read from then on", !may.memory->secrets.empty() && may.memory->secrets.back() == real + "/.env" && !may.memory->built);
+                    may.memory->secrets.clear();
+
+                    ok("it may not write there", run("echo x > " + away + "/y", also("reads", away)).find("exit 0") != 0 && get(away + "/y").empty());
+
+                    always = true;
+                    run("cat " + away + "/x", also("reads", away));
+                    always = false;
+                    ok("a is for the directory, and what comes after", run("ls " + away + "/sub; cat " + away + "/x").find("far") != std::string::npos &&
+                       asked.empty());
+                    ok("  asked for by name as well", run("cat " + away + "/x", also("reads", away + "/x")) == "exit 0\nfar\n" && asked.empty());
+                    may.memory->granted.clear();
+
+                    may.how.box.read.push_back(real);
+                    ok("one from the config is not asked about", run("cat " + away + "/x", also("reads", away + "/x")) == "exit 0\nfar\n" && asked.empty());
+                    may.how.box.read.clear();
+
+                    r = run("echo x > " + away + "/y", also("writes", away + "/y"));
+                    ok("one that writes there is asked about once, with where", get(away + "/y") == "x\n" && asked.size() == 1 &&
+                       asked[0].find("run echo x > " + away + "/y, and write " + real + "/y: ") == 0, asked.empty() ? r : asked[0]);
+
+                    r = run("cat " + away + "/x > in", also("reads", away) + W);
+                    ok("  and one that reads there and writes here", get("in") == "far\n" && asked.size() == 1 &&
+                       asked[0].find(", and read " + real + ": ") != std::string::npos, asked.empty() ? r : asked[0]);
+
+                    always = true;
+                    run("true", also("writes", away + "/y"));
+                    always = false;
+                    run("true", also("writes", away + "/y"));
+                    ok("  a is for that command and those paths", asked.empty());
+                    run("true", also("writes", away + "/z"));
+                    ok("    and not for it with others", asked.size() == 1, std::to_string(asked.size()));
+                    may.memory->granted.clear();
+
+                    rules::rule rule;
+                    rules::parse(rules::answer::allow, "run cat *", "here", rule);
+                    jcode::guard before = may;
+                    may.gate.add(rule);
+                    run("cat " + away + "/x", also("reads", away) + W);
+                    ok("  which a rule about the command does not allow", asked.size() == 1);
+                    may = before;
+
+                    ok("one that is not there", run("true", also("reads", away + "/none")).find("error: there is no ") == 0 && asked.empty());
+                    ok("one that is no path", run("true", also("reads", "~other/x")).find("is not a path") != std::string::npos && asked.empty());
+                    ok("one in the project is the rules'", run("cat three.txt", also("reads", "three.txt")).find("exit 0") == 0 && asked.empty());
+                    ok("  and a secret in it is not opened so", run("cat .env", also("reads", ".env")).find("hunter2") == std::string::npos && asked.empty());
+
+                    const char* const was = std::getenv("XDG_CONFIG_HOME");
+                    const std::string old = was ? was : "";
+                    ::setenv("XDG_CONFIG_HOME", real.c_str(), 1);
+                    ::system(("mkdir -p " + away + "/juanaco").c_str());
+                    put(away + "/juanaco/config", "url = x\n");
+                    ok("juanaco's own is not to be had", run("true", also("reads", away + "/juanaco/config")).find("juanaco's own") != std::string::npos && asked.empty());
+                    ok("  nor by what it is in", run("cat " + away + "/juanaco/config", also("reads", away)).find("url = x") == std::string::npos);
+                    if(was) ::setenv("XDG_CONFIG_HOME", old.c_str(), 1); else ::unsetenv("XDG_CONFIG_HOME");
+                }
+                else {
+                    run("cat " + away + "/x", also("reads", away));
+                    ok("with no sandbox it is the command that is asked about", asked.size() == 1 && asked[0].find("run cat ") == 0);
+                }
+
+                may.memory->granted.clear();
+                may.memory->secrets.clear();
+            }
+
+            // Leave for all that the sandbox holds (#570).
+            {
+                const rules::standing now = std::make_shared<std::atomic<rules::leave> >(rules::leave::automatic);
+                const jcode::guard was = may;
+
+                may.gate = rules::gate();
+                may.gate.follow(now);
+                yes = true;
+
+                if(sandbox) {
+                    *now = rules::leave::ask;
+                    ::system(("cd " + root + " && mv .git ../git.away && git init -q .").c_str());
+                    r = run("git add three.txt && git diff --cached --name-only", W);
+                    ok("a git command that was agreed to can stage", r == "exit 0\nthree.txt\n" && asked.size() == 1, r);
+                    ok("  and not leave a hook", run("git add three.txt; echo x > .git/hooks/pre-commit", W).find("exit 0") != 0);
+                    ok("  nor can one that is not about it", run("echo x > .git/index", W).find("exit 0") != 0);
+                    ::system(("cd " + root + " && rm -rf .git && mv ../git.away .git").c_str());
+                    *now = rules::leave::automatic;
+                }
+
+                r = run("echo a > auto", W);
+                ok(sandbox ? "with auto one that writes is not asked about" : "auto is nothing where there is no sandbox",
+                   get("auto") == "a\n" && asked.size() == each, r);
+
+                if(sandbox) {
+                    run("true", W + ", \"also_reads\": [\"" + base + "\"]");
+                    ok("  but one that goes outside is", asked.size() == 1 && asked[0].find("it goes outside of the project") != std::string::npos);
+
+                    run("echo x > .git/hooks/pre-commit; echo x > AGENTS.md", W);
+                    ok("  and what is closed is", get(".git/hooks/pre-commit").empty() && get("AGENTS.md").empty());
+
+                    for(const char* const c : { "git commit -m 'a'", "git -C . commit -m a", "ls | xargs git add", "git -c a.b=c stash", "(git tag v1)",
+                                                "git push", "git reset --hard", "git switch -f x", "git switch --discard-changes x", "git switch -C x",
+                                                "git checkout three.txt", "git checkout -- .", "git checkout x", "git checkout -B x", "git branch -D x",
+                                                "git branch -f x y", "git add -f x", "git restore x", "git clean -fd", "git stash", "git rm x",
+                                                "git switch x; rm -rf .git/objects", "git switch x && make", "git add x > .git/HEAD", "git add $(x)",
+                                                "git -c core.fsmonitor=./x add y", "git add x; git -c core.fsmonitor=./x status" }) {
+                        run(c, W);
+                        ok(std::string("  and one that has git change something: ") + c, asked.size() == 1 &&
+                           asked[0].find("it has git change something") != std::string::npos);
+                    }
+
+                    // Joey's first try of it was the first of these.
+                    for(const char* const c : { "touch p && rm p && echo removed; git status --short", "git --no-pager log -3 | head", "git diff",
+                                                "git branch", "git branch --show-current", "git stash list", "git -C . show HEAD", "git remote -v",
+                                                "cat .gitignore; ./git-x; echo legit git.txt" }) {
+                        run(c, W);
+                        ok(std::string("  and not: ") + c, asked.empty());
+                    }
+
+                    // And the second was `git switch`. In one of its own, to be done.
+                    ::system(("cd " + root + " && mv .git ../git.away && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null && git init -q . && "
+                              "git -c user.name=a -c user.email=a commit -q --allow-empty -m a").c_str());
+                    for(const char* const c : { "git add three.txt", "git switch -c one", "git checkout -b two 2>&1 | tail -1", "git switch one > /dev/null && git status --short",
+                                                "git branch three; git log --oneline", "git add -A && echo done" }) {
+                        r = run(c, W);
+                        ok(std::string("  and one that loses nothing is done and not asked about: ") + c, asked.empty() && r.find("exit 0") == 0, r);
+                    }
+                    r = run("git rev-parse --abbrev-ref HEAD; git branch");
+                    ok("  which it was", r.find("one\n") != std::string::npos && r.find("three") != std::string::npos && r.find("two") != std::string::npos, r);
+                    ::system(("cd " + root + " && rm -rf .git && mv ../git.away .git").c_str());
+
+                    may.memory->secrets.push_back(".env");
+                    may.memory->built = false;
+                    run("true", W);
+                    ok("  and one after a secret", asked.size() == 1 && asked[0].find(".env was read") != std::string::npos);
+                    may.memory->secrets.clear();
+                }
+
+                may.how.box.on = false;
+                run("echo b > auto", W);
+                ok("  nor where it is turned off", asked.size() == 1);
+                may.how.box.on = true;
+
+                *now = rules::leave::ask;
+                run("echo c > auto", W);
+                ok("  and it counts from when it is changed", asked.size() == 1);
+
+                may = was;
+            }
+
             jcode::guard kept = may;
 
             for(const auto& [says, text] : std::vector<std::pair<rules::answer, std::string> >{
@@ -4514,6 +4767,7 @@ int main() {
     a_file_given_twice_is_written_once();
     a_tool_call_in_the_reply();
     until_the_build_passes();
+    a_refusal_is_sent_back();
     the_attempts_know_why_they_stopped();
     the_tools_and_their_root();
     rules_held();

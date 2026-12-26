@@ -674,6 +674,30 @@ bool flag_asked(const std::string& json, const std::string& key) {
     catch(std::exception&) { return false; }
 }
 
+/** The names a call gave under `key`: a list, or one by itself. */
+std::vector<std::string> names_asked(const std::string& json, const std::string& key) {
+    std::vector<std::string> out;
+
+    try {
+        util::json::object::ptr o = util::json::object::create(json);
+
+        if(!o->get(key).present()) return out;
+
+        if(o->kind(key) != util::json::object::type_array) {
+            out.push_back(o->get(key).str_or(std::string()));
+
+            return out;
+        }
+
+        util::json::object::arrayptr all = o->arr(key);
+
+        for(std::size_t i = 0; i < all->size(); i++) out.push_back(all->get(i).str_or(std::string()));
+    }
+    catch(std::exception&) {}
+
+    return out;
+}
+
 /** How much of `s` to keep for at most `n` bytes without cutting through a
  *  character, which would not be UTF-8 and so not be JSON either. */
 std::size_t whole_characters(const std::string& s, std::size_t n) {
@@ -939,6 +963,9 @@ attempts until_built(std::vector<ai::message> turns,
     // calls them.
     std::vector<std::pair<std::string, std::string> > before;
 
+    // Whether any attempt has put something there, which is then to be built.
+    bool wrote = false;
+
     while(out.made < max_attempts) {
         out.made++;
 
@@ -967,9 +994,15 @@ attempts until_built(std::vector<ai::message> turns,
 
         std::vector<std::pair<std::string, std::string> > now;
 
-        for(std::size_t i = 0; i < parsed.edits.size(); i++)
-            now.push_back(std::make_pair(parsed.edits[i].name,
-                                         parsed.edits[i].content));
+        for(const edit& e : parsed.edits) {
+            std::string all = e.content;
+
+            // Which has none of its own, so that any two changes to a file
+            // were the same one.
+            for(const hunk& h : e.hunks) all += h.search + '\0' + h.replace + '\0';
+
+            now.push_back(std::make_pair(e.name, all));
+        }
 
         // Sorted, because the same edits in a different order are the same
         // edits and a model has no reason to keep one.
@@ -989,7 +1022,40 @@ attempts until_built(std::vector<ai::message> turns,
         // Saying what was refused is part of what it does, and a reply that
         // stopped mid-file is all refusal and no edit -- returning early here
         // meant the one thing worth telling the user was never printed.
-        if(!write(parsed)) {
+        const delivered put = write(parsed);
+
+        wrote = wrote || put.wrote;
+
+        // **What was refused goes back, with why** (#572), and before a build,
+        // which has half of a change to look at. Else the model has every reason
+        // to think that it is there, and says how to use it.
+        if(!put.refused.empty() && out.made < max_attempts) {
+            std::string all = "Not all of that was written.\n\nRefused, so it is not there:\n\n";
+
+            for(const std::string& l : put.refused) all += "- " + l + "\n";
+
+            if(!put.written.empty()) {
+                all += "\nWritten, and not to be sent again:\n\n";
+
+                for(const std::string& l : put.written) all += "- " + l + "\n";
+            }
+
+            all += "\nSend what was refused again, put right, in the same format as before; or if it is "
+                   "not wanted after all, say so and send nothing.";
+
+            turns = talk.turns;
+
+            ai::message said;
+
+            said.role = "user";
+            said.content = all;
+
+            turns.push_back(said);
+
+            continue;
+        }
+
+        if(!wrote) {
             out.why = settled::nothing;
             out.detail = parsed.edits.empty()
                              ? "the model returned no files"
@@ -1189,6 +1255,187 @@ std::string not_a_command(const std::string& command) {
     return "";
 }
 
+/**
+ * What a command was said to need outside of the project (#568), as the
+ * filesystem has it: what somebody is asked about is where a link goes and not
+ * what it is called.
+ *
+ * @param made whether it may be something that is not there yet
+ * @return what is wrong with one of them, or empty
+ */
+std::string outside(const std::vector<std::string>& named, const std::string& top, bool made,
+                    std::vector<std::string>& into)
+{
+    for(const std::string& name : named) {
+        std::string path = name;
+
+        if(!name.empty() && name[0] != '/' && name[0] != '~') path = top + "/" + name;
+        else {
+            const std::string wrong = sandbox::parse_path(name, path);
+
+            if(!wrong.empty()) return "\"" + name + "\" is not a path";
+        }
+
+        char at[PATH_MAX];
+        std::string real;
+
+        if(::realpath(path.c_str(), at)) real = at;
+        else {
+            const std::size_t slash = path.rfind('/');
+
+            if(!made || slash == std::string::npos || !::realpath(path.substr(0, slash ? slash : 1).c_str(), at))
+                return "there is no \"" + name + "\"";
+
+            real = std::string(at) + "/" + path.substr(slash + 1);
+        }
+
+        for(const std::string& own : rules::own_directories())
+            if(real == own || real.compare(0, own.size() + 1, own + "/") == 0)
+                return "\"" + name + "\" is juanaco's own, and is not allowed";
+
+        // In the project it is the rules that say.
+        if(real != top && real.compare(0, top.size() + 1, top + "/") != 0) into.push_back(real);
+    }
+
+    return "";
+}
+
+/** The paths outside of the project that were given for the session. */
+std::vector<std::string> given_before(const guard& may) {
+    std::vector<std::string> out;
+
+    for(const std::string& g : may.memory->granted)
+        if(g.compare(0, 6, "read /") == 0) out.push_back(g.substr(5));
+
+    return out;
+}
+
+/** A path as somebody would write it. */
+std::string with_tilde(const std::string& path) {
+    const char* const h = std::getenv("HOME");
+    char at[PATH_MAX];
+
+    if(!h || h[0] != '/' || !::realpath(h, at)) return path;
+
+    const std::string home = at;
+
+    return path == home ? "~" : path.compare(0, home.size() + 1, home + "/") == 0 ? "~" + path.substr(home.size()) : path;
+}
+
+/**
+ * Whether a command has git change something, as well as can be told by reading
+ * it: `git add` and `git checkout`, and not `git status` or `git log`.
+ *
+ * **Nothing hangs on its being right.** One that it takes for less than it is
+ * finds `.git` closed, and one that it takes for more is asked about.
+ */
+bool changes_git(const std::string& command) {
+    static const std::set<std::string> reads{
+        "status", "log", "diff", "show", "grep", "ls-files", "ls-tree", "blame", "annotate", "describe", "shortlog",
+        "rev-parse", "rev-list", "cat-file", "merge-base", "name-rev", "for-each-ref", "show-ref", "diff-tree",
+        "diff-index", "diff-files", "check-ignore", "check-attr", "count-objects", "whatchanged", "cherry", "var",
+        "help", "version", "--version" };
+
+    // What these do depends on what comes after, and with nothing they tell.
+    static const std::map<std::string, std::set<std::string> > tells{
+        { "branch", { "-a", "-r", "-v", "-vv", "--list", "--show-current", "--all" } }, { "stash", { "list", "show" } },
+        { "tag", { "-l", "--list" } }, { "remote", { "-v" } }, { "reflog", { "show" } }, { "worktree", { "list" } } };
+
+    const std::vector<std::string> parts = rules::parts_of(command);
+
+    // The first is all of it, and the rest are what it is made of.
+    for(std::size_t i = 1; i < parts.size(); i++) {
+        std::istringstream in(parts[i]);
+        std::vector<std::string> words;
+
+        for(std::string w; in >> w; ) words.push_back(w);
+
+        const auto at = std::find(words.begin(), words.end(), "git");
+
+        if(at == words.end()) continue;
+
+        // `xargs git add`, `sudo git`, `echo git`.
+        if(at != words.begin()) return true;
+
+        std::size_t k = 1;
+
+        while(k < words.size() && words[k][0] == '-' && !reads.count(words[k]))
+            k += words[k] == "-C" || words[k] == "-c" ? 2 : 1;
+
+        if(k >= words.size() || reads.count(words[k])) continue;
+
+        const auto told = tells.find(words[k]);
+
+        if(told == tells.end()) return true;
+
+        // `git stash` by itself puts things away.
+        if(k + 1 == words.size() ? words[k] == "stash" : !told->second.count(words[k + 1])) return true;
+    }
+
+    return false;
+}
+
+/**
+ * Whether all that a command does is what git loses nothing by: to stage, to
+ * make a branch and to go to one, which git does not do over changes that are
+ * not in it. So that `leave::automatic` can have `.git` open for it.
+ *
+ * **That hangs on this being right**, so it takes only what it knows, for each
+ * part of the line: `git switch x; rm -rf .git/objects` is about git as well.
+ */
+bool git_loses_nothing(const std::string& command) {
+    // What puts something in a place of its own choosing, or has a part that is
+    // only known once it runs.
+    std::string rest = command;
+
+    for(const char* const quiet : { "2>&1", ">/dev/null", "> /dev/null" })
+        for(std::size_t at; (at = rest.find(quiet)) != std::string::npos; ) rest.replace(at, std::strlen(quiet), " ");
+
+    if(rest.find_first_of("><`$(){}\\'\"*?[") != std::string::npos) return false;
+
+    static const std::set<std::string> tells{ "echo", "head", "tail", "wc", "grep", "true", "ls", "pwd", "cat" };
+
+    const std::vector<std::string> parts = rules::parts_of(rest);
+
+    for(std::size_t i = 1; i < parts.size(); i++) {
+        std::istringstream in(parts[i]);
+        std::vector<std::string> words;
+
+        for(std::string w; in >> w; ) words.push_back(w);
+
+        if(words.empty() || tells.count(words[0])) continue;
+
+        // With an option before the command it could be told to run something.
+        if(words[0] != "git" || words.size() < 2) return false;
+
+        if(!changes_git(parts[i])) {
+            if(words[1][0] == '-') return false;
+
+            continue;
+        }
+
+        const std::string& what = words[1];
+        std::size_t names = 0;
+        bool makes = false;
+
+        for(std::size_t k = 2; k < words.size(); k++) {
+            if(words[k] == "-c" || words[k] == "--create" || words[k] == "-b") makes = true;
+            // `-f`, `-C`, `--discard-changes`, `-D`: by what is known and not by
+            // what is not.
+            else if(words[k][0] == '-' && !(what == "add" && (words[k] == "-A" || words[k] == "-u" || words[k] == "-v" || words[k] == "--"))) return false;
+            else if(words[k][0] != '-') names++;
+        }
+
+        // `git checkout x` is a branch or a file, and over a file it is all lost.
+        if(what == "add" ? !makes : what == "switch" ? names >= 1 : what == "checkout" ? makes && names >= 1 :
+           what == "branch" ? !makes && names >= 1 : false) continue;
+
+        return false;
+    }
+
+    return true;
+}
+
 /** The tool that runs a command (#543). */
 tool command_tool(const std::string& root, const guard& may) {
     tool t;
@@ -1200,13 +1447,17 @@ tool command_tool(const std::string& root, const guard& may) {
                                 "output. ") +
         (held ? "It runs in a sandbox with no network. Unless writes is true it can change nothing, except in "
                 "$TMPDIR, and runs without the user being asked. Set writes to true for what has to change "
-                "files, build, or run tests: the user is then asked first."
+                "files, build, run tests, or stage or switch branches with git: the user is then asked first."
               : "The user is asked first.") +
         " For reading a file or finding a string, read_file and search are better.";
     t.parameters =
         R"({"type":"object","properties":{"command":{"type":"string",)"
         R"("description":"the command, as it would be typed"},)"
         R"("writes":{"type":"boolean","description":"it changes files, builds, or runs tests; default false"},)"
+        R"("also_reads":{"type":"array","items":{"type":"string"},"description":)"
+        R"("paths outside of the project that it has to read; the user is asked"},)"
+        R"("also_writes":{"type":"array","items":{"type":"string"},"description":)"
+        R"("paths outside of the project that it has to write; the user is asked"},)"
         R"("seconds":{"type":"integer","description":"the most it may take, 120 if not given, at most 3600"}},)"
         R"("required":["command"]})";
 
@@ -1222,7 +1473,21 @@ tool command_tool(const std::string& root, const guard& may) {
 
         if(seconds == std::string::npos) seconds = 120;
 
-        const bool writes = !held || flag_asked(args, "writes");
+        const std::string top = under(root, ".");
+
+        std::vector<std::string> reads, makes;
+
+        // Where nothing is closed there is nothing to open.
+        if(held) {
+            std::string bad = outside(names_asked(args, "also_reads"), top, false, reads);
+
+            if(bad.empty()) bad = outside(names_asked(args, "also_writes"), top, true, makes);
+            if(!bad.empty()) return "error: " + bad;
+        }
+
+        const bool writes = !held || flag_asked(args, "writes") || !makes.empty();
+
+        const auto secret = [&](const std::string& path) { return may.gate.secret(path.substr(1), path); };
 
         // On one line, for a question and for a rule in `granted`.
         std::string shown;
@@ -1230,6 +1495,11 @@ tool command_tool(const std::string& root, const guard& may) {
         for(const char c : command) shown += c == '\n' ? std::string(" \\n ") : std::string(1, c == '\t' ? ' ' : c);
 
         rules::ruling r = may.gate.judge(rules::act::run, command);
+
+        // Leave to do what can only change the project is none where nothing
+        // holds it to that.
+        if(!held && r.says == rules::answer::allow && r.why == rules::BY_LEAVE)
+            r = { rules::answer::ask, "nothing would confine it, and auto is only for what is confined" };
 
         if(!writes) {
             // Asked about only where a rule of the user's says so.
@@ -1239,6 +1509,29 @@ tool command_tool(const std::string& root, const guard& may) {
                                                                   : refused(may, rules::act::run, shown, r);
 
             if(!no.empty()) return no;
+
+            // **By the path and not by the command**: who has given it a
+            // directory has given it for the next one too, if it was with `a`.
+            for(const std::string& path : reads) {
+                bool open = false;
+
+                for(const std::vector<std::string>* const given : { &may.how.box.read, &may.how.box.write })
+                    for(const std::string& g : *given)
+                        open = open || path == g || path.compare(0, g.size() + 1, g + "/") == 0;
+
+                for(const std::string& g : given_before(may))
+                    open = open || path == g || path.compare(0, g.size() + 1, g + "/") == 0;
+
+                if(open) continue;
+
+                const std::string why = std::string(secret(path) ? "it may hold a secret, and is " : "") + "for `" +
+                    (shown.size() > 100 ? shown.substr(0, whole_characters(shown, 100)) + " ..." : shown) + "`";
+
+                const std::string kept = refused(may, rules::act::read, path, { rules::answer::ask, why },
+                                                 with_tilde(path));
+
+                if(!kept.empty()) return kept;
+            }
         }
         else {
             // **All of it is seen by whoever says yes.** It is on the screen as
@@ -1250,8 +1543,26 @@ tool command_tool(const std::string& root, const guard& may) {
 
             const bool here = shown.size() <= 160 && command.find('\n') == std::string::npos;
 
-            const std::string no = refused(may, rules::act::run, shown, r, here ? shown :
-                shown.substr(0, whole_characters(shown, 100)) + " ... (all of it is above)");
+            // What it is to be given outside is a part of what is agreed to.
+            std::string given;
+
+            for(const std::string& path : reads)
+                given += (given.empty() ? ", and read " : ", ") + with_tilde(path) + (secret(path) ? " (it may hold a secret)" : "");
+
+            for(std::size_t i = 0; i < makes.size(); i++)
+                given += (i ? ", " : ", and write ") + with_tilde(makes[i]) + (secret(makes[i]) ? " (it may hold a secret)" : "");
+
+            // Which no rule about the command alone has in mind. And what is
+            // left to be done unasked is what git can bring back, and not git.
+            // Said, or who has chosen not to be asked wonders at which of the
+            // words it was.
+            if(r.why == rules::BY_LEAVE && changes_git(command) && !git_loses_nothing(command))
+                r = { rules::answer::ask, "it has git change something that could be lost, which auto does not cover" };
+            else if(!given.empty() && r.says == rules::answer::allow)
+                r = { rules::answer::ask, r.why == rules::BY_LEAVE ? "it goes outside of the project, which auto does not cover" : "" };
+
+            const std::string no = refused(may, rules::act::run, shown + given, r, (here ? shown :
+                shown.substr(0, whole_characters(shown, 100)) + " ... (all of it is above)") + given);
 
             if(!no.empty()) return no;
 
@@ -1262,7 +1573,23 @@ tool command_tool(const std::string& root, const guard& may) {
         sandbox::manner how = may.how;
 
         how.reads_only = !writes;
-        how.where = under(root, ".");
+        // Read, and so in the conversation from here on.
+        for(const std::string& path : reads)
+            if(secret(path) && std::find(may.memory->secrets.begin(), may.memory->secrets.end(), path) ==
+                                   may.memory->secrets.end()) {
+                may.memory->secrets.push_back(path);
+                may.memory->built = false;
+
+                if(may.remembered) may.remembered();
+            }
+
+        for(const std::string& path : given_before(may)) reads.push_back(path);
+
+        how.box.read.insert(how.box.read.end(), reads.begin(), reads.end());
+        how.box.write.insert(how.box.write.end(), makes.begin(), makes.end());
+
+        how.commits = writes && changes_git(command);
+        how.where = top;
         how.shares_scratch = true;
         how.most = std::chrono::seconds(std::min<std::size_t>(seconds, 3600));
 
@@ -2523,15 +2850,19 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
     return out;
 }
 
-std::string about_earlier() {
+std::string about_earlier(bool resumed) {
     // Not that it was right: that it was not made up. A model has to be able
     // to find that it was wrong.
-    return "\n\nThis conversation goes back over earlier requests. What was read and what was "
+    return std::string("\n\nThis conversation goes back over earlier requests. What was read and what was ") +
            "changed for them has been taken out since, to save room, and a line in brackets is "
            "where it was. What you said then you said with all of it in front of you, so that "
            "you cannot see it now is no reason to doubt it, though the files may have changed "
            "since. Read a file again when you need what is in it now, and not to check that "
-           "you had read it.\n";
+           "you had read it.\n" +
+           (resumed ? "\nThe session was saved and has been opened again since some of it, perhaps by a newer "
+                      "juanaco or with other settings. Your tools are as they are described now: what was "
+                      "refused or missing before may work, so try it again before you say that it cannot be "
+                      "done.\n" : "");
 }
 
 void reword(std::vector<ai::message>& turns) {
@@ -3279,7 +3610,12 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
                 // An empty search would match at every position; a model that
                 // wrote one meant something it did not say.
                 if(look.empty()) {
-                    one.why = "a search block with nothing to look for";
+                    // Most likely it was to be a new file, and there is one
+                    // that nobody told the model of.
+                    one.why = h ? "a search block with nothing to look for"
+                                : "it is there already, with " + std::to_string(had.size()) + " bytes in it that would "
+                                  "be lost, and a search block with nothing to look for only makes a new file. Read it "
+                                  "first; then change it by what is in it, or use another name";
                     bad = true;
 
                     break;
@@ -3430,10 +3766,12 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
     return out;
 }
 
-bool deliver(const reply& r, const std::string& root, const teller& say,
+delivered deliver(const reply& r, const std::string& root, const teller& say,
              const asker& ask, bool dry_run, std::vector<std::string>* written,
              const guard& may)
 {
+    delivered out;
+
     const std::string top = under(root, ".");
 
     for(const std::string& g : r.guesses()) say("guessed: " + g);
@@ -3472,8 +3810,22 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
         if(d.what == outcome::refused) {
             // A block can be refused *because* it had no usable name, and
             // "refused : why" reads like a formatting accident.
-            say("refused " + (d.name.empty() ? std::string("a block") : d.name) +
-                ": " + d.why);
+            const std::string line = (d.name.empty() ? std::string("a block") : d.name) + ": " + d.why;
+
+            say("refused " + line);
+
+            // Nothing is put right in a run that writes nothing. And a block
+            // that names no file is most often no edit, but some code that an
+            // answer has in it: to ask for that again is to ask for ever, and
+            // to pay for it. Nor one whose name was a guess of ours.
+            bool named = !d.name.empty();
+
+            for(const edit& e : r.edits)
+                if(e.name == d.name)
+                    for(const std::string& g : e.guesses)
+                        if(g.find("no filename before the fence") != std::string::npos) named = false;
+
+            if(!dry_run && named) out.refused.push_back(line);
 
             continue;
         }
@@ -3543,7 +3895,7 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
             if(e.name == d.name) going.edits.push_back(e);
     }
 
-    if(going.edits.empty()) return false;
+    if(going.edits.empty()) return out;
 
     bool wrote = false;
 
@@ -3554,6 +3906,8 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
                             w.what == outcome::created;
 
         if(landed && written) written->push_back(w.name);
+        if(landed) out.written.push_back(w.name);
+        else if(w.what == outcome::refused) out.refused.push_back(w.name + ": " + w.why);
 
         say(std::string(spell(w.what)) + " " + w.name +
             (landed ? ", " + extent(w) : std::string()) +
@@ -3571,7 +3925,9 @@ bool deliver(const reply& r, const std::string& root, const teller& say,
         if(may.remembered) may.remembered();
     }
 
-    return wrote;
+    out.wrote = wrote;
+
+    return out;
 }
 
 }

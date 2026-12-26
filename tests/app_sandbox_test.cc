@@ -516,6 +516,44 @@ static int all(const std::string& self) {
     ok("  but where that was opened", sh("echo \"$GIT_CONFIG_GLOBAL\"", project, open).output == "\n");
     ok("  nor where it is free", sh("echo \"$GIT_CONFIG_GLOBAL\"", project, free).output == "\n");
 
+    // One about git, that somebody agreed to.
+    {
+        const std::string repo = home + "/repo";
+        fs::create_directories(repo);
+        sandbox::manner git = confined;
+        const auto run = [&](const std::string& c) { return sh(c, repo, git); };
+
+        ok("a repository", sh("cd " + repo + " && git init -q . && git -c user.name=a -c user.email=a commit -q --allow-empty -m one && "
+                              "echo a > a.cc", repo, free).status == 0);
+        fs::current_path(repo);
+
+        ok("nothing is staged by one that is not about git", run("git add a.cc").status != 0);
+
+        git.commits = true;
+        ok("one that is stages, changes branch, and commits", run("git add a.cc && git checkout -q -b b && "
+           "git -c user.name=a -c user.email=a commit -q -m two && git log --oneline | wc -l").output.find("2") != std::string::npos,
+           run("git status").output);
+        ok("  and stashes", run("echo b >> a.cc; git -c user.name=a -c user.email=a stash -q && git stash list").output.find("stash@{0}") != std::string::npos,
+           run("git stash list").output);
+
+        for(const char* const c : { "echo x > .git/hooks/pre-commit", "git config core.pager x", "echo x >> .git/config",
+                                    "echo x > .git/new && mv .git/new .git/config", "echo x > .git/commondir", "mv .git/hooks .git/h",
+                                    "mkdir -p .git/rebase-merge", "mkdir -p .git/modules/m/hooks", "mkdir -p .git/worktrees/w && echo x > .git/worktrees/w/commondir",
+                                    "mv .git gone", "rm -rf .git/hooks/* .git/config && test ! -e .git/config" })
+            ok(std::string("  and not: ") + c, run(c).status != 0);
+
+        git.reads_only = true;
+        ok("  nor any of it by one that only reads", run("git add a.cc").status != 0 && run("echo x > .git/x").status != 0);
+
+        // Nor in one that is above it, which is opened by its own name.
+        fs::create_directories(repo + "/below");
+        fs::current_path(repo + "/below");
+        ok("  there either", sh("echo x > ../.git/x", repo + "/below", git).status != 0 && !fs::exists(repo + "/.git/x"));
+        git.reads_only = false;
+        ok("  where one that was agreed to can", sh("echo x > ../.git/x", repo + "/below", git).status == 0 &&
+           sh("echo x > ../.git/config", repo + "/below", git).status != 0);
+    }
+
     fs::current_path(project + "/sub");
     ok("a project further down reads the .git above it",
        sh("cat ../.git/HEAD", project + "/sub", confined).output == "ref\n");

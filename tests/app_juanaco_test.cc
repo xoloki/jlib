@@ -260,6 +260,10 @@ static std::string hunks_reply(const std::string& name) {
 }
 
 int main() {
+    // Or Enter would be asked about the keyboard of whoever is at the machine
+    // (#571), who may well be typing.
+    ::unsetenv("TERM_PROGRAM");
+
     std::cout << std::unitbuf;
 
     const std::string prog = juanaco();
@@ -2038,7 +2042,7 @@ int main() {
 
             ok("the bottom line has what it is asked with, at its right",
                bottom.find("?   attempts 3   idle") != std::string::npos &&
-                   bottom.rfind("coder  hunks") == bottom.size() - 12 &&
+                   bottom.rfind("coder  hunks  ask") == bottom.size() - 17 &&
                    bottom.size() == std::size_t(COLS - 1), bottom);
 
             sc.content = "Nothing.";
@@ -2076,7 +2080,7 @@ int main() {
             ok("with no room for all of it, the bounds go before the model",
                v.row(STATUS_ROW).find("rounds") == std::string::npos &&
                    v.row(STATUS_ROW).find("idle") != std::string::npos &&
-                   v.row(STATUS_ROW).rfind("coder  hunks") == v.row(STATUS_ROW).size() - 12,
+                   v.row(STATUS_ROW).rfind("coder  hunks  ask") == v.row(STATUS_ROW).size() - 17,
                v.row(STATUS_ROW));
 
             p->send("/quit\r");
@@ -2787,6 +2791,120 @@ int main() {
                 quit(*p);
             }
 
+            // Shift-Tab (#570), in the middle of a prompt.
+            {
+                std::unique_ptr<tests::pty> p = start({});
+
+                const std::string SHIFT_TAB = "\x1b[Z";
+                const auto mode = [&](const std::string& want) {
+                    until(*p, [&](const tests::vt& v) { return v.row(STATUS_ROW).find("  " + want) != std::string::npos; }, 5.0);
+                    const std::string row = shown(*p).row(STATUS_ROW);
+                    return row.size() > want.size() && row.compare(row.size() - want.size(), want.size(), want) == 0;
+                };
+
+                sc.calls.clear();
+
+                ok("the line at the bottom says that it asks", mode("ask"), shown(*p).dump());
+
+                writes("a.cc", "by ask");
+                std::string q = asks(*p, "one");
+                ok("  and it does", q.find("? write a.cc?") == 0, q);
+
+                p->send(SHIFT_TAB);
+                ok("Shift-Tab is edits, and no answer to one that is asked", mode("edits") && question_on(shown(*p)) == q, shown(*p).dump());
+                answer(*p, "n");
+
+                writes("a.cc", "by edits");
+                ok("  and the next is not asked about", asks(*p, "two").empty() && tr.get("a.cc") == "by edits\n", shown(*p).dump());
+
+                sc.content = "Done.";
+                sc.calls = { { "c1", "run", R"({"command":"echo 1 >> auto.txt","writes":true})" },
+                             { "c2", "run", R"({"command":"echo 2 >> auto.txt","writes":true})" } };
+                q = asks(*p, "three");
+                ok("  but a command is", q.find("? run echo 1 >> auto.txt?") == 0, q);
+
+                p->send(SHIFT_TAB);
+                ok("again is auto", mode("auto"), shown(*p).dump());
+
+                q = answer(*p, "y");
+
+                if(sandbox) ok("  and at once: the second command of the same reply is not asked about",
+                               q.empty() && tr.get("auto.txt") == "1\n2\n", q + shown(*p).dump());
+                else {
+                    ok("  which with no sandbox is said to be for edits", shown(*p).shows("auto is for edits here") &&
+                       q.find("? run echo 2") == 0, q + shown(*p).dump());
+                    answer(*p, "n");
+                }
+
+                p->send(SHIFT_TAB);
+                ok("and again is asking", mode("ask"), shown(*p).dump());
+
+                sc.calls.clear();
+                quit(*p);
+            }
+
+            // A paste (#569), as a terminal sends one that was asked to say so.
+            {
+                std::unique_ptr<tests::pty> p = start({});
+
+                const std::string BEGINS = "\x1b[200~", ENDS = "\x1b[201~";
+                const int before = sc.requests;
+
+                sc.calls.clear();
+                sc.content = "Seen.";
+
+                p->send("look: " + BEGINS + "one\rtwo\r\n\tthree\n\x1b\rlast" + ENDS + " end");
+                p->settle(0.5);
+
+                const tests::vt v = shown(*p);
+
+                ok("a paste of several lines is not sent", sc.requests == before && v.shows("look: one") && v.shows("two") &&
+                   v.shows("    three") && v.shows("last end"), v.dump());
+
+                asks(*p, "");
+
+                ok("  and goes as it was, once, with Enter", sc.requests == before + 1 &&
+                   sc.last_body.find("look: one\\ntwo\\n    three\\n\\nlast end") != std::string::npos,
+                   std::to_string(sc.requests - before) + sc.last_body);
+
+                sc.calls = { { "c1", "run", R"({"command":"echo x > pasted","writes":true})" } };
+
+                const std::string q = asks(*p, "write");
+
+                p->send(BEGINS + "y\r" + ENDS);
+                p->settle(0.5);
+
+                ok("one is no answer to a question", !q.empty() && question_on(shown(*p)) == q && tr.get("pasted").empty(), shown(*p).dump());
+
+                answer(*p, "n");
+
+                until(*p, [](const tests::vt& w) { return question_on(w).empty(); }, 10.0);
+
+                ok("  and is in the prompt when that is over", shown(*p).shows("> y"), shown(*p).dump());
+
+                p->send("\x15");
+
+                sc.calls.clear();
+
+                asks(*p, "/Applications/Xcode.app/usr/bin/make: no");
+                ok("a path is no command", sc.last_body.find("/Applications/Xcode.app/usr/bin/make: no") != std::string::npos ||
+                   sc.last_body.find("\\/Applications") != std::string::npos, sc.last_body.substr(0, 200) + shown(*p).dump());
+
+                // Shift-Enter, as two kinds of terminal send it, and Option-Enter.
+                p->send("a\x1b[13;2ub\x1b[27;2;13~c\x1b\rd");
+                p->settle(0.4);
+                asks(*p, "");
+                ok("Enter with a key held adds a line", sc.last_body.find("a\\nb\\nc\\nd") != std::string::npos, shown(*p).dump());
+
+                p->send(BEGINS + "/help\rme" + ENDS);
+                p->settle(0.3);
+                asks(*p, "");
+                ok("  nor is what has several lines", sc.last_body.find("help\\nme") != std::string::npos, shown(*p).dump());
+
+                ok("  and one that is none still says so", says(*p, "/hlep", "no such command: /hlep"), shown(*p).dump());
+                quit(*p);
+            }
+
             {
                 std::unique_ptr<tests::pty> p = start({ "--no-commands" });
 
@@ -2854,12 +2972,18 @@ int main() {
 
             answer(*p, "n");
 
+            ok("  and the model is told that it was opened again",
+               sc.last_body.find("has been opened again since some of it") != std::string::npos, sc.last_body.substr(0, 200));
+
             says(*p, "/new", "a fresh conversation");
 
             sc.last_body.clear();
 
             ok("  and a new one has not", asks(*p, "build it").empty() &&
                sc.last_body.find("building") != std::string::npos, shown(*p).dump());
+            asks(*p, "and now");
+            ok("  nor was it opened again, for what is said there", sc.last_body.find("goes back over earlier requests") != std::string::npos &&
+               sc.last_body.find("has been opened again") == std::string::npos, sc.last_body.substr(0, 200));
 
             quit(*p);
 

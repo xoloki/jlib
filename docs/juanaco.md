@@ -162,7 +162,8 @@ It used to compare an estimate with the first round alone, so nine rounds looked
 | key | what it does |
 | --- | --- |
 | Enter | sends — or, while a request is in flight, is refused and the line kept |
-| Ctrl-J | a newline in the prompt rather than a send |
+| Shift-Enter, or Ctrl-J | a newline in the prompt rather than a send |
+| Shift-Tab | goes from asking, to edits unasked, to `auto`; see [below](#asking-less) |
 | Ctrl-U | clears the prompt |
 | Ctrl-W | deletes the word before the caret, back to a space |
 | Ctrl-K | deletes to the end of the line, and at the end of one, joins the next to it |
@@ -181,7 +182,11 @@ It used to compare an estimate with the first round alone, so nine rounds looked
 
 **Ctrl-U is load-bearing, not a convenience.** A line refused because a request is in flight stays in the prompt, which is the kind thing to do with a paragraph — and without a way to clear it, `/quit` typed next became `and so is this/quit`, which is not a command, so it was refused in turn and Ctrl-C was the only way out.
 
-**The editing keys are a shell's** (#525). A line is what was typed as one, up to a Ctrl-J, and not a row it was wrapped into. Deleting several times running is one deletion to Ctrl-Y, in the order it was in. End is not the end of the line, because it returns to the end of the transcript; Ctrl-E is.
+**The editing keys are a shell's** (#525). A line is what was typed as one, up to a line break, and not a row it was wrapped into. Deleting several times running is one deletion to Ctrl-Y, in the order it was in. End is not the end of the line, because it returns to the end of the transcript; Ctrl-E is.
+
+**A paste goes into the prompt whole, and none of it is a key** (#569). A line break in one is the same byte as Enter, so the first line used to be sent and the rest came after it, and a `y` in one could have answered a question. A terminal says where a paste begins and ends when it is asked to. Nothing is sent until Enter, and one that comes while a question is up is in the prompt when that is answered.
+
+**Shift-Enter in Apple's Terminal is not to be told from Enter by what is sent** (#571). macOS says which keys are held to any program that asks, so juanaco asks when an Enter comes, there and nowhere else. Other terminals send one of two codes for it, some only when set to, and Option-Enter does the same where Option is Meta.
 
 What Apple's Terminal sends was recorded for this. Option with an arrow arrives as Escape and a letter. Option with Backspace arrives as a plain Backspace, so it deletes a character; where a terminal does say so, it deletes a word. Control with an arrow does not arrive there, macOS having taken it, and is the usual one on Linux; both are taken everywhere.
 
@@ -196,6 +201,8 @@ While somebody is reading back, what arrives goes on below without moving the vi
 **The wheel scrolls the transcript because juanaco asks the terminal for it**, and that has a price: **selecting text by dragging then needs a key held**, fn in Apple's Terminal, and often Shift or Option in others. Left unasked, a terminal turns the wheel into arrow keys on the alternate screen, and Up and Down are for what was sent before. Nor can the two be told apart by speed. Measured on Apple's Terminal, a scroll sends an arrow every 17ms at its fastest and one at a time up to 120ms apart as it dies away, and a held key repeats every 83. `mouse = off` leaves the mouse to the terminal: dragging selects again, and the wheel goes through what was sent.
 
 A prompt that starts with a slash is written `//like-this`, IRC's convention, because a coding harness meets a leading slash the first time someone pastes an absolute path.
+
+**A command is a slash and a word, on one line**, so `/usr/bin/make: No such file` is a prompt, and so is anything of several lines. The second slash is only for a prompt that would be a command.
 
 | command | what it answers |
 | --- | --- |
@@ -255,7 +262,7 @@ loop = on
 | `rounds` | `--rounds` | none, which is no limit; `/mode rounds` |
 | `price` | `--price` | none; `MODEL IN OUT`, once for each model |
 | `attempts` | `--attempts` | 3; `/mode attempts` |
-| `yes` | `--yes`, `--ask` | off |
+| `yes` | `--yes`, `--auto`, `--ask` | off; `on` is edits, and `auto` [more](#asking-less) |
 | `allow`, `ask`, `deny` | none | see [the rules](#what-a-model-may-do) |
 | `unattended` | none | off; only in a project's section, see [below](#writing-and-building-with-nobody-asked) |
 | `stream` | `--stream`, `--no-stream` | on |
@@ -294,12 +301,12 @@ loop = on
 | --- | --- |
 | read, search or list what is in the project | allowed |
 | read what usually holds a secret: `.env`, `*.pem`, `*.key`, `id_rsa` and its kind, `.netrc`, `.npmrc`, `.ssh/` and a few more | asked about |
-| edit | asked about; with `yes`, allowed |
+| edit | asked about; with `yes` or `auto`, allowed |
 | edit `AGENTS.md`, `CLAUDE.md`, or the file `instructions` names | asked about, `yes` or not |
 | read or edit anything in `.git/`, or juanaco's own config and sessions | denied, whatever else is said |
 | run the build that `build` names | allowed, where it is confined; asked about each time where it cannot be |
 | run a command that only reads | allowed, where a sandbox holds it to that; asked about each time where none does |
-| run one that writes | asked about |
+| run one that writes | asked about; with `auto`, allowed where a sandbox holds it to the project |
 
 The files you name yourself, on the command line or with `/add`, are yours to send and are not asked about.
 
@@ -347,6 +354,26 @@ They are in the file and not flags: `--ask` was taken, and what holds a model ba
 
 A secret counts as read however it came: agreed to, let through by an `allow`, shown by a search that may, or offered by you with `/add`. It is part of the conversation, so it is saved with the session, by name, and comes back with `--resume`; `/new` leaves it behind. This is one question at the moment it is most worth asking, and not a proof: a model could be told the same secret another way.
 
+### Asking less
+
+**Shift-Tab goes round three** (#570), and the right of the bottom line says which it is:
+
+| | an edit | a command that writes | the build |
+| --- | --- | --- | --- |
+| `ask` | asked about | asked about | not |
+| `edits`, which is `--yes` | not | asked about | not |
+| `auto` | not | not | not |
+
+**It counts at once**, in the middle of a prompt and between two calls of one reply. It does not answer a question that is up. It is not kept with a session: coming back to one starts from what the config or the flags say.
+
+**`auto` is for what git can bring back**, so these are asked about as before, and the question says that it was this:
+
+- a git command by which something can be lost, or that makes history: `commit`, `reset`, `restore`, `stash`, `push`, `git checkout FILE`, and any with a force option. `git add`, `git switch` and to make a branch are not asked about, where they are all that the line does.
+- a path outside of the project
+- a command or a build after a secret was read
+- what a rule of yours, or of ours, asks about: `AGENTS.md`, `.env`
+- **every command where there is no sandbox**, where `auto` is no more than `edits`
+
 ### Writing and building with nobody asked
 
 **`yes` and a build that runs are asked about together, once**, before the first prompt that has both, whether they were there from the start or `/mode build on` came later. Between them a model can write a program and run it, which neither says by itself. No is not leaving: it goes on with each write asked about. Escape sends nothing and puts the prompt back.
@@ -368,7 +395,7 @@ It is refused above the sections and there is no flag for it, because there it w
 
 | | |
 | --- | --- |
-| the project | read and written, but for `.git`, which is only read: a hook in it is a program that git would run later, outside |
+| the project | read and written, but for `.git`, which is only read by a build: a hook in it is a program that git would run later, outside |
 | the temporary directories | read and written |
 | compilers, headers and all else outside of your home directory | read |
 | the rest of your home directory | nothing, not even what is there |
@@ -420,7 +447,8 @@ network = all
 - **A `deny = run ...` is not a wall.** A shell can say the same thing in many ways, and a pattern knows one. It is there so that you are not asked again about what you do not want; the sandbox is what holds.
 - **What git has kept can be read out of it.** `.git` is open, since `git log` and `git diff` are most of what this is for. So a secret that was once committed can be read, by one that nobody was asked about.
 - **It can take two minutes**, or as long as the model asks for up to an hour, and Escape ends it at once. The first twelve lines that it writes are shown. The model gets up to 32 KB, and of more than that both ends.
-- **`.git` is not written**, by one that you said yes to either. So a model can not commit, stage or change branches.
+- **A git command that you agree to can write `.git`**: stage, commit, change branches. **But for where git takes a program from**, which it would run later and outside of the sandbox: `hooks`, `config` and what points to another, and a rebase that is half done, whose list can have commands in it. One that is not about git finds all of it closed, as a build does. A commit has none of your settings, so no name and no signature: it is better made by you.
+- **What is outside of the project is asked for by its path** (#568): `` ? read ~/src/models? for `ls ~/src/models` ``. Yes is for that command, and `a` is for the path, for all that come after in the session. One that writes says in its question what else it would read and write. A link is shown as what it goes to, one that may hold a secret says so, and juanaco's own config and sessions are not to be had.
 
 With no sandbox, which is Linux so far, every command is asked about, those that read as well. `commands = off` takes the tool away.
 
@@ -429,6 +457,8 @@ With no sandbox, which is Linux so far, every command is asked about, those that
 **A question says why, when it is not only that every edit is asked about**: `read .env? it may hold a secret`, or the rule and the line it is on. One that does not fit a row wraps, and the keys are always there.
 
 **A refusal is told to the model as something to act on**: that the user was asked and said no, or that it is not allowed here, and to go on without. A build that is not allowed ends the prompt as "written, and not built". It is not sent back as a build that failed, which the model would try to fix.
+
+**An edit that could not be written is sent back, with why** (#572), and counts as one of the `attempts`: a block that matches nothing, or a new file with the name of one that is there. It used to be said to you and not to the model, which then went on as if it had been written. Not one that you or a rule said no to, which is an answer; and not a block with no filename, which is most often some code in an answer.
 
 **What a search leaves out is said to you and not to the model.** Files it may not read freely are left out of the result, and a note here says how many matches were in which. If the model were told as much it could ask whether `.env` has an `a` in it, then an `ab`, and read the file that way without ever opening it.
 
@@ -448,6 +478,8 @@ Saving after each prompt means a crash or a closed terminal loses the one in fli
 **What comes back** is the conversation, in the transcript and in the next request, with the files offered, the model and `/mode`'s settings. **The command line beats the session, and the session beats the config file**: what you ask for now, then what you chose last time, then what you usually want. Files named with `--resume` are offered as well as the session's. The model is restored only for the same URL, since its name means nothing to another server.
 
 **What does not come back is `--yes`.** Resuming must not quietly bring back writing without asking.
+
+**The model is told that the session was opened again** (#573), in the system turn: that its tools are as they are described now, and that what was refused before may work. It goes by what it said, and what it said was that it could not.
 
 **What is in the file** is the conversation as `jcode::remember()` leaves it: what was asked, what the model said, and which tools it called, without the files, the edits or the tool results, which would be stale. The model's prose is kept as it was, so anything it quoted is there. There is no key in it, and no field to put one in, and a password in the URL is taken out first.
 

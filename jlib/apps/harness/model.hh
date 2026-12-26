@@ -140,6 +140,13 @@ private:
 
 /** What the top line says, and what `/mode` changes. */
 struct state {
+    /** Whether the conversation is one that was saved and opened again (#573). */
+    bool resumed = false;
+
+    /** What is done without asking; the same one as in the options, and what
+     *  the line at the bottom says. Not kept with a session. */
+    rules::standing leave = std::make_shared<std::atomic<rules::leave> >(rules::leave::ask);
+
     /**
      * What the top line says: the prompt being worked on, or the last one
      * that was. `--task` puts something else there and it stays (`titled`).
@@ -413,7 +420,7 @@ struct options {
     bool stream = true;
 
     /** Edits are not asked about, except where a rule says so. */
-    bool yes = false;
+    rules::standing leave = std::make_shared<std::atomic<rules::leave> >(rules::leave::ask);
 
     /** That `yes` and a build together are meant, and need not be asked about:
      *  from a project's section of the config and nowhere else (#519). */

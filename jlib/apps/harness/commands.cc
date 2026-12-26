@@ -88,10 +88,11 @@ const char* HELP[] = {
     "/sessions        this project's saved sessions, for --resume ID",
     "",
     "A prompt that starts with a slash is written //like-this.",
-    "Enter sends; Ctrl-J adds a line without sending; Ctrl-U clears it.",
+    "Enter sends; Shift-Enter, or Ctrl-J, adds a line without sending; Ctrl-U clears it.",
     "Ctrl-W deletes a word, Ctrl-K to the end of the line, and Ctrl-Y puts it back.",
     "Ctrl-A and Ctrl-E go to the ends of the line, Ctrl or Option (Alt) and an arrow by a word.",
     "Up and Down bring back what was sent, to send again or change first.",
+    "Shift-Tab goes from asking, to edits unasked, to auto: commands and builds too, in the sandbox.",
     "Ctrl-B and Ctrl-F, Page Up and Page Down, or the wheel read back; End returns.",
     "To select text, hold fn while dragging (or Shift, or Option: it is the terminal's).",
     "Each prompt carries the ones before it; Escape stops a reply and keeps them.",
@@ -108,8 +109,11 @@ bool is_command(const std::string& line) {
     // IRC because it is the convention people already know, and a coding
     // harness will meet a leading slash the first time someone pastes an
     // absolute path.
-    return line.size() > 0 && line[0] == '/' &&
-           !(line.size() > 1 && line[1] == '/');
+    //
+    // Which is not to need it: a command is a word on one line, and
+    // `/usr/bin/make: ...` is what a compiler said.
+    return !line.empty() && line[0] == '/' && line.find('\n') == std::string::npos &&
+           line.substr(1, line.find(' ') - 1).find('/') == std::string::npos;
 }
 
 bool same_file(const std::string& root, const std::string& offered,
@@ -541,6 +545,7 @@ bool command(const std::string& line, state& s, transcript& t,
 
         const std::size_t had = s.conversation.size();
 
+        s.resumed = false;
         s.conversation.clear();
 
         t.add(kind::note, "a fresh conversation: the " + std::to_string(had) +
@@ -563,7 +568,9 @@ bool command(const std::string& line, state& s, transcript& t,
 
         for(const std::string& l : gate_of(o).describe()) t.add(kind::note, "  " + l);
 
-        if(o.commands)
+        if(o.commands && *o.leave == rules::leave::automatic)
+            t.add(kind::note, "  which is one that changes only the project: what is outside of it is asked about");
+        else if(o.commands)
             t.add(kind::note, o.box.on && sandbox::missing().empty()
                   ? "  but a command that only reads is not: it can change nothing, has no network, and does "
                     "not see what is asked about here"
