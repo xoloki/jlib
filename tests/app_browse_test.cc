@@ -25,9 +25,14 @@
 // which is all vt.hh knows.
 
 #include "confined.hh"
+#include "certificate.hh"
 #include "httpserver.hh"
+#include "keychain.hh"
 #include "pty.hh"
 #include "vt.hh"
+
+#include <jlib/sys/keychain.hh>
+#include <jlib/sys/sys.hh>
 
 #include <atomic>
 #include <chrono>
@@ -529,6 +534,151 @@ static void logging_in(const httpserver::server& s) {
     n.ended();
 }
 
+/** From one time to the next, by a keychain of the test's own: see keychain.hh. */
+static void staying_logged_in(const httpserver::server& plain) {
+    std::cout << "\nstaying logged in:\n";
+
+    const std::string cert = "browse_cert.pem", key = "browse_key.pem";
+
+    if(!make_cert(cert, key)) return ok("a certificate", false);
+
+    httpserver::server s(site, cert, key);
+    ::setenv("SSL_CERT_FILE", cert.c_str(), 1);
+
+    const auto ends = [](jynx& j) { j.keys("q"); j.ended(); };
+    const auto nobody = [&s](const std::vector<std::string>& more = {}) {
+        std::vector<std::string> all = more;
+        all.push_back(s.url("/secret"));
+
+        jynx j(all);
+        const bool is = j.shows("Who is it") && !j.screen().shows("for members");
+        j.keys("q");
+        j.ended();
+        return is;
+    };
+
+    // What jynx has put there is for jynx to read, and never for this: macOS
+    // would ask whoever is at the screen. Which there are asks nobody.
+    const jlib::tests::own_keychain own;
+
+    if(!jlib::sys::keychain::there()) {
+        jynx j({ s.url("/secret") });
+        j.shows("Who is it");
+        j.keys("L");
+        ok("where there is nowhere safe it is not kept, and that is said", j.says("nowhere here that is safe"), j.dump());
+        ends(j);
+        return;
+    }
+
+    if(!own.there()) return ok("no keychain could be made to try it on, in a sandbox", jlib::tests::confined());
+
+    const auto log_in = [](jynx& j) {
+        j.shows("[____]");
+        j.keys("\t\rmelange\r");
+        return j.shows("for members");
+    };
+
+    {
+        jynx j({ s.url("/secret") });
+        ok("somebody logs in", log_in(j), j.dump());
+        ends(j);
+        ok("and is nobody the next time, who has not said to be remembered", nobody());
+    }
+
+    {
+        jynx j({ s.url("/secret") });
+        log_in(j);
+        j.keys("L");
+        ok("L asks, and says where", j.says("Stay logged in to localhost, with its cookies in the Keychain?"), j.dump());
+        j.keys("x");
+        ok("and anything but an answer is none", j.says("Nothing is changed"), j.dump());
+        j.keys("L");
+        j.says("Stay logged in");
+        j.keys("n");
+        ok("nor is no", j.says("Nothing is kept") && jlib::sys::keychain("jynx").names().empty(), j.dump());
+        j.keys("L");
+        j.says("Stay logged in");
+        j.keys("y");
+        ok("yes is", j.says("localhost is remembered: 1 cookie in the Keychain") && jlib::sys::keychain("jynx").has("localhost"), j.dump());
+        ends(j);
+    }
+
+    {
+        jynx j({ s.url("/secret") });
+        ok("the next time somebody is there", j.shows("for members") && !j.screen().shows("Who is it"), j.dump());
+        ends(j);
+    }
+
+    const auto prints = [&s](std::vector<std::string> how) {
+        std::vector<std::string> all = { std::getenv("JYNX") ? std::getenv("JYNX") : "../jlib/apps/jynx" };
+        all.insert(all.end(), how.begin(), how.end());
+
+        std::string out, err;
+        jlib::sys::run(all, out, err);
+        return out;
+    };
+
+    ok("but what is printed is as for anybody", prints({ "--dump", s.url("/secret") }) == "[____]\n" &&
+       prints({ "--markdown", s.url("/secret") }).find("members") == std::string::npos, prints({ "--dump", s.url("/secret") }));
+    ok("and so it is by asking to be nobody", nobody({ "--no-logins" }) && nobody({ "--no-cookies" }));
+    ok("which sites are is to be had", prints({ "--logins" }) == "localhost\n", prints({ "--logins" }));
+
+    {
+        // Which anybody on the way could be.
+        jynx j({ plain.url("/secret") });
+        ok("over http nobody is", j.shows("Who is it"), j.dump());
+        j.keys("L");
+        ok("nor can be", j.says("Only a site that is reached by https"), j.dump());
+        ends(j);
+    }
+
+    {
+        jynx j({ s.url("/secret") });
+        j.shows("for members");
+        j.keys("K");
+        ok("K asks about what is remembered as well", j.says("Forget localhost, which is remembered, as well?"), j.dump());
+        j.keys("n");
+        ok("and may leave it", j.says("1 cookie forgotten, and what is remembered still is"), j.dump());
+        j.keys("r");
+        ok("so that one is there again", j.says("https://localhost") && j.shows("for members"), j.dump());
+        j.keys("L");
+        ok("L on one that is remembered asks to forget it", j.says("localhost is remembered. Forget it, and be logged out?"), j.dump());
+        j.keys("y");
+        ok("and does", j.says("localhost is forgotten") && jlib::sys::keychain("jynx").names().empty(), j.dump());
+        j.keys("r");
+        ok("there and then", j.shows("Who is it"), j.dump());
+
+        log_in(j);
+        j.keys("L");
+        j.says("Stay logged in");
+        j.keys("y");
+        j.says("is remembered");
+        j.keys("K");
+        j.says("as well?");
+        j.keys("y");
+        ok("K for all of it", j.says("and nothing is remembered") && jlib::sys::keychain("jynx").names().empty(), j.dump());
+        ends(j);
+    }
+
+    {
+        jynx j({ s.url("/secret") });
+        log_in(j);
+        j.keys("L");
+        j.says("Stay logged in");
+        j.keys("y");
+        j.says("is remembered");
+        ends(j);
+    }
+
+    const std::string before = prints({ "--logins" });
+    prints({ "--forget", "localhost" });
+    ok("and one can be forgotten without going there", before == "localhost\n" && prints({ "--logins" }).empty() && nobody());
+
+    ::unsetenv("SSL_CERT_FILE");
+    std::remove(cert.c_str());
+    std::remove(key.c_str());
+}
+
 static void looking_at_pictures(const httpserver::server& s) {
     std::cout << "\nlooking at pictures:\n";
 
@@ -704,6 +854,7 @@ int main() {
     typing(s);
     filling_in(s);
     logging_in(s);
+    staying_logged_in(s);
     looking_at_pictures(s);
     contents(s);
     the_mouse(s);

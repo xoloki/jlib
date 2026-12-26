@@ -3,7 +3,7 @@
 AM_CPPFLAGS = -I$(top_srcdir) \
 	$(GPGME_CFLAGS) $(GPGERROR_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
-EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh httpserver.hh packed.hh pty.hh vt.hh \
+EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh httpserver.hh keychain.hh packed.hh pty.hh vt.hh \
              scripted.hh html5lib wpt css-parsing-tests css-browser image
 
 JSYS_LA   = $(top_builddir)/jlib/sys/libjsys.la
@@ -109,6 +109,7 @@ TESTS = \
 	net_cookies_test \
 	sys_address_test \
 	sys_box_test \
+	sys_keychain_test \
 	sys_cutoff_test \
 	net_websocket_test \
 	net_http_server_test \
@@ -364,6 +365,9 @@ net_email_depth_test_LDADD       = $(JNET_LA)
 sys_box_test_SOURCES            = sys_box_test.cc confined.hh
 sys_box_test_LDADD              = $(JSYS_LA)
 
+sys_keychain_test_SOURCES       = sys_keychain_test.cc confined.hh keychain.hh
+sys_keychain_test_LDADD         = $(JSYS_LA)
+
 sys_run_test_SOURCES            = sys_run_test.cc
 sys_run_test_LDADD              = $(JSYS_LA) $(JUTIL_LA)
 
@@ -489,7 +493,7 @@ app_reader_test_SOURCES = app_reader_test.cc $(top_srcdir)/jlib/apps/browser/pic
 app_reader_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 
 # jynx on a terminal of its own.  JYNX overrides the path, as JUANACO does.
-app_browse_test_SOURCES = app_browse_test.cc confined.hh httpserver.hh pty.hh vt.hh
+app_browse_test_SOURCES = app_browse_test.cc certificate.hh confined.hh httpserver.hh keychain.hh pty.hh vt.hh
 app_browse_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jynx_run_test_SOURCES = app_jynx_run_test.cc httpserver.hh pty.hh

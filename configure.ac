@@ -466,6 +466,23 @@ AC_SUBST([REACTOR_CPPFLAGS])
 AM_CONDITIONAL([HAVE_PERF], [test "x$want_perf" = xyes])
 
 dnl ------------------------------------------------------------------
+dnl The system's keeping of secrets, for sys::keychain.  Elsewhere it says that
+dnl there is none.
+dnl ------------------------------------------------------------------
+
+KEYCHAIN_CPPFLAGS=
+KEYCHAIN_LIBS=
+have_keychain=no
+AC_CHECK_HEADER([Security/SecItem.h],
+  [AS_CASE([$host_os],
+     [darwin*],
+     [have_keychain=yes
+      KEYCHAIN_CPPFLAGS="-DHAVE_KEYCHAIN"
+      KEYCHAIN_LIBS="-framework Security -framework CoreFoundation"])])
+AC_SUBST([KEYCHAIN_CPPFLAGS])
+AC_SUBST([KEYCHAIN_LIBS])
+
+dnl ------------------------------------------------------------------
 dnl Installed pkg-config file
 dnl ------------------------------------------------------------------
 
@@ -541,6 +558,7 @@ AC_MSG_NOTICE([
   reactor
     poll ................. yes
     kqueue ............... $have_kqueue
+    keychain ............. $have_keychain
     epoll ................ $have_epoll
 
   tools

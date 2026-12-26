@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -76,7 +77,10 @@ const char* const HELP =
     "  /                words in this page       n, N           the next, the one before\n"
     "  s                the whole site, if it has a search box of its own\n"
     "\n"
+    "Being logged in\n"
+    "  L                stay logged in to this site, the next time as well; or not\n"
     "  K                forget all cookies, and so whoever one has logged in as\n"
+    "\n"
     "  ?                this                     q              leave\n"
     "\n"
     "A menu, a header or a footer is one row until it is opened. Holding Shift, or\n"
@@ -113,7 +117,7 @@ struct errand {
 
 /** An error without the names of what it came through on its way here. */
 std::string plainly(std::string s) {
-    for(const std::string& layer : { "web error: ", "image error: ", "http error: ", "socket exception: " })
+    for(const std::string& layer : { "web error: ", "image error: ", "http error: ", "socket exception: ", "keychain error: " })
         if(s.compare(0, layer.size(), layer) == 0) s.erase(0, layer.size());
 
     return s;
@@ -298,9 +302,14 @@ private:
     void key(int c);
     void key_in_contents(int c);
     void key_in_line(int c);
+    void key_in_question(int c);
     void asking(ask what, const std::string& with);
     void answered();
     void open_contents();
+
+    void stay();
+    void forget_cookies();
+    void sure(const std::string& what, std::function<void(bool yes)> then);
 
     void size();
     void draw();
@@ -329,6 +338,7 @@ private:
     int m_filling = -1;             ///< which field, of what is asked
     bool m_searching = false;       ///< and whether to send it whatever else there is
     std::size_t m_choice = 0;       ///< and which of what there is to choose from
+    std::function<void(bool yes)> m_sure;   ///< a question of yes or no, and what is done then
     juanaco::input_history m_addresses, m_searches;
 
     bool m_dirty = true;
@@ -414,9 +424,94 @@ void browser::forget() {
     }
 }
 
+/** A question to be answered with y, or n, or by going back to what one was doing. */
+void browser::sure(const std::string& what, std::function<void(bool yes)> then) {
+    m_sure = std::move(then);
+    say(what);
+}
+
+void browser::key_in_question(int c) {
+    std::function<void(bool yes)> then;
+    then.swap(m_sure);
+
+    if(c != 'y' && c != 'Y' && c != 'n' && c != 'N') return say("Nothing is changed");
+
+    try { then(c == 'y' || c == 'Y'); }
+    catch(std::exception& x) { say(plainly(x.what()), true); }
+}
+
+/** Remember that one is logged in here, or do not any more (#596). */
+void browser::stay() {
+    const visit& v = m_visits[m_at];
+
+    if(!m_o.jar) return say("No cookies are kept");
+    if(!m_o.jar->keeps()) return say("There is nowhere here that is safe to keep a login, so jynx does not", true);
+    if(v.url.compare(0, 8, "https://") != 0) return say("Only a site that is reached by https can be remembered", true);
+
+    const std::string host = host_of(v.url), url = v.url;
+    const std::string site = net::cookies::site(host.substr(0, host.find(':')));
+
+    try {
+        const std::vector<std::string> all = m_o.jar->remembered();
+
+        if(std::find(all.begin(), all.end(), site) != all.end())
+            return sure(site + " is remembered. Forget it, and be logged out? y or n", [this, site](bool yes) {
+                if(!yes) return say(site + " is still remembered");
+
+                m_o.jar->forget(site);
+                say(site + " is forgotten");
+            });
+
+        sure("Stay logged in to " + site + ", with its cookies in the Keychain? y or n", [this, site, url](bool yes) {
+            if(!yes) return say("Nothing is kept");
+
+            if(const std::size_t n = m_o.jar->remember(url))
+                say(site + " is remembered: " + std::to_string(n) + (n == 1 ? " cookie" : " cookies") + " in the Keychain. L forgets it");
+            else say(site + " has given no cookies, so there is nothing to remember", true);
+        });
+    }
+    catch(std::exception& x) { say(plainly(x.what()), true); }
+}
+
+void browser::forget_cookies() {
+    if(!m_o.jar) return say("No cookies are kept");
+
+    const auto here = [this](const std::string& and_then) {
+        const std::size_t n = m_o.jar->clear();
+        say((n ? std::to_string(n) + (n == 1 ? " cookie" : " cookies") + " forgotten" : "There are no cookies") + and_then);
+    };
+
+    try {
+        const std::vector<std::string> all = m_o.jar->remembered();
+
+        if(all.empty()) return here("");
+
+        const std::string them = all.size() == 1 ? all[0] + ", which is remembered" : "the " + std::to_string(all.size()) + " sites that are remembered";
+
+        sure("Forget " + them + ", as well? y, or n for what is only in memory", [this, all, here](bool yes) {
+            if(yes) for(const std::string& site : all) m_o.jar->forget(site);
+
+            here(yes ? ", and nothing is remembered" : ", and what is remembered still is");
+        });
+    }
+    catch(std::exception& x) { say(plainly(x.what()), true); }
+}
+
 void browser::arrived() {
     std::shared_ptr<errand> e;
     e.swap(m_errand);
+
+    // That was about another page, or cannot be seen any more.
+    m_sure = nullptr;
+
+    // Last, since it is about whether one is anybody there.
+    struct telling {
+        browser& b;
+        ~telling() {
+            const std::string s = b.m_o.jar ? b.m_o.jar->trouble() : "";
+            if(!s.empty()) b.say(s, true);
+        }
+    } tell{ *this };
 
     if(e->picture >= 0) {
         if(!e->error.empty()) say("No picture: " + e->error, true);
@@ -950,11 +1045,8 @@ void browser::key(int c) {
         }
         break;
 
-    case 'K':
-        if(!m_o.jar) say("No cookies are kept");
-        else if(const std::size_t n = m_o.jar->clear()) say(std::to_string(n) + (n == 1 ? " cookie" : " cookies") + " forgotten");
-        else say("There are no cookies");
-        break;
+    case 'L': stay(); break;
+    case 'K': forget_cookies(); break;
 
     case 'q': m_leave = true; break;
 
@@ -1061,6 +1153,8 @@ int browser::run(const start& from) {
         }
 
         if(c == terminal::CLICK) {
+            m_sure = nullptr;
+
             int row = m_screen.clicked_row(), column = m_screen.clicked_column();
 
             const int h = m_screen.heading_at(row, column, view(), m_view);
@@ -1083,7 +1177,8 @@ int browser::run(const start& from) {
             continue;
         }
 
-        if(m_view.typing) key_in_line(c);
+        if(m_sure) key_in_question(c);
+        else if(m_view.typing) key_in_line(c);
         else if(m_view.in_contents) key_in_contents(c);
         else key(c);
     }

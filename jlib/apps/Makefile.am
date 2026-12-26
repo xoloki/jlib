@@ -69,7 +69,7 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
                     ksp-axes-ps3.map ksp-buttons-ps3.map \
                     tor-axes-ps3.map tor-buttons-ps3.map
 
-EXTRA_DIST = browser/browse.hh browser/open.hh browser/pictures.hh browser/reader.hh \
+EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/pictures.hh browser/reader.hh \
              browser/screen.hh Hyper.hh color.hh magick.hh jserve.hh jhttpd.hh \
              harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh \
              harness/listing.hh \
@@ -134,7 +134,7 @@ jcode_CPPFLAGS  = $(AM_CPPFLAGS)
 jcode_LDADD     = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # Without curses it prints a page, and that is all it does.
-jynx_SOURCES  = jynx.cc browser/open.cc
+jynx_SOURCES  = jynx.cc browser/logins.cc browser/open.cc
 jynx_CPPFLAGS = $(AM_CPPFLAGS)
 jynx_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 

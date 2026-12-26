@@ -47,6 +47,7 @@
  */
 
 #include <jlib/apps/browser/browse.hh>
+#include <jlib/apps/browser/logins.hh>
 #include <jlib/apps/browser/open.hh>
 #include <jlib/net/web.hh>
 #include <jlib/sys/box.hh>
@@ -90,6 +91,9 @@ struct options {
     bool plain = false;
     bool mouse = true;
     bool anyway = false;
+    bool logins = true;         ///< whether to be whoever one is remembered as
+    bool list = false;          ///< of those
+    std::string forget;
 };
 
 void usage(std::ostream& to) {
@@ -105,6 +109,9 @@ void usage(std::ostream& to) {
           "  --width N       columns to print; the terminal's up to 100, or 80\n"
           "  --plain         no bold, no colours, no links to click\n"
           "  --no-cookies    keep none; otherwise they are kept until it ends\n"
+          "  --no-logins     be nobody, also where L has said to stay logged in\n"
+          "  --logins        list the sites that are remembered\n"
+          "  --forget SITE   remember one no longer\n"
           "  --no-mouse      leave the mouse to the terminal: dragging selects\n"
           "  --lang LANGS    which languages to ask for, \"en, de;q=0.5\"\n"
           "  --dark          say the screen is dark, for a page that asks\n"
@@ -170,6 +177,9 @@ int parse(int argc, char** argv, options& o) {
         else if(a == "--dump") o.dump = true;
         else if(a == "--no-mouse") o.mouse = false;
         else if(a == "--no-cookies") o.web.jar.reset();
+        else if(a == "--no-logins") o.logins = false;
+        else if(a == "--logins") o.list = true;
+        else if(a == "--forget") { if(!value(o.forget)) return USAGE; }
         else if(a == "--markdown") o.markdown = true;
         else if(a == "--main") o.web.main = true;
         else if(a == "--links") o.links = true;
@@ -194,6 +204,8 @@ int parse(int argc, char** argv, options& o) {
         }
         else o.what = a;
     }
+
+    if(o.list || !o.forget.empty()) return -1;
 
     if(o.what.empty() && !somebody(o)) {
         usage(std::cerr);
@@ -233,6 +245,9 @@ const char* const DECODE = "picture";
 int steer(const options& o) {
     browser::start from;
 
+    // Here and nowhere else: what is printed is the page as anybody has it.
+    if(o.web.jar && o.logins) o.web.jar->keep_with(browser::logins());
+
     sys::box::limits most;
 
     // A JPEG of as many pixels as one may have, 120 million, wants some 1.6 GB
@@ -271,6 +286,32 @@ int steer(const options& o) {
     return browser::browse(from, o.web, coloured(o), o.mouse);
 }
 #endif
+
+/** What is remembered, or one less of them. @return an exit status */
+int remembered(const options& o) {
+    const std::shared_ptr<jlib::net::cookies::keeper> all = browser::logins();
+
+    if(!all) {
+        std::cerr << "jynx: there is nowhere here that is safe to keep a login, so there are none\n";
+        return FAILED;
+    }
+
+    if(!o.forget.empty()) {
+        const std::vector<std::string> before = all->sites();
+
+        if(std::find(before.begin(), before.end(), o.forget) == before.end()) {
+            std::cerr << "jynx: " << o.forget << " is not remembered\n";
+            return FAILED;
+        }
+
+        all->forget(o.forget);
+        std::cerr << "jynx: " << o.forget << " is forgotten\n";
+    }
+
+    if(o.list) for(const std::string& site : all->sites()) std::cout << site << "\n";
+
+    return FINE;
+}
 
 /** Put a number after each link, and give back which number is which. */
 std::vector<int> number_links(page::content& c) {
@@ -358,6 +399,8 @@ int main(int argc, char** argv) {
     web::page p;
 
     try {
+        if(o.list || !o.forget.empty()) return remembered(o);
+
 #ifdef JYNX_TUI
         if(somebody(o)) return steer(o);
 #endif

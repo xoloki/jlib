@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <stdexcept>
 #include <string_view>
 
 namespace jlib {
@@ -39,6 +40,13 @@ const std::size_t MOST = 3000;
 /** A name and a value together, and what an attribute may be. */
 const std::size_t LONGEST = 4096;
 const std::size_t LONGEST_ATTRIBUTE = 1024;
+
+/** How long a site is remembered without a visit, and how it is written down that there was one. */
+const std::time_t DAY = 24 * 60 * 60;
+const std::time_t WITHOUT_A_VISIT = 30 * DAY;
+
+/** What is kept begins with this, and then when it was. */
+const std::string FIRST = "jlib cookies 1 ";
 
 bool one_of(std::string_view s, std::initializer_list<std::string_view> all) {
     return std::find(all.begin(), all.end(), s) != all.end();
@@ -214,9 +222,13 @@ void cookies::take(const std::string& url, const util::http::fields& sent, std::
 
     if(!p.good) return;
 
-    std::lock_guard<std::mutex> hold(m_lock);
+    {
+        std::lock_guard<std::mutex> hold(m_lock);
 
-    for(const std::string& s : sent.all("Set-Cookie")) take_one(p.scheme, p.host, p.path, s, now);
+        for(const std::string& s : sent.all("Set-Cookie")) take_one(p.scheme, p.host, p.path, s, now);
+    }
+
+    if(m_keeper && p.scheme == "https") keep(site(p.host), now);
 }
 
 /** 5.6 and 5.7 of 6265bis: reading one, and whether to keep it. */
@@ -293,7 +305,7 @@ void cookies::take_one(const std::string& scheme, const std::string& host, const
 
     c.domain = domain.empty() ? host : domain;
 
-    const bool safe = scheme == "https";
+    const bool safe = c.safely = scheme == "https";
 
     if(c.secure && !safe) return;
     if(c.site == cookie::same::none && !c.secure) return;
@@ -358,6 +370,9 @@ std::string cookies::give(const std::string& url, const asking& what, std::time_
 
     if(!p.good) return "";
 
+    // Not before, and not for http, over which none of it would go.
+    if(m_keeper && p.scheme == "https") bring(site(p.host), now);
+
     // Whether another site is behind it, of which http is one and https another.
     bool strange = false;
 
@@ -405,7 +420,271 @@ std::size_t cookies::clear() {
     const std::size_t n = m_all.size();
     m_all.clear();
 
+    // Nothing is known of what is remembered, and so what is not here now is
+    // not taken to be gone from there.
+    m_kept.clear();
+    m_cleared++;
+
     return n;
+}
+
+// -- From one time to the next
+
+/**
+ * As the site would send them, one to a line, each after the host that it is
+ * from and the time it goes at:
+ *
+ *     jlib cookies 1 1766700000
+ *     www.example.com 1798236000 id=1; Path=/; SameSite=Lax
+ *     example.com - session=2; Path=/; Domain=example.com
+ */
+std::string cookies::written(const std::string& whose, std::time_t now, std::size_t* many) const {
+    std::vector<const cookie*> all;
+
+    for(const cookie& c : m_all) {
+        if(!c.safely || (c.lasts && c.until <= now) || site(c.domain) != whose) continue;
+
+        // From the directory of a page, and it could not be said as an attribute.
+        if(c.path.find(';') != std::string::npos) continue;
+
+        all.push_back(&c);
+    }
+
+    std::sort(all.begin(), all.end(), [](const cookie* a, const cookie* b) { return a->made < b->made; });
+
+    std::string out;
+
+    for(const cookie* const c : all) {
+        out += c->domain + " " + (c->lasts ? std::to_string((long long)c->until) : "-") + " " + c->name + "=" + c->value + "; Path=" + c->path;
+        if(!c->host_only) out += "; Domain=" + c->domain;
+        out += c->site == cookie::same::strict ? "; SameSite=Strict" : c->site == cookie::same::none ? "; SameSite=None" : "; SameSite=Lax";
+        out += "\n";
+    }
+
+    if(many) *many = all.size();
+
+    return out;
+}
+
+/** @return false if it is not to be had any more. @throws if it is not what was written */
+bool cookies::read(const std::string& whose, const std::string& what, std::time_t now) {
+    const auto bad = [] { return std::runtime_error("what was kept is not what was put there"); };
+
+    // A number that a time can be, and nothing else.
+    const auto number = [](std::string_view s, std::time_t& t) {
+        if(s.empty() || s.size() > 12 || s.find_first_not_of("0123456789") != std::string_view::npos) return false;
+
+        t = std::time_t(std::stoll(std::string(s)));
+        return true;
+    };
+
+    std::size_t at = what.find('\n');
+    std::time_t then;
+
+    if(what.compare(0, FIRST.size(), FIRST) != 0 || at == std::string::npos ||
+       !number(std::string_view(what).substr(FIRST.size(), at - FIRST.size()), then))
+        throw bad();
+
+    // Nor from tomorrow, which is a clock that has been put right, or somebody
+    // who would like it to last.
+    if(now - then > WITHOUT_A_VISIT || then - now > DAY) return false;
+
+    for(at++; at < what.size(); ) {
+        const std::size_t end = std::min(what.size(), what.find('\n', at));
+        const std::string line = what.substr(at, end - at);
+        at = end + 1;
+
+        const std::size_t a = line.find(' '), b = a == std::string::npos ? a : line.find(' ', a + 1);
+
+        if(b == std::string::npos) throw bad();
+
+        const std::string host = line.substr(0, a), until = line.substr(a + 1, b - a - 1);
+        std::time_t t = 0;
+
+        // Of this site, by a name that is written as one is here.
+        if(place_of("https://" + host + "/").host != host || site(host) != whose || (until != "-" && !number(until, t))) throw bad();
+
+        if(until != "-" && t <= now) continue;
+
+        // By the same way in as from the site itself, and last what it is not
+        // to say for itself.
+        take_one("https", host, "/", line.substr(b + 1) + "; Secure" + (until == "-" ? "" : "; Max-Age=" + std::to_string((long long)(t - now))), now);
+    }
+
+    return true;
+}
+
+/** Have what is remembered of a site, if it is and is not here yet. */
+void cookies::bring(const std::string& whose, std::time_t now) {
+    // Whoever comes second waits, since what they would send is not known yet.
+    std::lock_guard<std::mutex> one(m_keeping);
+
+    unsigned long cleared, forgotten;
+
+    {
+        std::lock_guard<std::mutex> hold(m_lock);
+
+        if(m_kept.count(whose)) return;
+
+        // Whatever comes of it, once is enough.
+        m_kept[whose] = kept();
+        cleared = m_cleared;
+        forgotten = m_forgotten[whose];
+    }
+
+    try {
+        const std::vector<std::string> all = m_keeper->sites();
+
+        if(std::find(all.begin(), all.end(), whose) == all.end()) return;
+
+        const std::string what = m_keeper->get(whose);
+
+        bool fresh;
+
+        {
+            std::lock_guard<std::mutex> hold(m_lock);
+
+            // Somebody has said to forget it in the meantime.
+            if(cleared != m_cleared || forgotten != m_forgotten[whose]) return;
+
+            const std::vector<cookie> before = m_all;
+
+            try { fresh = read(whose, what, now); }
+            catch(...) { m_all = before; throw; }
+
+            if(fresh) {
+                kept& k = m_kept[whose];
+                k.here = true;
+                k.last = written(whose, now);
+                // Not when this is, so that this visit is written down.
+                k.when = 0;
+            }
+            else m_trouble = whose + " was remembered, and is not any more: nobody has been there for thirty days";
+        }
+
+        if(!fresh) m_keeper->forget(whose);
+    }
+    catch(std::exception& e) {
+        std::lock_guard<std::mutex> hold(m_lock);
+        m_trouble = whose + " is remembered, but could not be had: " + e.what();
+    }
+}
+
+/**
+ * Have those that came over https go over nothing else from here on, as they
+ * will when they are had again. Nor can what comes over http take their place.
+ */
+void cookies::bind(const std::string& whose) {
+    for(cookie& c : m_all) if(c.safely && site(c.domain) == whose) c.secure = true;
+}
+
+/** Put what there is of a site where it is remembered, if it is, and if that is not there already. */
+void cookies::keep(const std::string& whose, std::time_t now) {
+    std::lock_guard<std::mutex> one(m_keeping);
+
+    std::string what;
+    unsigned long cleared, forgotten;
+
+    {
+        std::lock_guard<std::mutex> hold(m_lock);
+
+        const auto k = m_kept.find(whose);
+
+        if(k == m_kept.end() || !k->second.here) return;
+
+        bind(whose);
+        what = written(whose, now);
+        cleared = m_cleared;
+        forgotten = m_forgotten[whose];
+
+        if(what == k->second.last && now - k->second.when < DAY) return;
+    }
+
+    try {
+        if(what.empty()) m_keeper->forget(whose);
+        else m_keeper->put(whose, FIRST + std::to_string((long long)now) + "\n" + what);
+
+        std::unique_lock<std::mutex> hold(m_lock);
+
+        // Somebody has said to forget it while it was being put there, and
+        // that is what counts.
+        if(forgotten != m_forgotten[whose]) {
+            hold.unlock();
+            return m_keeper->forget(whose);
+        }
+
+        if(cleared != m_cleared) return;
+
+        kept& k = m_kept[whose];
+        k.here = !what.empty();
+        k.last = what;
+        k.when = now;
+    }
+    catch(std::exception& e) {
+        std::lock_guard<std::mutex> hold(m_lock);
+        m_trouble = "What is remembered of " + whose + " could not be changed: " + e.what();
+    }
+}
+
+std::size_t cookies::remember(const std::string& url, std::time_t now) {
+    const place p = place_of(url);
+
+    if(!m_keeper || !p.good || p.scheme != "https") return 0;
+
+    const std::string whose = site(p.host);
+
+    // Whoever says this is at the keys, and is not to be kept waiting there.
+    std::unique_lock<std::mutex> one(m_keeping, std::try_to_lock);
+
+    if(!one) throw std::runtime_error("the last question about it has not been answered yet");
+
+    std::size_t n = 0;
+    std::string what;
+
+    {
+        std::lock_guard<std::mutex> hold(m_lock);
+        what = written(whose, now, &n);
+    }
+
+    if(!n) return 0;
+
+    m_keeper->put(whose, FIRST + std::to_string((long long)now) + "\n" + what);
+
+    std::lock_guard<std::mutex> hold(m_lock);
+
+    bind(whose);
+
+    kept& k = m_kept[whose];
+    k.here = true;
+    k.last = what;
+    k.when = now;
+
+    return n;
+}
+
+std::vector<std::string> cookies::remembered() const { return m_keeper ? m_keeper->sites() : std::vector<std::string>(); }
+
+void cookies::forget(const std::string& whose) {
+    {
+        std::lock_guard<std::mutex> hold(m_lock);
+
+        m_all.erase(std::remove_if(m_all.begin(), m_all.end(), [&whose](const cookie& c) { return site(c.domain) == whose; }), m_all.end());
+        m_kept[whose] = kept();
+        m_forgotten[whose]++;
+    }
+
+    // Not after waiting for what is being done with the keeper: keep() looks
+    // again when it is.
+    if(m_keeper) m_keeper->forget(whose);
+}
+
+std::string cookies::trouble() {
+    std::lock_guard<std::mutex> hold(m_lock);
+
+    std::string s;
+    s.swap(m_trouble);
+
+    return s;
 }
 
 std::size_t cookies::size() const {

@@ -22,8 +22,13 @@
 
 #include <jlib/net/cookies.hh>
 
+#include <functional>
 #include <iostream>
+#include <map>
+#include <memory>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using jlib::net::cookies;
@@ -166,6 +171,242 @@ static void what_is_not_kept() {
     ok("nor from what is not a site", jar("file:///x", { "a=1" }).c.size() == 0 && jar("nonsense", { "a=1" }).c.size() == 0);
 }
 
+// ---------------------------------------------------------------------------
+
+/** Where they are kept, that a test can look into. */
+struct drawer : cookies::keeper {
+    std::map<std::string, std::string> all;
+    int asked = 0, put_there = 0;
+    std::string wrong;                          ///< with what to fail, if with anything
+    std::function<void()> meanwhile;            ///< what happens while it is at work
+
+    std::vector<std::string> sites() override {
+        std::vector<std::string> s;
+        for(const auto& one : all) s.push_back(one.first);
+        return s;
+    }
+
+    std::string get(const std::string& site) override { asked++; const std::string s = all.at(site); work(); return s; }
+    void put(const std::string& site, const std::string& what) override { put_there++; work(); all[site] = what; }
+    void forget(const std::string& site) override { all.erase(site); }
+
+    void work() {
+        if(meanwhile) { const auto m = meanwhile; meanwhile = nullptr; m(); }
+        if(!wrong.empty()) throw std::runtime_error(wrong);
+    }
+};
+
+static const std::string SITE = "https://www.example.com/a/b";
+static const std::string FIRST = "jlib cookies 1 1800000000\n";
+
+static void from_one_time_to_the_next() {
+    std::cout << "\nfrom one time to the next:\n";
+
+    const auto d = std::make_shared<drawer>();
+    const auto jar_with = [&d](jar& j) -> jar& { j.c.keep_with(d); return j; };
+
+    const std::vector<std::string> said = { "in=joey; Path=/; Secure; HttpOnly", "look=dark; Domain=example.com; Path=/; Max-Age=86400000", "here=1; SameSite=Strict",
+                                            "gone=1; Max-Age=0" };
+
+    jar a("https://other.org/", { "o=1" });
+    jar_with(a);
+    a.at(SITE);
+    a.tell(SITE, said);
+    a.tell("http://www.example.com/a/", { "plain=1" });
+
+    ok("nothing is kept by itself", d->all.empty() && a.c.remembered().empty() && a.c.keeps());
+    ok("and then what one site has said by https", a.c.remember(SITE, NOW) == 3 && d->all.size() == 1 && d->all.count("example.com") &&
+       d->all["example.com"].find("plain") == std::string::npos && d->all["example.com"].find("o=1") == std::string::npos, d->all["example.com"]);
+    is("from there on they go nowhere by http", a.at("http://www.example.com/a/b"), "plain=1");
+    a.tell("http://www.example.com/", { "look=evil; Domain=example.com; Path=/", "in=; Path=/; Max-Age=0" });
+    is("nor can what comes by that take their place", a.at(SITE), "here=1; plain=1; in=joey; look=dark");
+    a.tell(SITE, { "later=1; Path=/" });
+    is("one that the site gives after that as well", a.at("http://www.example.com/a/b"), "plain=1");
+    a.tell(SITE, { "later=; Path=/; Max-Age=0" });
+    ok("one from a path that cannot be said is not kept", [&d] {
+        jar odd("https://semi.example.net/a;b/c", { "a=1" });
+        odd.c.keep_with(d);
+        return odd.at("https://semi.example.net/a;b/d") == "a=1" && odd.c.remember("https://semi.example.net/", NOW) == 0;
+    }());
+    ok("which is not what a page over http can say", a.c.remember("http://www.example.com/", NOW) == 0 && a.c.remember("https://nothing.example.net/", NOW) == 0);
+
+    jar b("https://x.org/", {});
+    jar_with(b);
+
+    ok("it is not looked at for anybody else, nor over http", b.at("https://other.org/").empty() && b.at("http://www.example.com/").empty() && d->asked == 0);
+    is("the next time it is as it was", b.at(SITE, "", false, NOW + 1000), "here=1; in=joey; look=dark");
+    is("and what each says of itself still holds", b.at("https://shop.example.com/", "", false, NOW + 1000) + "|" + b.at(SITE, "https://evil.org/", false, NOW + 1000),
+       "look=dark|in=joey; look=dark");
+    is("but none of it goes over http, whatever it said", b.at("http://www.example.com/a/b"), "");
+    ok("it is asked for once", d->asked == 1);
+
+    // From here on it is the site's to change.
+    const int before = d->put_there;
+    b.tell(SITE, {}, NOW + 1000);
+    ok("that there was a visit is written down", d->put_there == before + 1);
+    b.tell(SITE, {}, NOW + 2000);
+    b.tell(SITE, { "in=joey; Path=/; Secure" }, NOW + 2000);
+    ok("and not again for every page", d->put_there == before + 1);
+    b.tell(SITE, { "in=other; Path=/" }, NOW + 3000);
+    ok("what it changes is changed there", d->all["example.com"].find("in=other") != std::string::npos && d->all["example.com"].find("joey") == std::string::npos);
+
+    b.tell("http://www.example.com/", { "in=evil; Path=/", "new=evil" }, NOW + 3000);
+    b.tell(SITE, { "x=1" }, NOW + 3000);
+    ok("but not by http", d->all["example.com"].find("evil") == std::string::npos, d->all["example.com"]);
+
+    b.tell(SITE, { "in=; Path=/; Max-Age=0", "x=; Max-Age=0", "here=; Max-Age=0", "look=; Domain=example.com; Path=/; Max-Age=0" }, NOW + 4000);
+    ok("and when it has taken them all back it is not remembered", d->all.empty() && b.c.remembered().empty());
+    b.tell(SITE, { "in=again; Path=/" }, NOW + 5000);
+    ok("nor again, unless somebody says so", d->all.empty());
+}
+
+static void not_for_ever() {
+    std::cout << "\nnot for ever:\n";
+
+    const std::time_t day = 24 * 60 * 60;
+    const std::string both = FIRST + "www.example.com - s=1; Path=/\nwww.example.com " + std::to_string(NOW + 10 * day) + " t=2; Path=/\n";
+
+    const auto after = [&both](std::time_t t, std::string* why = nullptr, bool* still = nullptr, const std::string& what = "") {
+        const auto d = std::make_shared<drawer>();
+        d->all["example.com"] = what.empty() ? both : what;
+
+        jar j("https://x.org/", {});
+        j.c.keep_with(d);
+
+        const std::string s = j.at(SITE, "", false, t);
+        if(why) *why = j.c.trouble();
+        if(still) *still = d->all.count("example.com");
+        return s;
+    };
+
+    std::string why;
+    bool still = false;
+
+    is("one that has a time goes then, and one that has none stays", after(NOW + 9 * day) + "|" + after(NOW + 11 * day), "s=1; t=2|s=1");
+    is("until nobody has been there for thirty days", after(NOW + 30 * day, &why, &still), "s=1");
+    ok("  and then it is there no longer", after(NOW + 30 * day + 1, &why, &still).empty() && !still && why.find("thirty days") != std::string::npos, why);
+    ok("nor from a time that has not been", after(NOW - 2 * day, &why, &still).empty() && !still);
+
+    jar j(SITE, { "long=1; Expires=Fri, 01 Jan 2100 00:00:00 GMT; Path=/" });
+    const auto d = std::make_shared<drawer>();
+    j.c.keep_with(d);
+    j.c.remember(SITE, NOW);
+    ok("no longer than any may last", after(NOW, nullptr, nullptr, d->all["example.com"]) == "long=1");
+}
+
+static void a_strangers_word() {
+    std::cout << "\na stranger's word:\n";
+
+    // Anybody can put something where these are kept.
+    const auto of = [](const std::string& what, std::string* why = nullptr, const std::string& at = SITE) {
+        const auto d = std::make_shared<drawer>();
+        d->all["example.com"] = what;
+
+        jar j("https://x.org/", {});
+        j.c.keep_with(d);
+
+        const std::string s = j.at(at) + "|" + j.at("https://other.org/") + "|" + j.at("http://www.example.com/");
+        if(why) *why = j.c.trouble();
+
+        // It is not there to be written over by what comes of that either.
+        j.tell(SITE, { "n=1" });
+        if(why && d->all["example.com"] != what) *why += " WRITTEN OVER";
+        return s;
+    };
+
+    std::string why;
+
+    is("what is as it should be", of(FIRST + "example.com - a=1; Path=/; Domain=example.com\n"), "a=1||");
+    is("is not for http, whoever says so", of(FIRST + "www.example.com - a=1; Path=/\n"), "a=1||");
+    is("nor for another site by its domain", of(FIRST + "www.example.com - a=1; Path=/; Domain=other.org\nwww.example.com - b=2; Path=/; Domain=com\n"), "||");
+
+    for(const std::string& bad : { std::string(), std::string("jlib cookies 2 1800000000\n"), std::string("jlib cookies 1 1800000000"), std::string("jlib cookies 1 -5\n"),
+                                   std::string("jlib cookies 1 99999999999999999999\n"), FIRST + "other.org - a=1; Path=/\n", FIRST + "www.example.com a=1\n", FIRST + "x\n",
+                                   FIRST + "www.example.com 12x a=1; Path=/\n", FIRST + "WWW.example.com - a=1\n", FIRST + "joey@www.example.com - a=1\n",
+                                   FIRST + "www.example.com/x - a=1\n", FIRST + "www.example.com - good=1; Path=/\nother.org - a=1\n", FIRST + "\n" }) {
+        is("  not this", of(bad, &why), "||");
+        ok("  and it is said, and let be", why.find("could not be had") != std::string::npos && why.find("WRITTEN") == std::string::npos, why);
+    }
+
+    is("nor a header in the middle of one", of(FIRST + "www.example.com - a=1\r; Path=/\nwww.example.com - b=2; Path=/\n"), "b=2||");
+}
+
+static void when_it_cannot() {
+    std::cout << "\nwhen it cannot:\n";
+
+    const auto d = std::make_shared<drawer>();
+    d->all["example.com"] = FIRST + "www.example.com - in=joey; Path=/\n";
+    d->wrong = "the user said no";
+
+    jar j("https://x.org/", {});
+    j.c.keep_with(d);
+
+    ok("somebody who says no is nobody there", j.at(SITE).empty());
+    const std::string why = j.c.trouble();
+    ok("which is said once", why.find("example.com") != std::string::npos && why.find("said no") != std::string::npos && j.c.trouble().empty(), why);
+
+    d->wrong.clear();
+    j.tell(SITE, { "in=nobody; Path=/" });
+    ok("and what comes of that does not take the place of it", d->all["example.com"].find("joey") != std::string::npos && j.at(SITE) == "in=nobody" && d->asked == 1);
+
+    j.c.clear();
+    ok("until all is forgotten here, and it can be asked for again", j.at(SITE) == "in=joey" && d->asked == 2);
+
+    d->wrong = "locked";
+    j.tell(SITE, { "in=newer; Path=/" });
+    ok("one that cannot be put is said", j.c.trouble().find("locked") != std::string::npos && j.at(SITE) == "in=newer");
+    d->wrong.clear();
+    j.tell(SITE, {});
+    ok("and is put the next time", d->all["example.com"].find("in=newer") != std::string::npos);
+}
+
+static void forgetting() {
+    std::cout << "\nforgetting:\n";
+
+    const auto d = std::make_shared<drawer>();
+    jar j(SITE, { "in=joey; Path=/" });
+    j.c.keep_with(d);
+    j.tell("https://other.org/", { "o=1; Path=/" });
+    j.c.remember(SITE, NOW);
+    j.c.remember("https://other.org/", NOW);
+
+    j.c.forget("example.com");
+    ok("one, here and there, and not the other", j.at(SITE).empty() && j.at("https://other.org/") == "o=1" && d->all.size() == 1 && d->all.count("other.org"));
+
+    j.c.clear();
+    j.tell("https://other.org/", {});
+    ok("what is only here, and it is had again", d->all.count("other.org") && j.at("https://other.org/") == "o=1");
+
+    // While it is being put there, or had from there: whoever said to forget it
+    // has the last word.
+    d->meanwhile = [&j] { j.c.forget("other.org"); };
+    j.tell("https://other.org/", { "o=2; Path=/" });
+    ok("while it is being put there", d->all.empty() && j.c.remembered().empty() && j.at("https://other.org/").empty());
+
+    // All that is here, while one is being put there: that is not the site's
+    // having taken it back.
+    d->all["example.com"] = FIRST + "www.example.com - in=joey; Path=/\n";
+    j.c.clear();
+    j.at(SITE);
+    d->meanwhile = [&j] { j.c.clear(); };
+    j.tell(SITE, { "in=newer; Path=/" });
+    j.tell(SITE, {});
+    ok("nor is what is there lost by what is here being cleared", d->all.count("example.com") && j.at(SITE) == "in=newer", d->all["example.com"]);
+
+    d->all["example.com"] = FIRST + "www.example.com - in=joey; Path=/\n";
+    j.c.clear();
+    d->meanwhile = [&j] { j.c.forget("example.com"); };
+    ok("and while it is being had", j.at(SITE).empty() && d->all.empty());
+
+    d->all["example.com"] = FIRST + "www.example.com - in=joey; Path=/\n";
+    j.c.clear();
+    bool refused = false;
+    d->meanwhile = [&j, &refused] {
+        std::thread([&j, &refused] { try { j.c.remember(SITE, NOW); } catch(std::exception&) { refused = true; } }).join();
+    };
+    ok("whoever is at the keys is not kept waiting", j.at(SITE) == "in=joey" && refused);
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -173,6 +414,11 @@ int main() {
     what_another_site_may_do();
     how_long();
     what_is_not_kept();
+    from_one_time_to_the_next();
+    not_for_ever();
+    a_strangers_word();
+    when_it_cannot();
+    forgetting();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
               << " failure(s)\n";
