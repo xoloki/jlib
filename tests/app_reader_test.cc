@@ -562,7 +562,7 @@ static void the_other_side() {
         return std::string("nothing");
     };
 
-    ok("or why there is none", why("RIFF1234WEBP", here).find("webp") != std::string::npos && why("", here).find("not a picture") != std::string::npos);
+    ok("or why there is none", why("GIF89a", here).find("gif") != std::string::npos && why("", here).find("not a picture") != std::string::npos);
 
     // It may say anything, if a picture has got the better of it.
     std::string bad;

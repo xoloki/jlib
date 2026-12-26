@@ -51,7 +51,7 @@ A password is stars, and nothing typed into a page is kept to be brought back wi
 
 **A link to a picture leads to a page with that in it**, which says how large it is. News sites link the pictures in an article to the whole photograph, and it is not fetched until you press Enter once more.
 
-PNG and JPEG can be shown, up to 64 MB and 120 million pixels, which is more than most cameras make. WebP, GIF, SVG and AVIF cannot, and jynx says which it was.
+PNG, JPEG and WebP can be shown, up to 64 MB and 120 million pixels, which is more than most cameras make. Of a WebP that moves there is the first picture. GIF, SVG and AVIF cannot be shown, and jynx says which it was.
 
 The wheel scrolls. To select text, hold Shift, or Option on a Mac, or start it with `--no-mouse`.
 

@@ -751,6 +751,7 @@ static void a_picture() {
         if(path == "/big.png") return httpserver::reply(200, "OK", std::string(3000000, 'x'), "Content-Type: image/png\r\n");
         if(path == "/a%1b%5bb%20c.jpg") return httpserver::reply(200, "OK", "bytes", "Content-Type: image/jpeg; q=1\r\n");
         if(path == "/w.webp") return httpserver::reply(200, "OK", "bytes", "Content-Type: image/webp\r\n");
+        if(path == "/g.gif") return httpserver::reply(200, "OK", "bytes", "Content-Type: image/gif\r\n");
         if(path == "/no.png") return httpserver::reply(404, "No", "<p>words", "Content-Type: image/png\r\n");
         if(path == "/a.png") return httpserver::reply(200, "OK", "bytes", "Content-Type: image/png\r\nSet-Cookie: seen=1; Path=/\r\n");
         return httpserver::reply(404, "No", "");
@@ -770,7 +771,7 @@ static void a_picture() {
     bool cookie = false, kinds = true;
     for(const httpserver::request& r : s.requests()) {
         cookie = cookie || r.head.find("Cookie:") != std::string::npos;
-        kinds = kinds && r.head.find("Accept: image/png,image/jpeg") != std::string::npos;
+        kinds = kinds && r.head.find("Accept: image/png,image/jpeg;q=0.9,image/webp;q=0.8\r\n") != std::string::npos;
     }
     ok("with no cookies, and leaving none, and saying which kinds are wanted", !cookie && kinds && o.jar->size() == 1);
 
@@ -801,7 +802,9 @@ static void a_picture() {
     };
 
     ok("but not if nobody can show it, or it is another kind", page_why(s.url("/a.png"), o).find("not something to read") != std::string::npos &&
-       page_why(s.url("/w.webp"), small).find("image/webp") != std::string::npos);
+       page_why(s.url("/g.gif"), small).find("image/gif") != std::string::npos);
+    ok("a WebP being one of those, wherever it is", web::read(s.url("/w.webp"), small).type == "image/webp" &&
+       web::read(std::string("RIFF\x0c\0\0\0WEBPVP8 ", 16), "", "a.webp", small).type == "image/webp");
     ok("nor what is an error", page_why(s.url("/no.png"), small).find("not something to read") != std::string::npos, page_why(s.url("/no.png"), small));
 
     small.most_picture = 1000;

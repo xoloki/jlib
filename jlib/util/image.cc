@@ -17,7 +17,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Which picture is which, PNG, and making one smaller. JPEG is in image_jpeg.cc.
+// Which picture is which, PNG, and making one smaller. JPEG is in
+// image_jpeg.cc, and WebP in image_webp.cc and image_vp8.cc.
 
 #include <jlib/util/image.hh>
 #include <jlib/util/inflate.hh>
@@ -141,6 +142,7 @@ picture decode(std::string_view bytes, std::size_t most) {
 
     if(k == "png") return png(bytes, most);
     if(k == "jpeg") return jpeg(bytes, most);
+    if(k == "webp") return webp(bytes, most);
 
     throw error(k.empty() ? "not a picture" : k + ", which there is no decoder for here");
 }

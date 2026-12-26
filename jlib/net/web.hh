@@ -207,7 +207,7 @@ struct options {
 
     /**
      * Say where there are pictures: util::page::options::pictures. And what is
-     * itself one, PNG or JPEG, is then a page with that in it and its bytes are
+     * itself one, PNG, JPEG or WebP, is then a page with that in it and its bytes are
      * not read, since they are for picture() to fetch. It is an error if not.
      */
     bool pictures = false;
@@ -271,8 +271,8 @@ page send(const std::string& url, const std::string& body, const options& o = op
  * Fetch a picture that a page has, and not look at it.
  *
  * As a stylesheet is fetched: with no cookies, and saying nothing of the page.
- * It is asked for as a PNG or a JPEG, which is what util::image reads, and some
- * sites send another kind all the same.
+ * It is asked for as a PNG, a JPEG or a WebP, which is what util::image reads,
+ * and some sites send another kind all the same.
  *
  * @param from the page it is in. If that is from outside, so is this to be
  * @throws error if there is none
