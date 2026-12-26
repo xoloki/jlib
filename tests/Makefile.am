@@ -97,6 +97,7 @@ TESTS = \
 	net_email_test \
 	net_email_received_test \
 	net_email_multipart_test \
+	net_email_depth_test \
 	net_mbox_crlf_test \
 	net_protocol_test \
 	net_imap_test \
@@ -352,6 +353,8 @@ net_same_address_test_LDADD     = $(JNET_LA)
 
 net_email_multipart_test_SOURCES = net_email_multipart_test.cc
 net_email_multipart_test_LDADD   = $(JNET_LA)
+net_email_depth_test_SOURCES     = net_email_depth_test.cc
+net_email_depth_test_LDADD       = $(JNET_LA)
 
 sys_box_test_SOURCES            = sys_box_test.cc confined.hh
 sys_box_test_LDADD              = $(JSYS_LA)
