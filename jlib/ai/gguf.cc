@@ -22,6 +22,7 @@
 #include <jlib/ai/quant.hh>
 
 #include <cstring>
+#include <limits>
 #include <sstream>
 
 namespace jlib {
@@ -193,8 +194,22 @@ void gguf::read_index(std::uint64_t count) {
         if(nd > 4)
             throw exception("a tensor of more than four dimensions");
 
-        for(std::uint32_t d = 0; d < nd; d++)
-            t.shape.push_back(read_pod<std::uint64_t>());
+        // A matrix counts in 32 bits, so a shape that does not fit would
+        // allocate less than read() then copies into it.  Checked a dimension
+        // at a time, so that the product cannot wrap on the way.
+        const std::uint64_t most = std::numeric_limits<std::uint32_t>::max();
+        std::uint64_t n = 1;
+
+        for(std::uint32_t d = 0; d < nd; d++) {
+            const std::uint64_t dim = read_pod<std::uint64_t>();
+
+            if(dim > most || (dim && n > most / dim))
+                throw exception("tensor '" + t.name + "' has a shape too large "
+                                "to hold");
+
+            n *= dim;
+            t.shape.push_back(dim);
+        }
 
         t.type = static_cast<tensor_type>(read_pod<std::uint32_t>());
         t.offset = read_pod<std::uint64_t>();
