@@ -398,6 +398,9 @@ struct options {
     /** Where it runs, and what is open to it there (#520). */
     sandbox::settings box;
 
+    /** Whether the model may run commands (#543). */
+    bool commands = true;
+
     /**
      * Whether to ask for the reply as it is written.
      *

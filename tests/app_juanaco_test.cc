@@ -2642,7 +2642,7 @@ int main() {
                        sc.last_body.find("[This ran in a sandbox: ") != std::string::npos,
                    sc.last_body.substr(0, 300));
 
-                ok("/rules says that it is", says(*p, "/rules", "a build is confined: "), shown(*p).dump());
+                ok("/rules says that it is", says(*p, "/rules", "a build, or a command that writes, is confined: "), shown(*p).dump());
 
                 quit(*p);
 
@@ -2671,7 +2671,7 @@ int main() {
 
                 until(*p, [](const tests::vt& v) { return v.shows("juanaco.  /help"); }, 10.0);
 
-                ok("with no sandbox to be had it says so at the start", shown(*p).shows("a build is not confined, and"),
+                ok("with no sandbox to be had it says so at the start", shown(*p).shows("nothing is confined, so a build"),
                    shown(*p).dump());
 
                 tr.put("built", "");
@@ -2728,6 +2728,78 @@ int main() {
             }
 
             std::remove((tr.path + "/slow").c_str());
+
+            // Commands (#543).
+            tr.put("three.txt", "one\ntwo\nthree\n");
+
+            {
+                std::unique_ptr<tests::pty> p = start({});
+
+                const auto calls = [&](const std::string& args) { sc.calls = { { "c1", "run", args } }; };
+
+                if(sandbox) {
+                    calls(R"x({"command":"cat three.txt | tail -2; echo $((6*7))"})x");
+
+                    ok("a command that reads is run and nobody is asked", asks(*p, "look").empty() &&
+                       shown(*p).shows(":: run cat three.txt | tail -2; echo $((6*7))") && shown(*p).shows("|  three") &&
+                       shown(*p).shows("|  42") && sc.last_body.find("exit 0\\ntwo\\nthree\\n42") != std::string::npos,
+                       sc.last_body.substr(0, 200) + shown(*p).dump());
+
+                    calls(R"({"command":"sleep 50"})");
+
+                    p->send("wait\r");
+                    p->settle(1.5);
+
+                    const auto from = std::chrono::steady_clock::now();
+
+                    p->send("\x1b");
+
+                    until(*p, [](const tests::vt& v) { return v.shows("cancelled --"); }, 10.0);
+
+                    ok("Escape ends one", shown(*p).shows("cancelled --") &&
+                       std::chrono::steady_clock::now() - from < std::chrono::seconds(5), shown(*p).dump());
+                }
+
+                calls(R"({"command":"echo made > made.txt","writes":true})");
+
+                std::string q = asks(*p, "make it");
+
+                ok("one that writes is asked about, whole", q.find("? run echo made > made.txt?") == 0 &&
+                   tr.get("made.txt").empty() && (q.find("[a]") != std::string::npos) == sandbox, q + shown(*p).dump());
+
+                answer(*p, "y");
+
+                ok("  yes runs it", tr.get("made.txt") == "made\n", shown(*p).dump());
+
+                calls(R"({"command":"for i in 1 2 3; do\n  echo $i >> made.txt\ndone","writes":true})");
+                q = asks(*p, "more");
+
+                ok("one of several lines is written out above the question", shown(*p).shows(":: run (writes) for i in 1 2 3; do") &&
+                   shown(*p).shows("  echo $i >> made.txt") && shown(*p).shows("done") &&
+                   q.find("(all of it is above)") != std::string::npos, q + shown(*p).dump());
+
+                answer(*p, "n");
+
+                ok("  no does not", tr.get("made.txt") == "made\n");
+                ok("/rules says how it is with commands", says(*p, "/rules", sandbox
+                       ? "but a command that only reads is not" : "and so is one that only reads"), shown(*p).dump());
+
+                quit(*p);
+            }
+
+            {
+                std::unique_ptr<tests::pty> p = start({ "--no-commands" });
+
+                sc.calls = { { "c1", "run", R"({"command":"echo x > never"})" } };
+
+                asks(*p, "look");
+
+                ok("--no-commands is no such tool", shown(*p).shows("no such tool") &&
+                   sc.last_body.find(R"("name":"run","description")") == std::string::npos && tr.get("never").empty(),
+                   shown(*p).dump());
+
+                quit(*p);
+            }
 
             sc.calls.clear();
             sc.calls_each_prompt = false;
@@ -3464,7 +3536,9 @@ int main() {
         };
 
         {
-            std::unique_ptr<tests::pty> p = start({}, "C");
+            // With no commands there is no note about a sandbox, which where
+            // there is none is longer than a row.
+            std::unique_ptr<tests::pty> p = start({ "--no-commands" }, "C");
 
             ok("before anything is asked the top line is not a prompt",
                shown(*p).row(0) == "(no task yet)", shown(*p).row(0));

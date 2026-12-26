@@ -44,7 +44,12 @@
 #include <jlib/util/http.hh>
 #include <jlib/util/URL.hh>
 
+#include "certificate.hh"
+
 #include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -351,6 +356,79 @@ static void a_target_for_somewhere_else() {
        why.find("example.com") != std::string::npos, why);
 }
 
+/**
+ * One that says that it will stay, and is gone when it is next needed: Anthropic,
+ * after a build that took a while. The first POST after that failed, "the
+ * connection closed before the message head ended, after 0 octets", and with it
+ * the conversation.
+ */
+static void a_server_that_hangs_up(bool secure) {
+    std::cout << "\na server that hangs up in between" << (secure ? ", over TLS" : "") << ":\n";
+
+    const std::string cert = "net_http_connection_cert.pem", key = "net_http_connection_key.pem";
+
+    if(secure) {
+        ok("a certificate", make_cert(cert, key));
+        ::setenv("SSL_CERT_FILE", cert.c_str(), 1);
+    }
+
+    std::atomic<int> accepts{0}, requests{0}, gone{0};
+
+    sys::server server(0,
+                       [&](sys::socketstream& s, const sys::peer&) {
+                           accepts++;
+
+                           try {
+                               const util::http::Request q = util::http::read_request_head(s);
+
+                               util::http::read_body(s, q.body_framing(), q.content_length());
+                               requests++;
+                               s << "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
+                                 << std::flush;
+                           }
+                           catch(std::exception&) {}
+
+                           gone++;
+                       },
+                       "127.0.0.1", secure ? sys::tls_context::server(cert, key) : sys::tls_context());
+
+    server.on_error([](const std::exception&, const sys::peer&) {});
+
+    std::thread th([&server]{ server.run(); });
+
+    const util::URL at((secure ? "https://localhost:" : "http://127.0.0.1:") + std::to_string(server.port()) + "/");
+
+    {
+        http::connection c(at);
+
+        const auto post = [&]() -> std::string {
+            try { return c.request("POST", at, util::http::fields(), "body").body(); }
+            catch(std::exception& e) { return e.what(); }
+        };
+
+        ok("the first is answered", post() == "ok" && c.live());
+
+        // It has hung up, and what it sent when it did has got here.
+        for(int i = 0; i < 200 && gone < 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+        const std::string second = post();
+
+        ok("and the second, on another", second == "ok", second);
+        ok("  which was sent once", requests == 2 && accepts == 2,
+           std::to_string(requests) + " of " + std::to_string(accepts));
+    }
+
+    server.stop();
+    th.join();
+
+    if(secure) {
+        ::unsetenv("SSL_CERT_FILE");
+        std::remove(cert.c_str());
+        std::remove(key.c_str());
+    }
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -359,10 +437,12 @@ int main() {
     a_body_taken_as_it_arrives();
     a_body_that_is_not_read();
     a_target_for_somewhere_else();
+    a_server_that_hangs_up(false);
+    a_server_that_hangs_up(true);
 
     // What a green run does not establish.
     //
-    // **Not TLS.** Every connection here is plain http. The socket comes from
+    // **Hardly TLS.** All but one connection here is plain http. The socket comes from
     // the same transport() the one-shot client uses, so https should work the
     // same way, and "should" is not a test.
     //
@@ -371,11 +451,9 @@ int main() {
     // Not concurrency. A connection belongs to one thread, the header says so,
     // and nothing here tries two.
     //
-    // Not a server that closes *between* requests without saying so -- the
-    // socket would fail on the next write and the connection would reopen,
-    // which is the same path as the Connection: close case above but arrived
-    // at by a timeout. Untested because making a server drop a connection at a
-    // chosen moment needs more harness than the case is worth today.
+    // Not a server that hangs up at the moment that a request is sent. One
+    // that did so before is seen; this one is a failure, since nobody can tell
+    // whether it acted on it.
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
               << " failure(s)\n";
 

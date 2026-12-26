@@ -50,7 +50,7 @@ static bool no_gpu = false;
 
 /** Metal did not come up: a failure, but in a sandbox, which has no GPU. */
 [[maybe_unused]] static void without_metal(const std::string& why) {
-    if(tests::confined()) no_gpu = true;
+    if(jlib::tests::confined()) no_gpu = true;
     else ok("  the Metal backend comes up", false, why);
 }
 

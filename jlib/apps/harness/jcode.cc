@@ -427,6 +427,8 @@ std::string system_prompt(const std::vector<tool>& tools, format want,
             "- use one block per change, and as many blocks as you need\n"
             "- do not return the whole file, and do not abbreviate with "
             "\"...\": only the lines you are changing\n"
+            "- to make a new file, use one block with nothing in SEARCH and "
+            "all of the file below the =======\n"
             "- if a change is not needed, or the request is unclear, say so "
             "in prose and return no blocks at all\n" + asking;
 
@@ -662,6 +664,16 @@ std::string argument(const std::string& json, const std::string& key) {
     catch(std::exception&) { return std::string(); }
 }
 
+/** Whether a call said yes to `key`: a small model may write it as a word. */
+bool flag_asked(const std::string& json, const std::string& key) {
+    try {
+        util::json::object::ptr o = util::json::object::create(json);
+
+        return o->get(key).bool_or(false) || o->get(key).str_or(std::string()) == "true";
+    }
+    catch(std::exception&) { return false; }
+}
+
 /** How much of `s` to keep for at most `n` bytes without cutting through a
  *  character, which would not be UTF-8 and so not be JSON either. */
 std::size_t whole_characters(const std::string& s, std::size_t n) {
@@ -824,7 +836,7 @@ std::string from_root(const std::string& root, const std::string& path) {
  * same thing another way.
  */
 std::string refused(const guard& may, rules::act what, const std::string& target,
-                    rules::ruling r)
+                    rules::ruling r, const std::string& brief = std::string())
 {
     // Allowed to run in a sandbox is not allowed to run without one.
     const bool loose = what == rules::act::run && may.how.box.on && !sandbox::missing().empty();
@@ -865,7 +877,7 @@ std::string refused(const guard& may, rules::act what, const std::string& target
         return "error: " + doing + " needs somebody's permission, and there is nobody to ask. "
                "Go on without it.";
 
-    const consent c = may.ask(what, target, r.why, !leak && !loose);
+    const consent c = may.ask(what, brief.empty() ? target : brief, r.why, !leak && !loose);
 
     if(c == consent::yes || c == consent::always) {
         if(leak) known.built = true;
@@ -1053,6 +1065,20 @@ void has_seen(const guard& may, const std::string& root, const std::string& name
 std::string say_call(const ran& c) {
     if(!c.failed.empty()) return c.name + " failed: " + c.failed;
 
+    // The one that somebody reads each time, so without what JSON puts in it.
+    if(c.name == "run" && c.known) {
+        const std::string command = argument(c.arguments, "command");
+
+        const bool writes = flag_asked(c.arguments, "writes");
+
+        // All of one that is about to be asked about: this is where it is seen.
+        const std::size_t most = writes ? command.size() : std::min<std::size_t>(command.size(), 400);
+
+        if(!command.empty())
+            return std::string("run ") + (writes ? "(writes) " : "") +
+                   command.substr(0, whole_characters(command, most)) + (most < command.size() ? " ..." : "");
+    }
+
     return c.name + (c.arguments.empty() ? std::string() : " " + c.arguments) +
            (c.known ? "" : " -- no such tool");
 }
@@ -1083,6 +1109,204 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                           std::size_t cap)
 {
     return toolbox(root, build, cap, guard());
+}
+
+namespace {
+
+/** What is closed to a program that runs in the project, for `reads` one that
+ *  only reads, which nobody is asked about. */
+void close_to(sandbox::manner& how, const guard& may, const std::string& root, bool reads) {
+    const std::string top = under(root, ".");
+
+    // **Our own rules by what is there, for one that may write**: a project's
+    // tests make a `.pem` and read it back. What git is told to leave alone,
+    // and is not in a directory of such, is what somebody put there.
+    how.unread.clear();
+
+    if(!reads && kept_by_git(top)) {
+        std::string got, err;
+
+        try {
+            if(sys::run(git_in(top, { "ls-files", "-oiz", "--exclude-standard", "--directory" }), got, err) == 0) {
+                std::istringstream names(got);
+
+                for(std::string f; std::getline(names, f, '\0'); ) {
+                    if(!f.empty() && f.back() == '/') f.pop_back();
+
+                    // One that was agreed to is opened again below.
+                    if(may.gate.judge(rules::act::read, f, top + "/" + f).says != rules::answer::allow)
+                        how.unread.push_back(rules::close_path(top + "/" + f));
+                }
+            }
+        }
+        catch(std::exception&) { reads = true; }
+    }
+    else reads = true;
+
+    for(const rules::closure& c : may.gate.closed(rules::act::read, top, *may.memory, reads))
+        how.unread.push_back(c);
+
+    how.unwritten = may.gate.closed(rules::act::edit, top, *may.memory);
+}
+
+/** `text` in at most `cap` bytes, and of a longer one the end as well: that is
+ *  where it says what went wrong. */
+std::string both_ends(const std::string& text, std::size_t cap) {
+    if(text.size() <= cap) return text;
+
+    const std::size_t head = whole_characters(text, cap / 3);
+    std::size_t tail = text.size() - (cap - cap / 3);
+
+    // From the start of a line, if there is one near.
+    const std::size_t line = text.find('\n', tail);
+
+    if(line != std::string::npos && line - tail < 400) tail = line + 1;
+    else while(tail < text.size() && (static_cast<unsigned char>(text[tail]) & 0xc0) == 0x80) tail++;
+
+    return text.substr(0, head) + "\n[" + std::to_string(tail - head) + " bytes left out of " +
+           std::to_string(text.size()) + "]\n" + text.substr(tail);
+}
+
+/** Why `command` is not one to be run, or empty. */
+std::string not_a_command(const std::string& command) {
+    if(command.find_first_not_of(" \t\n") == std::string::npos) return "no command given";
+
+    // **What somebody is asked about is what is run**, so nothing that would
+    // show it as something else: a control character, or one that turns the
+    // direction of the text round.
+    for(std::size_t i = 0; i < command.size(); i++) {
+        const unsigned char c = static_cast<unsigned char>(command[i]);
+
+        const bool turns = command.compare(i, 2, "\xe2\x80") == 0 && i + 2 < command.size()
+            ? static_cast<unsigned char>(command[i + 2]) >= 0xaa && static_cast<unsigned char>(command[i + 2]) <= 0xae
+            : command.compare(i, 2, "\xe2\x81") == 0 && i + 2 < command.size() &&
+              static_cast<unsigned char>(command[i + 2]) >= 0xa6 && static_cast<unsigned char>(command[i + 2]) <= 0xa9;
+
+        if((c < ' ' && c != '\n' && c != '\t') || c == 0x7f || turns)
+            return "the command has a control character in it";
+    }
+
+    return "";
+}
+
+/** The tool that runs a command (#543). */
+tool command_tool(const std::string& root, const guard& may) {
+    tool t;
+
+    const bool held = may.how.box.on && sandbox::missing().empty();
+
+    t.name = "run";
+    t.description = std::string("Run a command with bash in the project root, and answer with its exit status and "
+                                "output. ") +
+        (held ? "It runs in a sandbox with no network. Unless writes is true it can change nothing, except in "
+                "$TMPDIR, and runs without the user being asked. Set writes to true for what has to change "
+                "files, build, or run tests: the user is then asked first."
+              : "The user is asked first.") +
+        " For reading a file or finding a string, read_file and search are better.";
+    t.parameters =
+        R"({"type":"object","properties":{"command":{"type":"string",)"
+        R"("description":"the command, as it would be typed"},)"
+        R"("writes":{"type":"boolean","description":"it changes files, builds, or runs tests; default false"},)"
+        R"("seconds":{"type":"integer","description":"the most it may take, 120 if not given, at most 3600"}},)"
+        R"("required":["command"]})";
+
+    t.run = [root, may, held](const std::string& args) -> std::string {
+        const std::string command = argument(args, "command");
+        const std::string wrong = not_a_command(command);
+
+        if(!wrong.empty()) return "error: " + wrong;
+
+        std::size_t seconds = std::string::npos;
+
+        if(!line_asked(args, "seconds", seconds)) return "error: seconds is a whole number, from 1";
+
+        if(seconds == std::string::npos) seconds = 120;
+
+        const bool writes = !held || flag_asked(args, "writes");
+
+        // On one line, for a question and for a rule in `granted`.
+        std::string shown;
+
+        for(const char c : command) shown += c == '\n' ? std::string(" \\n ") : std::string(1, c == '\t' ? ' ' : c);
+
+        rules::ruling r = may.gate.judge(rules::act::run, command);
+
+        if(!writes) {
+            // Asked about only where a rule of the user's says so.
+            if(r.says == rules::answer::ask && r.why.empty()) r.says = rules::answer::allow;
+
+            const std::string no = r.says == rules::answer::allow ? std::string()
+                                                                  : refused(may, rules::act::run, shown, r);
+
+            if(!no.empty()) return no;
+        }
+        else {
+            // **All of it is seen by whoever says yes.** It is on the screen as
+            // the call that was made, see say_call(), and a question has a few
+            // rows, so a long one is not there again.
+            if(command.size() > 4000 || std::count(command.begin(), command.end(), '\n') > 40)
+                return "error: that is too long to ask the user about. Put it in a file, as an edit, "
+                       "and run that.";
+
+            const bool here = shown.size() <= 160 && command.find('\n') == std::string::npos;
+
+            const std::string no = refused(may, rules::act::run, shown, r, here ? shown :
+                shown.substr(0, whole_characters(shown, 100)) + " ... (all of it is above)");
+
+            if(!no.empty()) return no;
+
+            // It may have changed what a build runs.
+            may.memory->built = false;
+        }
+
+        sandbox::manner how = may.how;
+
+        how.reads_only = !writes;
+        how.where = under(root, ".");
+        how.shares_scratch = true;
+        how.most = std::chrono::seconds(std::min<std::size_t>(seconds, 3600));
+
+        if(!held) how.box.on = false;
+        else close_to(how, may, root, !writes);
+
+        // As it comes, and not all of it.
+        const std::size_t enough = 12;
+        std::size_t lines = 0;
+        std::string line;
+
+        const auto tell = [&](const std::string& some) {
+            if(!may.show) return;
+
+            for(const char c : some) {
+                if(c != '\n') { if(line.size() < 400) line += c; continue; }
+
+                if(lines++ < enough) may.show(line);
+
+                line.clear();
+            }
+        };
+
+        how.heard = tell;
+
+        try {
+            const sandbox::outcome o = sandbox::run({ "/bin/bash", "-c", command }, root, how);
+
+            if(!line.empty()) tell("\n");
+            if(may.show && lines > enough) may.show("... " + std::to_string(lines - enough) + " more lines");
+
+            return "exit " + std::to_string(o.status) + "\n" +
+                   (o.late ? "[It was stopped after " + std::to_string(how.most.count()) + " seconds]\n" : "") +
+                   (o.status && !o.late && held ? sandbox::explain(how) + "\n" : "") +
+                   both_ends(o.output, 32 * 1024);
+        }
+        catch(std::exception& e) {
+            return std::string("error: could not run it: ") + e.what();
+        }
+    };
+
+    return t;
+}
+
 }
 
 std::vector<tool> toolbox(const std::string& root, const std::string& build,
@@ -1407,6 +1631,7 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                     sandbox::manner how = may.how;
 
                     if(!sandbox::missing().empty()) how.box.on = false;
+                    else if(how.box.on) close_to(how, may, root, false);
 
                     const sandbox::outcome o = sandbox::run(argv, root, how);
 
@@ -1415,7 +1640,7 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                     // would try to mend what is not broken: at the top, where
                     // it is not what is cut off.
                     return capped("exit " + std::to_string(o.status) + "\n" +
-                                  (o.status && how.box.on ? sandbox::explain(how.box) + "\n" : "") +
+                                  (o.status && how.box.on ? sandbox::explain(how) + "\n" : "") +
                                   o.output, cap);
                 }
                 catch(std::exception& e) {
@@ -1427,6 +1652,8 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
             out.push_back(t);
         }
     }
+
+    if(may.commands) out.push_back(command_tool(root, may));
 
     return out;
 }
@@ -3023,23 +3250,29 @@ std::vector<result> apply(const reply& r, const std::string& root, bool dry_run)
         // to make and becomes content exactly here.
         std::string want = e.content;
 
+        // **A block that looks for nothing, where there is nothing, is the
+        // file** (#565): what a model writes that wants to make one, and the
+        // only way in this format.
+        const bool makes = had.empty() && !e.hunks.empty() &&
+            e.hunks[0].search.find_first_not_of(" \t\r\n") == std::string::npos;
+
         if(!e.hunks.empty()) {
-            if(!found) {
+            if(!found && !makes) {
                 one.why = "\"" + e.name + "\" does not exist, so there is "
-                          "nothing for a search block to match";
+                          "nothing for a search block to match; to make it, leave SEARCH empty";
 
                 out.push_back(one);
 
                 continue;
             }
 
-            want = had;
+            want = makes ? e.hunks[0].replace : had;
 
             bool bad = false;
 
             bool unwrapped = false;
 
-            for(std::size_t h = 0; h < e.hunks.size() && !bad; h++) {
+            for(std::size_t h = makes ? 1 : 0; h < e.hunks.size() && !bad; h++) {
                 std::string look = e.hunks[h].search;
                 std::string put = e.hunks[h].replace;
 

@@ -24,6 +24,7 @@
 // It is run in the C locale, where what it draws is ASCII and a byte is a cell,
 // which is all vt.hh knows.
 
+#include "confined.hh"
 #include "httpserver.hh"
 #include "pty.hh"
 #include "vt.hh"
@@ -546,6 +547,17 @@ static void looking_at_pictures(const httpserver::server& s) {
     j.keys("\t");
     ok("one can be chosen, and says whose it is", j.says("Enter shows the picture, from 127.0.0.1:") && !j.screen().shows("ANOTHER SITE"), j.dump());
     j.keys("\r");
+
+    // Decoded in a box and nowhere else, and macOS has none inside of a sandbox.
+    if(tests::confined()) {
+        ok("SKIP the rest, this being in a sandbox, where there is no box: it says that it cannot",
+           j.says("There is no way to decode a picture safely here") && !j.screen().shows("@@@"), j.dump());
+        j.keys("q");
+        j.ended();
+
+        return;
+    }
+
     ok("and is shown when it is asked for", j.says("Enter closes the picture") && asked() == 1, j.dump());
 
     // In this terminal, which has eight colours, by how light it is: what is in

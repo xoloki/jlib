@@ -207,7 +207,9 @@ Response request(const std::string& method,
  * early -- that last because the stream is then not at a message boundary and
  * the next read would take the rest of a body for a status line. A caller
  * checks `live()` or simply keeps calling: a dead connection reopens on the
- * next request, which is what a pool would have done anyway.
+ * next request, which is what a pool would have done anyway. So does one that
+ * the server hung up on in between, for having been quiet too long, which
+ * `live()` does not know of: it is looked at before anything is sent.
  */
 class connection {
 public:

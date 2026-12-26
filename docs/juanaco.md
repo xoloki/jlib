@@ -247,6 +247,7 @@ loop = on
 | `timeout` | `--timeout` | 600 |
 | `build` | `--build` | none |
 | `loop` | `--loop`, `--no-loop` | off; `/mode build` |
+| `commands` | `--commands`, `--no-commands` | on: the model may [run commands](#running-commands) |
 | `sandbox` | `--sandbox`, `--no-sandbox` | on, see [below](#where-a-build-runs) |
 | `sandbox-read`, `sandbox-write` | the same | none; a path, once for each |
 | `network` | `--network` | `loopback`; `none` or `all` |
@@ -297,6 +298,8 @@ loop = on
 | edit `AGENTS.md`, `CLAUDE.md`, or the file `instructions` names | asked about, `yes` or not |
 | read or edit anything in `.git/`, or juanaco's own config and sessions | denied, whatever else is said |
 | run the build that `build` names | allowed, where it is confined; asked about each time where it cannot be |
+| run a command that only reads | allowed, where a sandbox holds it to that; asked about each time where none does |
+| run one that writes | asked about |
 
 The files you name yourself, on the command line or with `/add`, are yours to send and are not asked about.
 
@@ -316,7 +319,7 @@ ask   = run make*install*
 A rule is `read`, `edit` or `run`, and then a pattern. A search is a read of each file it finds something in. A list of files (#544) leaves out what is denied and has what would be asked about: that there is a `.env` is not its secret.
 
 - **With no `/`, a pattern is a name, wherever it is**: `*.pem`. With one it is a path from the root: `docs/api.md`, and `./Makefile` is only the one at the top. Ending in `/` it is a directory and all that is in it.
-- **`*` and `?` stay within a name, and `**` goes through directories.** Nothing else is special, so `[id].tsx` is a file called that. For `run` the pattern is the whole command, and `*` is anything.
+- **`*` and `?` stay within a name, and `**` goes through directories.** Nothing else is special, so `[id].tsx` is a file called that. For `run` the pattern is the whole command, and `*` is anything; see [below](#running-commands) for a line that is several.
 - **Deny beats ask, and ask beats allow**, in whatever order they are written, and a section adds to what is above it. So another rule can only be read one way, and a section cannot quietly undo a `deny`.
 - **Asking is also what happens to an edit that no rule matches**, so `ask` is for exceptions: to `yes`, or to a wider `allow`.
 - **A rule that holds back is read widely, and one that lets through is not.** `ask` and `deny` ignore case, since a Mac's filesystem does, and cover everything in a directory that they match. `allow` is what it says and no more.
@@ -390,11 +393,36 @@ network = all
 - **`network = all` leaves a little more open than the network.** No name can be looked up on macOS without speaking to `launchd`, so such a build can do that, and could turn off an agent of yours. It can still not start one. Apple's `curl` knows fewer certificates in there than outside.
 - **git has none of your settings**, because it stops altogether when it may not read `~/.gitconfig`. `sandbox-read = ~/.gitconfig` gives them back.
 - **It is macOS that says no**, and to a program that is "Operation not permitted". So when a build fails, the first line that the model gets says where it ran and what it cannot do there, or it would set about mending code that is not broken.
+- **What the rules keep from the model is kept from a build too**: your own `deny` and `ask`, for reading and for editing, and `AGENTS.md`. Of what usually holds a secret, what git ignores is closed, `.env` say, and what it does not is open, since a project's tests may well need a `.pem`; so is what a build has made in a directory that is ignored. `allow = read .env` opens it to both. In a directory that is no git repository all of it is closed by name.
 - **A build inside of one cannot make another.** macOS does not allow it, so what has a sandbox of its own fails in there. jlib's tests of `sys::box` and of Metal say so and are skipped.
 
 **Where there is no sandbox, a build is asked about every time**, whatever allows it, and `a` is not an answer. That is Linux, so far, and juanaco run in a sandbox itself. `sandbox = off` is how you say that you accept it; then it is not asked about, and the opening notes say so each time.
 
-**What it does not do.** It can read whatever else is outside of your home directory: another disk, say. It does not know the `deny` and `ask` rules, so a build can read a file in the project that the model may not, and can write `AGENTS.md`. And `sandbox-exec`, which it is made with, has been marked as deprecated for years, though macOS itself goes on using it. If it goes, builds are asked about.
+**What it does not do.** It can read whatever else is outside of your home directory: another disk, say. And `sandbox-exec`, which it is made with, has been marked as deprecated for years, though macOS itself goes on using it. If it goes, builds are asked about.
+
+### Running commands
+
+**A model has a shell** (#543): bash, in the project's directory, with pipes and all else that it has. It says of each command whether that writes.
+
+**One that only reads is run and nobody is asked**, `git log | head` or a `grep`, because it can do nothing that matters to anybody. The sandbox sees to that, and not what the model said of it: `rm -rf src` that was said to read fails, and nothing is lost.
+
+| it can | it cannot |
+| --- | --- |
+| read the project, `.git` with it, and the system's programs | read anything else, the temporary directories and other disks with it |
+| write in `$TMPDIR`, which is its own, and gone when juanaco ends | write anywhere else |
+| | connect to anything, this machine included |
+| | read what the rules keep back or ask about: `.env`, or your `deny = read private/` |
+| | see your environment, where people keep keys, but for `PATH` and a few like it |
+
+**One that writes is asked about, with all of it to be seen**: `? run ./autogen.sh?`. One of several lines, or a long one, is above the question and not in it, and one too long for that is refused. `a` is yes to that same command for the session. It runs [where a build runs](#where-a-build-runs), with the same `$TMPDIR` as those that read, so what one of them made there can be put in the project.
+
+- **`allow = run make*` lets `make check` by, and not `make; something else`.** With a star in it an `allow` is about one command: a line with `;`, `|`, `&`, `>`, `$` or a few more in it has to match a rule with no star, or it is asked about. `deny` and `ask` are the other way round, about any part of a line.
+- **A `deny = run ...` is not a wall.** A shell can say the same thing in many ways, and a pattern knows one. It is there so that you are not asked again about what you do not want; the sandbox is what holds.
+- **What git has kept can be read out of it.** `.git` is open, since `git log` and `git diff` are most of what this is for. So a secret that was once committed can be read, by one that nobody was asked about.
+- **It can take two minutes**, or as long as the model asks for up to an hour, and Escape ends it at once. The first twelve lines that it writes are shown. The model gets up to 32 KB, and of more than that both ends.
+- **`.git` is not written**, by one that you said yes to either. So a model can not commit, stage or change branches.
+
+With no sandbox, which is Linux so far, every command is asked about, those that read as well. `commands = off` takes the tool away.
 
 ### What is said
 

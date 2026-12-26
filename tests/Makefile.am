@@ -322,8 +322,8 @@ app_jhttpd_test_CPPFLAGS = $(AM_CPPFLAGS) $(PWHASH_CPPFLAGS)
 app_jhttpd_test_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
                            $(OPENSSL_LIBS) $(SODIUM_LIBS)
 
-net_http_connection_test_SOURCES = net_http_connection_test.cc
-net_http_connection_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
+net_http_connection_test_SOURCES = net_http_connection_test.cc certificate.hh
+net_http_connection_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_keepalive_test_SOURCES = net_http_keepalive_test.cc certificate.hh
 net_http_keepalive_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
@@ -480,7 +480,7 @@ app_reader_test_SOURCES = app_reader_test.cc $(top_srcdir)/jlib/apps/browser/pic
 app_reader_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 
 # jynx on a terminal of its own.  JYNX overrides the path, as JUANACO does.
-app_browse_test_SOURCES = app_browse_test.cc httpserver.hh pty.hh vt.hh
+app_browse_test_SOURCES = app_browse_test.cc confined.hh httpserver.hh pty.hh vt.hh
 app_browse_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jynx_run_test_SOURCES = app_jynx_run_test.cc httpserver.hh pty.hh

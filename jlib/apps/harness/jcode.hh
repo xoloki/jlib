@@ -490,6 +490,12 @@ struct guard {
      * a build that can do no harm.
      */
     sandbox::manner how;
+
+    /** Whether a model may run commands (#543), and not only the build. */
+    bool commands = false;
+
+    /** Shows a person what a command writes, a line at a time. */
+    std::function<void(const std::string&)> show;
 };
 
 /**
@@ -516,6 +522,13 @@ void has_seen(const guard& may, const std::string& root, const std::string& name
  * - **`build`** runs the command named in `build`, in a sandbox where there is
  *   one (#520), and **is not registered at all when that is empty**. A jcode given no `--build` cannot run anything.
  *
+ * - **`run`** runs a command in a shell (#543), and is there when `may.commands`
+ *   is. **Nobody is asked about one that only reads**, where there is a sandbox
+ *   to hold it to that: it changes nothing, reaches nobody, and does not see
+ *   what the rules keep from a model. One that writes is asked about, as an edit
+ *   is, unless a rule allows it. A model says which of the two it is, and if it
+ *   says the wrong one the command fails and nothing has happened.
+ *
  * ## What bounds them
  *
  * **Containment is by resolution, not inspection.** Every path is resolved
@@ -523,7 +536,7 @@ void has_seen(const guard& may, const std::string& root, const std::string& name
  * mechanism apply() uses for writes -- so `..`, an absolute path and a symlink
  * pointing out are one refusal rather than three checks that happen to agree.
  *
- * **No shell.** `build` is split on whitespace and run through
+ * **No shell, for the build.** `build` is split on whitespace and run through
  * `sandbox::run(argv, ...)`, which starts a program with no `/bin/sh` involved.
  * So `&&`, `|` and `>` do not work, deliberately: `sys.hh` records that jlib
  * had five `shell()` callers interpolating strings they did not choose, two of
