@@ -70,6 +70,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     const page::content c = page::read(d, s.of(d), o);
 
     safe(c.title, in);
+    safe(c.description, in);
     for(const std::string& l : c.links) safe(l, in);
 
     // Somewhere that one can be fetched from, and nothing else.

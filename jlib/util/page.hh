@@ -222,6 +222,12 @@ struct content {
     std::string title;
     std::string language;
 
+    /**
+     * What it says of itself for a search engine or a link to it to show, in
+     * its head and nowhere that it is read. A thousand characters at the most.
+     */
+    std::string description;
+
     std::vector<block> blocks;
     std::vector<container> containers;
     std::vector<region> regions;

@@ -782,6 +782,24 @@ page made_of(session& s, const std::string& bytes, const std::string& sent_as, c
     return out;
 }
 
+/**
+ * Put what a page says of itself into it, if there is next to nothing else in
+ * it. Not if that is one of the few things there are, or if it is not the page.
+ */
+void describe(page& p) {
+    const std::string& said = p.content.description;
+
+    if(!p.scripts || !p.refused.empty() || said.empty() || words(p.content, 4000).find(said) != std::string::npos) return;
+
+    util::page::block b;
+    util::page::piece all;
+
+    all.text = "This page says of itself: " + said;
+    b.apart = true;
+    b.text.push_back(all);
+    p.content.blocks.push_back(b);
+}
+
 /** Where a page sends whoever reads it, if it does so at once. */
 std::string refresh(const std::string& bytes, const std::string& where) {
     if(bytes.size() > 65536) return "";
@@ -876,6 +894,8 @@ static page fetched(const std::string& url, const std::string* body, const optio
         p.status = a.response.status();
         p.outside = outside;
         p.refused = refusal(p.status, a.response.fields(), p.content.title, words(p.content, 4000));
+
+        describe(p);
 
         return p;
     }
@@ -986,7 +1006,11 @@ page read(const std::string& bytes, const std::string& type, const std::string& 
 
     s.give(o.timeout);
 
-    return made_of(s, bytes, type, where, o);
+    page p = made_of(s, bytes, type, where, o);
+
+    describe(p);
+
+    return p;
 }
 
 }

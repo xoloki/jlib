@@ -624,21 +624,38 @@ static bool safe(const std::string& s) {
     return true;
 }
 
+static void what_it_says_of_itself() {
+    std::cout << "\nwhat it says of itself:\n";
+
+    const auto said = [](const std::string& head) { return read(head + "<body><meta name=description content=late><p>x").description; };
+    const std::string shared = "<meta property='og:description' content='for a link'>";
+
+    ok("in its head, in one line", said("<meta name=Description content=' a\n  <b> &amp; c '>") == "a <b> & c", said("<meta name=Description content=' a\n  <b> &amp; c '>"));
+    ok("or what it has for a link to it", said(shared) == "for a link" && said("<meta name=description content=' '>" + shared) == "for a link");
+    ok("the first before the other, whichever comes first", said(shared + "<meta name=description content=one><meta name=description content=two>") == "one");
+    ok("or nothing", said("<meta name=description><meta name=keywords content=no><meta content=no>").empty());
+
+    std::string e;
+    for(int i = 0; i < 1001; i++) e += "\xc3\xa9";
+    ok("and no more than there is a use for", said("<meta name=description content=" + e + ">") == e.substr(0, 2000) + "\xe2\x80\xa6" &&
+       said("<meta name=description content=" + e.substr(2) + ">") == e.substr(2));
+}
+
 static void a_strangers_words() {
     std::cout << "\na stranger's words:\n";
 
     const std::string escape = "&#27;]0;x&#7;&#x9b;31m\x1b[2J\xc2\x9b"
         "\f&#12;\rA&#x202E;B&#x2066;C&#xE0041;&#xE0042;D&#x200B;E&#xAD;F&#xE123;&#xF1234;";
 
-    const page::content c = read("<title>" + escape + "</title><body><p id=i>" + escape + "<img alt='" + escape + "'><input value='" +
+    const page::content c = read("<title>" + escape + "</title><meta name=description content='" + escape + "'><body><p id=i>" + escape + "<img alt='" + escape + "'><input value='" +
                                  escape + "'><pre class='language-" + escape + "'>" + escape + "</pre><table><tr><td>" + escape +
                                  "<td>x<tr><td>y<td>z</table><a href='http://x/" + escape + "'>" + escape +
                                  "</a><button aria-label='" + escape + "'></button><select><option>" + escape + "</select>");
 
-    const std::string all = page::text(page::lines(c, 40)) + page::markdown(c).text + c.title;
+    const std::string all = page::text(page::lines(c, 40)) + page::markdown(c).text + c.title + c.description;
 
     ok("no escape gets to the terminal, however it is written", safe(all));
-    ok("and what is left is the text", c.title.find("ABCDEF") != std::string::npos, c.title);
+    ok("and what is left is the text", c.title.find("ABCDEF") != std::string::npos && c.description.find("ABCDEF") != std::string::npos, c.title);
     for(const std::string& l : c.links) ok("nor in a link", safe(l) && l.find('\x1b') == std::string::npos, l);
 
     // Sixteen of these can be told apart, so a row of them is a message.
@@ -762,6 +779,7 @@ int main() {
     as_markdown();
     numbered_links();
     a_part_at_a_time();
+    what_it_says_of_itself();
     a_strangers_words();
     a_page_made_to_be_expensive();
     anything_at_all();

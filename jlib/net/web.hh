@@ -238,7 +238,10 @@ struct page {
      */
     std::string refused;
 
-    /** There is next to nothing in it, and it has scripts that would add to it. */
+    /**
+     * There is next to nothing in it, and it has scripts that would add to it.
+     * What it says of itself is then the last thing in it, if it does.
+     */
     bool scripts = false;
 
     /** Whether it came from outside: see options::outside. */
