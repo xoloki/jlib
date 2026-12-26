@@ -174,6 +174,7 @@ TESTS = \
 	util_jinja_test \
 	util_abnf_compile_test \
 	util_utf8_test \
+	app_fetch_test \
 	app_jcode_test \
 	app_markup_test \
 	app_rules_test \
@@ -579,6 +580,13 @@ app_rules_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_sandbox_test_SOURCES  = app_sandbox_test.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc \
                             $(top_srcdir)/jlib/apps/harness/rules.cc
 app_sandbox_test_CPPFLAGS = $(AM_CPPFLAGS)
+
+# A page from the web, for a model to read (#518).
+app_fetch_test_SOURCES  = app_fetch_test.cc certificate.hh httpserver.hh $(top_srcdir)/jlib/apps/harness/fetch.cc \
+                          $(top_srcdir)/jlib/apps/harness/jcode.cc $(top_srcdir)/jlib/apps/harness/listing.cc \
+                          $(top_srcdir)/jlib/apps/harness/rules.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc
+app_fetch_test_CPPFLAGS = $(AM_CPPFLAGS)
+app_fetch_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 # A project as it was before a prompt changed it, and back to that (#577).
 app_undo_test_SOURCES  = app_undo_test.cc $(top_srcdir)/jlib/apps/harness/undo.cc

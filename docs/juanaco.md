@@ -255,6 +255,7 @@ loop = on
 | `timeout` | `--timeout` | 600 |
 | `build` | `--build` | none |
 | `loop` | `--loop`, `--no-loop` | off; `/mode build` |
+| `fetch` | `--fetch` | `on`: the model may [read pages](#reading-pages) from the web; `ask`, `off` |
 | `commands` | `--commands`, `--no-commands` | on: the model may [run commands](#running-commands) |
 | `sandbox` | `--sandbox`, `--no-sandbox` | on, see [below](#where-a-build-runs) |
 | `sandbox-read`, `sandbox-write` | the same | none; a path, once for each |
@@ -307,6 +308,7 @@ loop = on
 | read or edit anything in `.git/`, or juanaco's own config and sessions | denied, whatever else is said |
 | run the build that `build` names | allowed, where it is confined; asked about each time where it cannot be |
 | run a command that only reads | allowed, where a sandbox holds it to that; asked about each time where none does |
+| read a page from the web | asked about once for each site; with `auto`, allowed unless its address is long |
 | run one that writes | asked about; with `auto`, allowed where a sandbox holds it to the project |
 
 The files you name yourself, on the command line or with `/add`, are yours to send and are not asked about.
@@ -324,7 +326,7 @@ allow = edit docs/
 ask   = run make*install*
 ```
 
-A rule is `read`, `edit` or `run`, and then a pattern. A search is a read of each file it finds something in. A list of files (#544) leaves out what is denied and has what would be asked about: that there is a `.env` is not its secret.
+A rule is `read`, `edit`, `run` or `fetch`, and then a pattern. A search is a read of each file it finds something in. A list of files (#544) leaves out what is denied and has what would be asked about: that there is a `.env` is not its secret.
 
 - **With no `/`, a pattern is a name, wherever it is**: `*.pem`. With one it is a path from the root: `docs/api.md`, and `./Makefile` is only the one at the top. Ending in `/` it is a directory and all that is in it.
 - **`*` and `?` stay within a name, and `**` goes through directories.** Nothing else is special, so `[id].tsx` is a file called that. For `run` the pattern is the whole command, and `*` is anything; see [below](#running-commands) for a line that is several.
@@ -467,6 +469,24 @@ network = all
 - **What is outside of the project is asked for by its path** (#568): `` ? read ~/src/models? for `ls ~/src/models` ``. Yes is for that command, and `a` is for the path, for all that come after in the session. One that writes says in its question what else it would read and write. A link is shown as what it goes to, one that may hold a secret says so, and juanaco's own config and sessions are not to be had.
 
 With no sandbox, which is Linux so far, every command is asked about, those that read as well. `commands = off` takes the tool away.
+
+### Reading pages
+
+**A model can read a page from the web** (#518), by its address: documentation, for what it would else answer from memory. It gets the main part as Markdown, by the same reader as [jynx](jynx.md), and of a long one 24 KB at a time, with the headings that are further down. There is no search engine: it has to know where a thing is, or find it from a page that it has read.
+
+**It is the one tool that reaches out of the machine, and that goes both ways.**
+
+**Out: an address can carry something away**, a file in its query or a word in the name of its host, and no `/undo` brings that back.
+
+- **Each site is asked about once**, with the whole address, and `a` is for the site for the session. `allow = fetch docs.python.org` is for good, and `*.python.org` for all that are under it.
+- **In `auto` one is asked about when there is much in its address**, a host of more than 60 characters, more than 200 after it, or more than 3,000 in all of a prompt's together. A page of documentation is well under that. It bounds what a model that was talked into it could send, and does not rule it out: for a project whose code is nobody's business say `fetch = ask` in its section, or `off`.
+- **After a secret was read each one is asked about**, whatever was allowed.
+- **Only https, and only public addresses**: not this machine, nor the network that it is on. That is looked at when it connects, for each redirect as well, so that no name can lead there. A `deny` holds for where a redirect goes.
+- **Nothing of yours goes with it**, no cookie and no key.
+
+**In: a page is by a stranger, and is handed to a model that writes code.** It is marked as a page's words and not yours, between two lines with a word in them that the page cannot know, so that it cannot say that it is over. That is advice to a model, and it may be talked into something all the same. What holds is what comes after: what it then wants to do is asked about, or in the sandbox, as if it had thought of it by itself.
+
+A site that answers with a check for robots, or a page that is empty until its scripts are run, is said to be that. A model that is given one for the page goes by it.
 
 ### What is said
 

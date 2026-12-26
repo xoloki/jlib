@@ -90,7 +90,7 @@ void rules_written() {
            o.rules[2].where == "here");
 
     ok("one that is not a rule is refused",
-       set("deny", "private/", o, s) == "deny is read, edit or run and then a pattern, not 'private/'",
+       set("deny", "private/", o, s) == "deny is read, edit, run or fetch and then a pattern, not 'private/'",
        set("deny", "private/", o, s));
 
     ok("  and one that would keep nothing back",
@@ -171,6 +171,10 @@ void headers() {
     ok("yes, or no, or all that a sandbox holds", *o.leave == jlib::apps::rules::leave::ask && std::string(leave("on")) == "edits" &&
        std::string(leave("auto")) == "auto" && std::string(leave("off")) == "ask" &&
        set("yes", "always", o, s) == "yes is on, off or auto, not 'always'");
+
+    ok("pages, asked about by site, or always, or none", o.fetch == jlib::apps::fetch::when::on && set("fetch", "off", o, s).empty() &&
+       o.fetch == jlib::apps::fetch::when::off && set("fetch", "ask", o, s).empty() && o.fetch == jlib::apps::fetch::when::ask &&
+       set("fetch", "yes", o, s) == "fetch is on, off or ask, not 'yes'");
 
     // Where a build runs (#520).
     ok("a sandbox, unless it is turned off", o.box.on && set("sandbox", "off", o, s).empty() && !o.box.on &&

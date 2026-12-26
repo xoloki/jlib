@@ -508,6 +508,16 @@ struct guard {
 };
 
 /**
+ * Whether something may be done, somebody being asked if need be.
+ *
+ * @param target what it is known by, for an answer that is for the session
+ * @param brief  what they are asked about, if that is not the same
+ * @return what to tell the model if not, or empty
+ */
+std::string permitted(const guard& may, rules::act what, const std::string& target,
+                      const rules::ruling& r, const std::string& brief = std::string());
+
+/**
  * That the model has been shown `name`: by a tool, or by being offered it. One
  * that may hold a secret is remembered, and a build is then asked about.
  */

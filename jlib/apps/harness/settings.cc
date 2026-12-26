@@ -144,6 +144,14 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "sandbox") return onoff(o.box.on);
     if(n == "commands") return onoff(o.commands);
 
+    if(n == "fetch") {
+        if(v.value != "on" && v.value != "off" && v.value != "ask") return "fetch is on, off or ask, not '" + v.value + "'";
+
+        o.fetch = v.value == "on" ? fetch::when::on : v.value == "off" ? fetch::when::off : fetch::when::ask;
+
+        return "";
+    }
+
     // As often as there are paths, as `allow` is.
     if(n == "sandbox-read" || n == "sandbox-write") {
         std::string path;
