@@ -407,6 +407,8 @@ static void being_refused() {
     std::string about = "<title>How bot checks work</title>";
     for(int i = 0; i < 100; i++) about += "<p>Then it says: enable JavaScript and cookies to continue.";
 
+    const std::string itself = "<meta name=description content='what it is about'>";
+
     httpserver::server s(of({
         { "/403", sent("<p>no", "text/html", 403) },
         { "/429", sent("<p>slower", "text/html", 429) },
@@ -418,7 +420,11 @@ static void being_refused() {
         { "/short", sent("<title>Notes</title><p>I had to solve a captcha today.") },
         { "/404", sent("<p>no such page", "text/html", 404) },
         { "/empty", sent("<div id=root></div><script src=/app.js></script>") },
-        { "/full", sent("<script>x</script><p>" + std::string(300, 'y')) }
+        { "/full", sent(itself + "<script>x</script><p>" + std::string(300, 'y')) },
+        { "/says", sent(itself + "<body><div id=root></div><script src=/app.js></script><p>a menu") },
+        { "/says-so", sent(itself + "<body><script src=/app.js></script><p>Here is what it is about, twice") },
+        { "/quiet", sent(itself + "<body><p>hello") },
+        { "/wall", sent(itself + "<title>Just a moment...</title><script src=/app.js></script>", "text/html", 403) }
     }));
 
     const auto refused = [&s](const char* path) { return web::read(s.url(path)).refused; };
@@ -436,6 +442,14 @@ static void being_refused() {
     ok("and there not being one is something else", p.refused == "" && p.status == 404 && text(p) == "no such page\n");
     ok("a page that is all script says so", web::read(s.url("/empty")).scripts);
     ok("and one that is not does not", !web::read(s.url("/full")).scripts);
+
+    // Of what is there otherwise, all is as it was.
+    ok("what it says of itself is in one that has nothing else", text(web::read(s.url("/says"))) == "a menu\n\nThis page says of itself: what it is about\n",
+       text(web::read(s.url("/says"))));
+    ok("one that is here already as well", text(web::read(itself + "<script></script>", "", "a.html")) == "This page says of itself: what it is about\n");
+    ok("but not in one that has, or says it, or is only short, or is not the page", text(web::read(s.url("/full"))).find("about") == std::string::npos &&
+       text(web::read(s.url("/says-so"))) == "Here is what it is about, twice\n" && text(web::read(s.url("/quiet"))) == "hello\n" &&
+       web::read(s.url("/wall")).refused == "a bot check, 403" && text(web::read(s.url("/wall"))).find("about") == std::string::npos);
 }
 
 static void sending_a_form() {

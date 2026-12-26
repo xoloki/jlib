@@ -102,6 +102,18 @@ std::string clean(const std::string& s) {
     return out;
 }
 
+/** So many characters of it, and a sign that there was more. */
+std::string first_of(const std::string& s, std::size_t most) {
+    std::size_t at = 0;
+
+    for(std::size_t n = 0; at < s.size(); n++) {
+        if(n == most) return s.substr(0, at) + "\xe2\x80\xa6";
+        utf8_decode(s, at);
+    }
+
+    return s;
+}
+
 /** U+00A0 has done its work once a line is made. */
 std::string plain_spaces(std::string s) {
     for(std::size_t at = 0; (at = s.find(NBSP, at)) != std::string::npos; at++) s.replace(at, 2, " ");
@@ -187,9 +199,15 @@ public:
         const node* const root = &page.root();
         const node* title = nullptr;
         const node* base = nullptr;
+        const std::string* described = nullptr;
+        const std::string* shared = nullptr;        // the same, for whoever is sent a link to it
 
         for(const node* n = root; n; n = n->after(root)) {
             if(!title && n->is("title")) title = n;
+            if(n->is("meta") && n->get("content")) {
+                if(!described && n->get("name") && lower(*n->get("name")) == "description") described = n->get("content");
+                if(!shared && n->get("property") && lower(*n->get("property")) == "og:description") shared = n->get("content");
+            }
             if(!base && n->is("base") && n->get("href")) base = n;
             if(n->is("html")) {
                 if(const std::string* const l = n->get("lang")) m_out.language = clean(*l);
@@ -198,6 +216,8 @@ public:
         }
 
         if(title) m_out.title = clean(all_text(title, 4096));
+        if(described) m_out.description = first_of(clean(*described), 1000);
+        if(shared && m_out.description.empty()) m_out.description = first_of(clean(*shared), 1000);
         if(base) m_base = URL::resolve(m_base, *base->get("href"));
 
         controls();

@@ -89,7 +89,7 @@ Without `https://` in front, a name is a file if there is one of that name, and 
 
 **Some sites refuse.** A site that wants a browser answers with a page about that, and jynx does not print it as though it were the one you asked for. It says so on stderr and ends with 3. `--anyway` prints it, and so does `a` when reading. jynx does not pretend to be another browser and does not try to get past the check.
 
-**Some pages are empty until a script runs.** jynx runs none, and says that this is what has happened. A development server's page is often one of these, and `ssh -L` to a real browser is still the answer to it.
+**Some pages are empty until a script runs.** jynx runs none, and says that this is what has happened. Most such pages have a sentence about themselves for search engines, and jynx shows that: for a video or a bug report it is the beginning of its text. A development server's page is often one of these, and `ssh -L` to a real browser is still the answer to it.
 
 Of forty well-known sites tried in December 2026, thirty-two could be read, four refused, three had next to nothing in them without scripts, and one, Bluesky, had part of a page.
 

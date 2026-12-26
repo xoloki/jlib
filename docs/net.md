@@ -94,7 +94,7 @@ That list is in the header so it stays true. **The way a narrow thing becomes a 
 
 **Cookies are kept only if there is somewhere to keep them.** `options::jar` is a `net::cookies`, in memory, and may be used by several threads; without one none are kept and none are sent. It follows RFC 6265 and the draft that is to replace it, `SameSite` among the rest, which is why `options::from` says whose link or form a request is. A browser knows by a list of ten thousand names that `co.uk` is nobody's, and this has a guess at it, which `cookies.hh` says more about.
 
-**A refusal is not a page.** Sites that want a browser send a page saying so, some of them with a 200. `page::refused` says that this happened and why, so that nobody reads a bot check as if it were the article. `page::scripts` says a page has next to nothing in it until its scripts run, which jlib does not do.
+**A refusal is not a page.** Sites that want a browser send a page saying so, some of them with a 200. `page::refused` says that this happened and why, so that nobody reads a bot check as if it were the article. `page::scripts` says a page has next to nothing in it until its scripts run, which jlib does not do. What the page says of itself, `content.description`, is then put at the end of it.
 
 ## OAuth2, because mail now requires it
 
