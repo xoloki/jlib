@@ -138,7 +138,7 @@ The library above, plus everything an init system needs.
 
 ## A certificate that has been renewed
 
-**It needs a restart, unless the user that jhttpd runs as may read the key.** jhttpd reads the key as root and then stops being root, so a reload cannot read one that only root can. It goes on serving the old certificate, and says so in the error log. That is on purpose: the other way is a process that stays root for good.
+**It needs a restart, unless the user that jhttpd runs as may read the key.** jhttpd reads the key as root and then stops being root, so a reload cannot read one that only root can. It goes on serving the old certificate, and says so in the error log: as a notice while there is plenty of time left, a warning below 25 days, when a renewal should have come, and an error below 14. That is on purpose: the other way is a process that stays root for good.
 
 So whatever renews it has to finish the job. Certbot runs what is in `/etc/letsencrypt/renewal-hooks/deploy/` after each renewal:
 

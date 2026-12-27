@@ -1234,6 +1234,7 @@ int main(int argc, char** argv) {
 
                 // What was to be had again and was not, for the last line.
                 std::vector<std::string> kept;
+                jhttpd::level            worst = jhttpd::level::notice;
 
                 const std::vector<std::string> stuck =
                     jhttpd::needs_a_restart(o, fresh);
@@ -1271,14 +1272,17 @@ int main(int argc, char** argv) {
                         serving_until = next.expires();
                     }
                     catch(std::exception& e) {
-                        // Most often it is a key that only root can read, and
-                        // this has not been root since it started.
-                        const std::string why = std::string("certificate not reloaded, keeping the old one until "
-                                                            "a restart: ") + e.what();
+                        const bool closed = jhttpd::closed_to_us(fresh.key) || jhttpd::closed_to_us(fresh.cert);
+                        const std::string why = closed
+                            ? "certificate not read again, as only root may: a renewed one takes a restart"
+                            : std::string("certificate not reloaded, keeping the old one: ") + e.what();
+
+                        const jhttpd::level at = jhttpd::not_reloaded(closed, serving_until, std::time(0));
 
                         std::cerr << "jhttpd: " << why << "\n";
-                        errors.write(jhttpd::level::error, "core", "", why);
+                        errors.write(at, "core", "", why);
                         kept.push_back("the certificate");
+                        worst = std::min(worst, at);      // the worse of them come first
                     }
 
                     if(serving_until != 0) {
@@ -1309,6 +1313,7 @@ int main(int argc, char** argv) {
                             std::cerr << "jhttpd: " << why << "\n";
                             errors.write(jhttpd::level::error, "core", "", why);
                             kept.push_back(o.protect[i].file);
+                            worst = jhttpd::level::error;
                         }
                     }
                 }
@@ -1370,8 +1375,7 @@ int main(int argc, char** argv) {
                 std::string but;
                 for(const std::string& k : kept) but += (but.empty() ? ", but not " : ", nor ") + k;
 
-                errors.write(kept.empty() ? jhttpd::level::notice : jhttpd::level::error, "core", "",
-                             "reloaded " + o.config + but);
+                errors.write(worst, "core", "", "reloaded " + o.config + but);
 
                 // At `warn`, because this is a reload that half-happened: the
                 // operator edited something and the running server did not

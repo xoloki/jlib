@@ -1622,6 +1622,31 @@ inline std::pair<level, std::string> expiry(std::time_t ends, std::time_t now) {
 }
 
 /**
+ * How bad it is that the certificate could not be read again.
+ *
+ * **Where only root can read the key, that is every reload there is**, and not a
+ * fault: this stopped being root when it started, and a renewed certificate
+ * comes with a restart.  An error each night with nothing wrong is one that
+ * nobody reads on the night that there is.  So it is a notice while the one that
+ * is served has long enough, and gets worse from where a renewal should have
+ * come, which is at thirty days for most.
+ *
+ * Anything else that is wrong with it is an error at once.
+ *
+ * @param closed whether it is only that this may not read it
+ */
+inline level not_reloaded(bool closed, std::time_t ends, std::time_t now) {
+    const double days = std::difftime(ends, now) / 86400.0;
+
+    if(!closed || ends == 0 || days < 14) return level::error;
+
+    return days < 25 ? level::warn : level::notice;
+}
+
+/** Whether there is something that this may not read, or not get to. */
+inline bool closed_to_us(const std::string& path) { return ::access(path.c_str(), R_OK) != 0 && errno == EACCES; }
+
+/**
  * Every root the config serves, the default one first.
  *
  * So --test can walk them without repeating how a default site and a named

@@ -260,6 +260,22 @@ static void the_certificate() {
        since.find("/conf, but not the certificate") != std::string::npos, since);
     ok("the old one is served", serves(r, r.dir / "second.pem"));
 
+    // Where root may read the key and this may not, which is each night on a
+    // server that dropped to another user. Nobody is shut out who is root.
+    if(::geteuid() != 0) for(const auto& [days, level] : { std::make_pair(40, "notice"), std::make_pair(20, "warn"), std::make_pair(5, "error") }) {
+        const long lasts = days * DAY + 600;
+        running c(conf, {}, [&](const fs::path& d) { make_cert(d / "cert.pem", d / "key.pem", "localhost", "DNS:localhost", lasts); });
+        fs::permissions(c.dir / "key.pem", fs::perms::none);
+
+        const std::size_t from = c.log().size();
+        c.reload();
+        const std::string said = c.log().substr(from), as = std::string("[core:") + level + "]";
+
+        ok("one that only root may read, with " + std::to_string(days) + " days left, is " + level,
+           count(said, as) == (days == 40 ? 3 : 2) && said.find("a renewed one takes a restart") != std::string::npos &&
+           said.find("but not the certificate") != std::string::npos, said);
+    }
+
     running old(conf, {}, [&](const fs::path& d) { make_cert(d / "cert.pem", d / "key.pem", "localhost", "DNS:localhost", -10 * DAY - 600); });
     ok("one that has expired is an error from the start", old.log().find("certificate EXPIRED 10 day(s) ago") != std::string::npos, old.log());
 }
