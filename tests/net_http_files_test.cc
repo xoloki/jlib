@@ -37,6 +37,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <jlib/util/inflate.hh>
+
 #include <sstream>
 #include <iostream>
 #include <string>
@@ -104,6 +106,10 @@ struct tree {
 
         big_size = big.size();
         big_text = big;
+
+        // One that is not text, and one that is too long to pack.
+        write_file(root + "/big.bin", big);
+        write_file(root + "/huge.txt", std::string((4 << 20) + 1, 'h'));
         write_file(secret, "you should never see this\n");
 
         // Two symlinks: one that stays inside, one that leaves.
@@ -358,6 +364,107 @@ static void a_file_bigger_than_a_block(http::server& s, const tree& t) {
     ok("  and not chunked, which would frame it a second time",
        !r.fields().has("Transfer-Encoding"),
        r.fields().get("Transfer-Encoding"));
+}
+
+/** Text goes out packed to a client that says it takes gzip, and only then. */
+static void packed_with_gzip(http::server& s, const tree& t) {
+    std::cout << "\ngzip:\n";
+
+    const auto get = [&](const std::string& path, const std::string& accept) {
+        return ask_with(s, "GET", path, "Accept-Encoding", accept);
+    };
+
+    const util::http::Response r = get("/static/big.txt", "br, gzip;q=0.5");
+
+    std::string unpacked;
+
+    try { unpacked = util::inflate::gzip(r.body(), t.big_size); }
+    catch(std::exception&) {}
+
+    ok("  packed when asked for", r.status() == 200 &&
+       r.fields().get("Content-Encoding") == "gzip" && r.body().size() < t.big_size / 2,
+       std::to_string(r.body().size()));
+    ok("  and it is the file", unpacked == t.big_text);
+    ok("  with the length of what was sent",
+       r.fields().get("Content-Length") == std::to_string(r.body().size()));
+    ok("  saying what it varies on", r.fields().get("Vary") == "Accept-Encoding");
+    ok("  and offering no ranges of it", !r.fields().has("Accept-Ranges"));
+
+    const util::http::Response plain = get("/static/big.txt", "identity");
+
+    ok("  plain otherwise, and still says it varies",
+       plain.body() == t.big_text && !plain.fields().has("Content-Encoding") &&
+       plain.fields().get("Vary") == "Accept-Encoding");
+    ok("  the two have different ETags",
+       plain.fields().get("ETag") != r.fields().get("ETag"));
+
+    for(const std::string no : { "gzip;q=0", "gzip; q=0.000, br", "gzip;q=0, *", "br" }) {
+        ok("  plain for " + no, get("/static/big.txt", no).body() == t.big_text);
+    }
+
+    ok("  packed for *", get("/static/big.txt", "*").fields().get("Content-Encoding") == "gzip");
+
+    util::http::fields f;
+
+    f.add("Accept-Encoding", "gzip");
+    f.add("If-None-Match", r.fields().get("ETag"));
+
+    try {
+        const util::http::Response again =
+            http::request("GET", util::URL(s.url("/static/big.txt")), f);
+
+        ok("  its ETag comes back as a 304", again.status() == 304 &&
+           again.fields().get("ETag") == r.fields().get("ETag") &&
+           again.fields().get("Vary") == "Accept-Encoding",
+           std::to_string(again.status()));
+
+        util::http::fields ranged;
+
+        ranged.add("Accept-Encoding", "gzip");
+        ranged.add("Range", "bytes=0-9");
+
+        const util::http::Response part =
+            http::request("GET", util::URL(s.url("/static/big.txt")), ranged);
+
+        ok("  a range is of the file as it is", part.status() == 206 &&
+           part.body() == t.big_text.substr(0, 10) && !part.fields().has("Content-Encoding"),
+           std::to_string(part.status()));
+    }
+    catch(std::exception& e) { ok("  conditions and ranges", false, e.what()); }
+
+    const util::http::Response head =
+        ask_with(s, "HEAD", "/static/big.txt", "Accept-Encoding", "gzip");
+
+    ok("  HEAD says the packed length", head.body().empty() &&
+       head.fields().get("Content-Length") == r.fields().get("Content-Length"));
+
+    // Rewritten at once and to the same length: what was kept must not answer.
+    for(const char c : { 'a', 'b' }) {
+        const std::string text(2000, c);
+
+        write_file(t.root + "/changes.txt", text);
+
+        std::string got;
+
+        try {
+            got = util::inflate::gzip(get("/static/changes.txt", "gzip").body(),
+                                      text.size());
+        }
+        catch(std::exception&) {}
+
+        ok(std::string("  a rewritten file is packed anew: ") + c, got == text);
+    }
+
+    ::unlink((t.root + "/changes.txt").c_str());
+
+    for(const std::string name : { "index.html", "big.bin", "huge.txt" }) {
+        // HEAD, since one of them is longer than the client will read.
+        const util::http::Response other =
+            ask_with(s, "HEAD", "/static/" + name, "Accept-Encoding", "gzip");
+
+        ok("  " + name + " is not packed", other.status() == 200 &&
+           !other.fields().has("Content-Encoding") && !other.fields().has("Vary"));
+    }
 }
 
 /**
@@ -933,6 +1040,7 @@ int main() {
 
             std::cout << "\n-- the blocking server --\n";
             what_it_serves(s);
+            packed_with_gzip(s, t);
             what_it_refuses(s, t);
             the_conditional_and_head_paths(s);
             a_file_bigger_than_a_block(s, t);
@@ -955,6 +1063,7 @@ int main() {
 
             std::cout << "\n-- the async server --\n";
             what_it_serves(s);
+            packed_with_gzip(s, t);
             what_it_refuses(s, t);
             the_conditional_and_head_paths(s);
             a_file_bigger_than_a_block(s, t);

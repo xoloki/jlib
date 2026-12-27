@@ -145,6 +145,15 @@ struct server_options {
      * Empty turns it off, and then a directory is a 404 as it was before.
      */
     std::vector<std::string> index = { "index.html" };
+
+    /**
+     * Whether files() sends text with gzip to a client that says it takes it.
+     *
+     * Only files: what a handler builds may hold a secret beside what a
+     * stranger chose, and compressing the two together gives the secret away
+     * (BREACH).
+     */
+    bool gzip = true;
 };
 
 /**

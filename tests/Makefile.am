@@ -124,6 +124,8 @@ TESTS = \
 	app_jhttpd_test \
 	app_jhttpd_run_test \
 	net_http_files_test \
+	net_packed_cache_test \
+	util_deflate_test \
 	sys_relay_test \
 	net_oauth_test \
 	net_oauth_authorize_test \
@@ -302,6 +304,12 @@ net_http_async_server_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_
 
 sys_relay_test_SOURCES = sys_relay_test.cc
 sys_relay_test_LDADD   = $(JSYS_LA)
+
+util_deflate_test_SOURCES = util_deflate_test.cc
+util_deflate_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
+
+net_packed_cache_test_SOURCES = net_packed_cache_test.cc
+net_packed_cache_test_LDADD   = $(PTHREAD_LIBS)
 
 net_http_files_test_SOURCES = net_http_files_test.cc
 net_http_files_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)

@@ -208,6 +208,24 @@ static void the_rate() {
     ok("one by a flag is still over the file after it", got.count("HTTP/1.1 429") && got.at("HTTP/1.1 429") >= 6, shown(got));
 }
 
+/** Whether a page long enough to pack comes packed, to one who asks. */
+static void packs(const std::string& directive, bool want) {
+    running r(BASE + directive + "}\n", {}, [](const fs::path& d) { spill(d / "www" / "index.html", std::string(1000, 'a')); });
+    if(!r.up) return ok("it starts", false, r.said() + r.log());
+
+    std::string head;
+
+    try {
+        sys::socketstream s("127.0.0.1", r.port());
+        s << "HEAD / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n" << std::flush;
+        for(std::string line; std::getline(s, line) && line != "\r"; ) head += line + "\n";
+    }
+    catch(std::exception& e) { head = e.what(); }
+
+    ok(want ? "a page is packed" : "and not with gzip off",
+       head.find("200") != std::string::npos && (head.find("Content-Encoding: gzip") != std::string::npos) == want, head);
+}
+
 static bool serves(const running& r, const fs::path& cert) {
     // Nobody vouches for it but itself, so this is that one and no other.
     ::setenv("SSL_CERT_FILE", cert.c_str(), 1);
@@ -356,6 +374,9 @@ int main() {
 
     what_is_said();
     the_rate();
+    std::cout << "compression:\n";
+    packs("", true);
+    packs("  gzip off;\n", false);
     the_certificate();
     somewhere_else();
 

@@ -18,8 +18,10 @@
  */
 
 #include <jlib/net/http_server.hh>
+#include <jlib/net/packed_cache.hh>
 
 #include <jlib/util/abnf.hh>
+#include <jlib/util/deflate.hh>
 #include <jlib/util/MimeType.hh>
 
 #include <algorithm>
@@ -391,13 +393,93 @@ namespace {
      * one -- and If-Range is not implemented, so when it is, this is where the
      * conversation about hashing starts.
      */
-    std::string etag_for(const struct stat& st) {
+    std::string etag_for(const struct stat& st, bool gzipped = false) {
         std::ostringstream o;
 
         o << "W/\"" << std::hex << static_cast<long long>(st.st_mtime) << "-"
-          << std::hex << static_cast<long long>(st.st_size) << "\"";
+          << std::hex << static_cast<long long>(st.st_size)
+          << (gzipped ? "-gz" : "") << "\"";
 
         return o.str();
+    }
+
+    /** Below this there is little to gain, above it packing takes too long. */
+    const long long GZIP_LEAST = 256;
+    const long long GZIP_MOST = 4 << 20;
+
+    /** One for the process, so that what it holds is bounded for the process. */
+    packed_cache& gzipped_files() {
+        static packed_cache cache(16 << 20, 2);
+
+        return cache;
+    }
+
+    packed_cache::key packed_key(const struct stat& st) {
+#ifdef __APPLE__
+        const struct timespec m = st.st_mtimespec, c = st.st_ctimespec;
+#else
+        const struct timespec m = st.st_mtim, c = st.st_ctim;
+#endif
+
+        return { static_cast<long long>(st.st_dev),
+                 static_cast<long long>(st.st_ino),
+                 static_cast<long long>(st.st_size),
+                 static_cast<long long>(m.tv_sec), m.tv_nsec,
+                 static_cast<long long>(c.tv_sec), c.tv_nsec };
+    }
+
+    bool compressible(const std::string& type) {
+        return type.compare(0, 5, "text/") == 0 ||
+            type.compare(0, 22, "application/javascript") == 0 ||
+            type == "application/json" || type == "application/xml" ||
+            type == "image/svg+xml";
+    }
+
+    /**
+     * RFC 9110 12.5.3: gzip is taken if it is named, or if `*` is and it is
+     * not, and in either case not with a weight of nothing.
+     */
+    bool accepts_gzip(const util::http::Request& q) {
+        if(!q.fields().has("Accept-Encoding")) return false;
+
+        bool any = false;
+
+        for(const std::string& one : comma_list(q.fields().get("Accept-Encoding"))) {
+            std::string said;
+
+            for(const char c : util::http::fold(one)) {
+                if(c != ' ' && c != '\t') said += c;
+            }
+
+            const std::size_t semi = said.find(';');
+            const std::string name = said.substr(0, semi);
+            bool wanted = true;
+
+            if(semi != std::string::npos && said.compare(semi + 1, 2, "q=") == 0)
+                wanted = said.find_first_not_of("0.", semi + 3) != std::string::npos;
+
+            if(name == "gzip" || name == "x-gzip") return wanted;
+            if(name == "*") any = wanted;
+        }
+
+        return any;
+    }
+
+    /** All of an open file, or false if it is no longer as long as it was. */
+    bool slurp(int fd, long long size, std::string& out) {
+        out.resize(static_cast<std::size_t>(size));
+
+        long long at = 0;
+
+        while(at < size) {
+            const ssize_t got = ::pread(fd, &out[at], std::size_t(size - at), off_t(at));
+
+            if(got <= 0) return false;
+
+            at += got;
+        }
+
+        return true;
     }
 
     /** 404 for everything, deliberately; see server::files. */
@@ -934,13 +1016,17 @@ namespace {
      *              bare 304 has to revalidate again next time.
      * @param span  which octets to stream; the whole file unless a range said
      *              otherwise
+     * @param gzip  whether this may compress
+     * @param packed the body, if it is to be sent compressed in place of the
+     *              octets `span` says; otherwise left empty
      * @return      false if `r` is the whole answer and nothing should follow
      */
     bool file_decided(const std::string& root, const std::string& cache,
                       const std::string& rest,
                       const std::vector<std::string>& index,
                       const util::http::Request& q, located& f,
-                      server::response& r, byte_range& span)
+                      server::response& r, byte_range& span,
+                      bool gzip, packed_cache::value& packed)
     {
         std::string moved;
 
@@ -953,13 +1039,23 @@ namespace {
 
         const long long size = static_cast<long long>(f.st.st_size);
 
+        // Which of the two representations this is has to be known before the
+        // conditions, since each has its own ETag.  A range is of the file as
+        // it is.
+        const bool packable = gzip && size >= GZIP_LEAST && size <= GZIP_MOST &&
+            compressible(type_by_extension(f.real));
+        bool pack = packable && !q.fields().has("Range") && accepts_gzip(q);
+
         // The validators alone, for the two conditional questions below.  They
         // are also what a 304 has to carry, which is why this is the object
         // that becomes one.
         server::response probe;
 
         probe.field("Last-Modified", http_date(f.st.st_mtime))
-             .field("ETag", etag_for(f.st));
+             .field("ETag", etag_for(f.st, pack));
+
+        // A cache must not give one client's representation to another.
+        if(packable) probe.field("Vary", "Accept-Encoding");
 
         // Carried by whichever answer this becomes.  `probe` is copied into
         // `r` on the 304 path and discarded on the others, which rebuild from
@@ -1014,9 +1110,24 @@ namespace {
             }
         }
 
+        if(pack) {
+            packed = gzipped_files().get(packed_key(f.st), [&]() {
+                std::string whole;
+
+                if(!slurp(f.file.fd(), size, whole)) return packed_cache::value();
+
+                return std::make_shared<const std::string>(
+                    util::deflate::gzip(whole));
+            });
+
+            // Not now: it goes as it is, and is described as it goes.
+            if(!packed) pack = false;
+        }
+
         std::ostringstream len;
 
-        len << (partial ? span.length() : size);
+        if(pack) len << packed->size();
+        else     len << (partial ? span.length() : size);
 
         r = server::response();
 
@@ -1024,7 +1135,7 @@ namespace {
          .type(type_by_extension(f.real))
          .field("Content-Length", len.str())
          .field("Last-Modified", http_date(f.st.st_mtime))
-         .field("ETag", etag_for(f.st))
+         .field("ETag", etag_for(f.st, pack))
 
          // **The header that makes the line above mean something.**
          //
@@ -1045,10 +1156,15 @@ namespace {
          // itself; imposing a policy header on every response a route builds
          // would be the library deciding something that belongs to whoever
          // wrote the route.
-         .field("X-Content-Type-Options", "nosniff")
-         // RFC 9110 14.3: advertised where a client looks before deciding
-         // whether seeking is possible at all.
-         .field("Accept-Ranges", "bytes");
+         .field("X-Content-Type-Options", "nosniff");
+
+        // RFC 9110 14.3: advertised where a client looks before deciding
+        // whether seeking is possible at all.  Not of a compressed body, which
+        // a range would not be a part of.
+        if(pack) r.field("Content-Encoding", "gzip");
+        else     r.field("Accept-Ranges", "bytes");
+
+        if(packable) r.field("Vary", "Accept-Encoding");
 
         if(!cache.empty()) r.field("Cache-Control", cache);
 
@@ -1391,6 +1507,7 @@ void server::files(const std::string& pattern, const std::string& root,
     // construction and a route should not reach back into the server for
     // something that cannot change.
     const std::vector<std::string> index = m_options.index;
+    const bool gzip = m_options.gzip;
 
     // **Both kinds on one route**, which is why the two serves refuse the
     // other's handler only when their own is missing.  A file is streamed
@@ -1403,20 +1520,31 @@ void server::files(const std::string& pattern, const std::string& root,
     e.path = pattern;
 
     e.param_stream =
-        [real_root, cache_control, index](const Request& q, const params& p,
-                                          responder& out) {
+        [real_root, cache_control, index, gzip](const Request& q, const params& p,
+                                                responder& out) {
             located f;
             response head;
             byte_range span;
+            packed_cache::value packed;
 
             if(!file_decided(real_root, cache_control, p.rest(), index, q, f,
-                             head, span)) {
+                             head, span, gzip, packed)) {
                 out.send(head);
 
                 return;
             }
 
             out.begin(head);
+
+            if(packed) {
+                // A block at a time, as a file goes.
+                for(std::size_t at = 0; at < packed->size() && out.live();
+                    at += FILE_BLOCK) {
+                    out.write(packed->substr(at, FILE_BLOCK));
+                }
+
+                return;
+            }
 
             std::vector<char> block(FILE_BLOCK);
 
@@ -1453,7 +1581,7 @@ void server::files(const std::string& pattern, const std::string& root,
         };
 
     e.async_param_stream =
-        [real_root, cache_control, index](const Request& q, const params& p,
+        [real_root, cache_control, index, gzip](const Request& q, const params& p,
                                    async_responder& out) -> sys::task<void> {
             located f;
             response head;
@@ -1471,11 +1599,12 @@ void server::files(const std::string& pattern, const std::string& root,
             // Two hops per request, including for a 404, which is the price.
             // A stalled reactor costs every connection at once.
             bool decided = false;
+            packed_cache::value packed;
 
             co_await sys::on_pool(out.pool());
 
             decided = file_decided(real_root, cache_control, p.rest(), index,
-                                   q, f, head, span);
+                                   q, f, head, span, gzip, packed);
 
             co_await sys::on_reactor(out.reactor());
 
@@ -1486,6 +1615,14 @@ void server::files(const std::string& pattern, const std::string& root,
             }
 
             co_await out.begin(head);
+
+            if(packed) {
+                for(std::size_t at = 0; at < packed->size(); at += FILE_BLOCK) {
+                    co_await out.write(packed->substr(at, FILE_BLOCK));
+                }
+
+                co_return;
+            }
 
             std::vector<char> block(FILE_BLOCK);
 

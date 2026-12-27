@@ -151,8 +151,16 @@ If the config names copies and not certbot's own files, copy both of them first,
 
 **How long it has is in the error log**, at the start and at each reload, which is each night if the logs are rotated: `certificate expires in 74 day(s)`. It is a warning from two weeks on, and an error once it has expired. It is of the certificate that is being served, whatever has become of the file.
 
+## Compression
+
+`files()` sends a text file of 256 bytes to 4 MiB with gzip to a client that says it takes it. `gzip off;` in `jhttpd.conf`, or `server_options::gzip`, turns that off. A `Range` request gets the file as it is, and what a handler builds is never compressed, since that can give away a secret in it (BREACH).
+
+A file is compressed once for each change, and up to 16 MiB of the results are kept. No request waits for it: while a file is being compressed, or while two others are, it goes out as it is.
+
+Replace a file by renaming a new one over it, and do not write it in place. A change is seen by its size and times, and two writes of the same length within one tick of the filesystem's clock can leave the older one being sent compressed until the file changes again.
+
 ## What it is still not
 
-No HTTP/2 or /3. No compression (#233). No `multipart/byteranges`, so a multi-range request gets the whole body (#232). No `If-Match` or `If-Unmodified-Since`, so a precondition can only succeed and 412 is unreachable (#231). No `Vary`. No Digest, no sessions, no login form, and **no authorisation** — a verifier says whether credentials are good, never what they may do.
+No HTTP/2 or /3. No compression but gzip of files, so no Brotli. No `multipart/byteranges`, so a multi-range request gets the whole body (#232). No `If-Match` or `If-Unmodified-Since`, so a precondition can only succeed and 412 is unreachable (#231). No `Vary` but the one that goes with gzip. No Digest, no sessions, no login form, and **no authorisation** — a verifier says whether credentials are good, never what they may do.
 
 `OPTIONS *` answers 400 rather than a server-wide `Allow` (#360). An over-cap head or body answers 400 where RFC 9110 has 431 and 413 (#361).

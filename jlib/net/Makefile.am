@@ -4,7 +4,7 @@ AM_CPPFLAGS = -I$(top_srcdir) $(OPENSSL_CFLAGS) \
 lib_LTLIBRARIES = libjnet.la
 libjnet_la_SOURCES = Email.cc Pop3.cc Imap4.cc net.cc \
                      address.cc imap_response.cc http.cc http_server.cc oauth.cc \
-                     websocket.cc web.cc cookies.cc
+                     websocket.cc web.cc cookies.cc packed_cache.hh
 libjnet_la_LDFLAGS = -version-info $(LIBJ_SO_VERSION) -release $(JLIB_RELEASE) -no-undefined
 libjnet_la_LIBADD = $(top_builddir)/jlib/sys/libjsys.la \
                     $(top_builddir)/jlib/util/libjutil.la \
