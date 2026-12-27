@@ -33,7 +33,7 @@ override_dh_auto_test:
 # **jlib takes everything, then gives one file back.**
 #
 # The alternative is enumerating the binaries, and bin_PROGRAMS is mostly
-# conditional -- alpaca, curve, neural, cuda, media, x, xjoy, joy, glx, glfw --
+# conditional -- alpaca, curve, neural, media, x, xjoy, joy, glx, glfw --
 # so a list here would be right on the machine it was written on and short by
 # one every time a dependency appears or goes. Taking the directory and
 # removing the file that belongs to the other package cannot drift.

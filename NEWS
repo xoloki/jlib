@@ -47,6 +47,20 @@ Mail
     and text() decodes it, where [] used to; Email::mailboxes() has the
     addresses of a From, whose name can no longer be taken for one.
 
+    MailBox, MailFolder, MBox, Imap4Box and what was made of them are gone, the
+    asynchronous ones with them, and so is reading and writing a mailbox file.
+    They went by the number of a mail, which moves.  jmail goes by its UID, and
+    takes the place of jlib-mail.
+
+Removed
+    jlib/cuda, which was a copy of the neural network from before three of its
+    bugs were put right, and jlib/bio.  sys::ASServent, sys::pstream,
+    sys::serialstream, and sys::shell(), for which there is sys::run().
+    util::Regex, util::file and util::xml::encode() and decode(), the last not
+    to be confused with the parser in jlib/util/xml.hh.  The OSS audio backend.
+    Of the programs jcublas, jm3u, jpoisoned, jneural-zero and jneural-search.
+    jneural-alpha is called jneural.
+
 Servers
     jlib::sys::server accepts a connection and hands it to a handler as a
     stream, plain or TLS, dispatching through a job_queue.  jlib::net::http::

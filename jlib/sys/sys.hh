@@ -314,31 +314,6 @@ namespace jlib {
 
 
         /**
-         * call the method passed in s in a new thread, then
-         * kill the thread
-         *
-         * if s isn't "", then lock the global mutex for that key
-         * before and unlock after
-         *
-         */
-        void thread(const std::function<void()>& slot, const std::string& s="");
-
-        /**
-         * lock a global mutex referred to by s
-         */
-        void lock(const std::string& s);
-
-        /**
-         * lock a global mutex referred to by s
-         */
-        void unlock(const std::string& s);
-
-        /**
-         * is the mutex locked?
-         */
-        bool locked(const std::string& s);
-
-        /**
          * Run a program.  No shell is involved.
          *
          * argv[0] is the program, looked up on PATH, and the rest are its
@@ -349,67 +324,16 @@ namespace jlib {
          *
          *     sys::run({ "file", "--mime-type", "-b", path }, out, err);
          *
-         * This is what to reach for.  shell() below builds a command line and
-         * hands it to /bin/sh, so every caller of it that interpolates a
-         * string it did not choose is an injection: jlib had five, and two of
-         * them were "rm" and "mv" on a folder name that came from a mail
-         * server.
+         * There was a shell() beside it, which gave a command line to /bin/sh,
+         * so every caller that put a string in it that it did not choose was an
+         * injection: jlib had five, and two of them were "rm" and "mv" on a
+         * folder name that came from a mail server.
          *
          * Throws sys::exception if the program could not be started.  A
          * program that ran and failed is not an exception -- that is what the
          * status is for.
          */
         int run(const std::vector<std::string>& argv, std::string& out, std::string& err);
-
-        /**
-         * run the std::string as a shell command, and throw an exception
-         * if the command fails
-         *
-         * The string is parsed by /bin/sh, so anything interpolated into it
-         * is code.  Use run() unless a shell is what is actually wanted.
-         */
-        void shell(const std::string& cmd);
-
-        /**
-         * run the std::string as a shell command, and throw an exception
-         * if the command fails.  return stdout and stderr in the passed
-         * strings.
-         */
-        void shell(const std::string& cmd, std::string& out, std::string& err);
-
-        /**
-         * run the std::string as a shell command, and throw an exception
-         * if the command fails.  return stdout and stderr in the passed
-         * strings.
-         *
-         * this version of the function also allows you to pass data into 
-         * the shell command using stdin.  The flag input_file tells whether
-         * the parameter 'in' is a file path or a plain string.
-         */
-        void shell(const std::string& cmd, const std::string& in, std::string& out, std::string& err, bool in_file=true);
-
-        /**
-         * run the std::string as a shell command, and throw an exception
-         * if the command fails.  return stdout and stderr in the passed
-         * strings. The tmp files used by this function are reasonably
-         * secure, in that they will be overwritten before deletion
-         * to keep anyone from recovering the contents.
-         *
-         */
-        void secure_shell(const std::string& cmd, std::string& out, std::string& err);
-
-        /**
-         * run the std::string as a shell command, and throw an exception
-         * if the command fails.  return stdout and stderr in the passed
-         * strings.  The tmp files used by this function are reasonably
-         * secure, in that they will be overwritten before deletion
-         * to keep anyone from recovering the contents.
-         *
-         * this version of the function also allows you to pass data into 
-         * the shell command using stdin.  The flag input_file tells whether
-         * the parameter 'in' is a file path or a plain string.
-         */
-        void secure_shell(const std::string& cmd, const std::string& in, std::string& out, std::string& err, bool in_file=false);
 
         /**
          * A self-pipe, so a signal handler can hand work to an ordinary thread.

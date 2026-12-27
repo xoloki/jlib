@@ -12,8 +12,8 @@ A map. Every type named here is documented at its declaration, and where the two
 - `jlib/util/css.hh` — as much CSS as says which of a page is shown
 - `jlib/util/page.hh` — a page as something to read, in lines or as Markdown
 - `jlib/util/Headers.hh`, `encoded_word.hh`, `content_type.hh`, `MimeType.hh`
-- `jlib/util/Date.hh`, `URL.hh`, `utf8.hh`, `Regex.hh`
-- `jlib/util/util.hh` — string surgery, base64, and `util::file`
+- `jlib/util/Date.hh`, `URL.hh`, `utf8.hh`
+- `jlib/util/util.hh` — string surgery and base64
 - `jlib/util/rfc*.hh` — grammar text, pasted from the RFCs
 
 ## The organising fact
@@ -51,13 +51,11 @@ Counting references to `abnf` against `find`/`substr` in each implementation, th
 
 `html`, `css` and `page` are in neither column, because they are written out by hand and that is the right way to do it. [Its own section](#html-which-has-no-grammar-at-all) says why.
 
-Three things parse nothing and belong to no column.
+Two things parse nothing and belong to no column.
 
 `json` is a facade over json-c, so the parsing is libjson-c's — the type `json_object` is forward-declared in the header and never spelled out.
 
 `MimeType` shells out to `file(1) --mime-type`, which "prints the answer rather than a sentence about it, so nothing has to be parsed out", and answers `application/octet-stream` when `file` cannot say. It is the one thing here that depends on a program rather than a library.
-
-`Regex` is a POSIX wrapper, and its header says plainly that jlib does not use it: both callers it ever had were matching things with published grammars, and both were wrong about them.
 
 ## jinja, and the grammar with nothing behind it
 
@@ -151,8 +149,6 @@ The grab-bag, and it is smaller than it was. A 2.0 pass deleted `Timer` (dead, a
 
 What remains is string surgery with no better home: `tokenize`, `trim`, `slice`, the case-insensitive comparisons, `hex_value`, the `get<T>`/`set<T>` pair that memcpy fixed-width fields in and out of a `std::string`, and base64, base64url and quoted-printable.
 
-And a `util::file` namespace that is not general at all. `size`, `mtime` and `getstat` are what they sound like, but `kill` and `keep` take a vector of byte offsets — even indices start a region, odd ones end it — and excise those regions from a file in place, or everything but them. That is mbox surgery: deleting a message from an mbox means cutting a byte range out of the middle of it, and `net/MFolder.cc` and `net/ASMBox.cc` are the callers. It reads as a general file utility and is nothing of the kind.
-
 ## Where the grammars live
 
 `rfc3986.hh` (URI), `rfc5322.hh` (mail), `rfc9110.hh`/`rfc9112.hh` (HTTP semantics and messaging), `rfc2045.hh`/`rfc2047.hh` (MIME and encoded-words), and `jlib/net/rfc3501.hh` (IMAP) next door.
@@ -163,6 +159,6 @@ That is a property of the engine, not of the grammar, and [abnf.md](abnf.md) is 
 
 ## One rule worth carrying out of here
 
-Where a format has a published grammar, read the grammar. The two places in the library that did not — `Email::get_received_ip` matching a dotted quad with `([[:digit:]]{1,3}\.){3}[[:digit:]]{1,3}`, and gtkmail matching an address with `[[:alnum:]]+@[[:alnum:].]+` — were both wrong, in the same way, for years. The first accepted `999.999.999.999` and found addresses inside timestamps; the second drops any domain with a hyphen in it.
+Where a format has a published grammar, read the grammar. Two places that did not — `Email::get_received_ip` matching a dotted quad with `([[:digit:]]{1,3}\.){3}[[:digit:]]{1,3}`, and a mail program matching an address with `[[:alnum:]]+@[[:alnum:].]+` — were both wrong, in the same way, for years. The first accepted `999.999.999.999` and found addresses inside timestamps; the second drops any domain with a hyphen in it.
 
 `rfc3986.hh` had kept `IPv4address` in the grammar unreferenced, with a comment saying it was there "so that a caller holding a host can ask whether it is a dotted quad". The caller existed the whole time and was using a regex.

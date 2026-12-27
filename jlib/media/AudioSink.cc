@@ -113,8 +113,7 @@ void AudioSink::play(stream& s) {
     // Deliberately no drain() here.  jmelody calls play() once per note on
     // one sink, and draining between them would put a gap in the melody.
     // close(), and so the destructor, drains -- which is what keeps the tail
-    // of the last note from being cut off.  Dsp had neither: it closed the
-    // device outright and truncated.
+    // of the last note from being cut off.
 }
 
 void AudioSink::play_frag(stream& s, int n) {

@@ -111,8 +111,7 @@ std::string read(std::istream& is);
 /**
  * The same, suspending rather than blocking.  See the definition.
  *
- * **Additive**: the blocking one above is unchanged and every caller -- Imap4,
- * ASImapBox -- still uses it.  Nothing in the tree awaits this yet.
+ * **Additive**: the blocking one above is unchanged and Imap4 still uses it.  Nothing in the tree awaits this yet.
  */
 sys::task<std::string> read(sys::async_reader& in);
 

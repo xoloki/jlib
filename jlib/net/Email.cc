@@ -37,18 +37,8 @@
 namespace jlib {
     namespace net {
 
-        Email::Email() 
-            : m_is_loaded(false),
-              m_indx(-1)
-        { 
-            m_sort = "DATE"; 
-        }
-
-        Email::Email(const std::string& is) 
-            : m_is_loaded(false),
-              m_indx(-1)
-        {
-            create(std::move(is));
+        Email::Email(const std::string& is) {
+            create(is);
         }
 
         void Email::create(const std::string& is) {
@@ -56,61 +46,21 @@ namespace jlib {
         }
 
         void Email::create(const std::string& is, unsigned int depth) {
-            if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                std::cerr <<"jlib::net::Email::create(): entering"<<std::endl;
-            }
-            m_sort = "DATE";
-            if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                std::cerr <<"jlib::net::Email::create(): calling parse_end(is,<";
-                for(unsigned int q=0;q<m_bounds.size();q++) {
-                    std::cerr <<m_bounds[q];
-                    if(q+1 < m_bounds.size()) {
-                        std::cerr << ",";
-                    }
-                }
-                std::cerr << ">, \"" << m_raw << "\") " << std::endl;
-            }
-            // Moved: is is not read again below, and it is the whole message.
-            m_raw = std::move(is);// = parse_end(is, m_bounds);
-            if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                std::cerr <<"jlib::net::Email::create(): after parse_end(),"
-                          <<"m_raw => \n" << m_raw << std::endl;
-            }
-            if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                std::cerr <<"jlib::net::Email::create(): calling m_headers.parse()"
-                          << std::endl;
-            }
+            m_raw = is;
             m_headers.parse(m_raw);
-            if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                std::cerr <<"jlib::net::Email::create(): after m_headers.parse(), "
-                          <<"we have the following headers:\n";
-                std::cerr << m_headers.str() << std::endl;
-            }
 
             // Where the text begins, which is the end if there is none.
             const std::string::size_type header_end = m_headers.length();
 
-            if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                std::cerr <<"jlib::net::Email::create(): header_end="<<header_end
-                          << std::endl;
-            }
             parse_received();
             
             // sanitize headers
             if(find("CONTENT-TYPE") == "" ) {
-                if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                    std::cerr <<"jlib::net::Email::create(): unknown Content-Type, assuming text/plain"
-                              << std::endl;
-                }
                 set("Content-Type","text/plain");
             }
 
             std::string type = find("CONTENT-TYPE");
 
-            if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                std::cerr <<"jlib::net::Email::create(): Content-Type: "
-                          << type << std::endl;
-            }
             // icontains(type, "multipart") used to be the test, so a
             // Content-Type of text/plain; name="multipart.txt" was a multipart
             // message.  is() compares the type, not the header.
@@ -119,14 +69,10 @@ namespace jlib {
             try {
                 ctype = util::content_type::parse(type);
             }
-            catch(util::content_type::exception& e) {
+            catch(util::content_type::exception&) {
                 // An unreadable Content-Type is text/plain, which is what
                 // RFC 2045 5.2 says to do with one that is missing, and is
                 // what the sanitizing above already assumes.
-                if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                    std::cerr << "jlib::net::Email::create(): " << e.what()
-                              << std::endl;
-                }
             }
 
             const std::string bound = ctype.get("boundary");
@@ -140,7 +86,7 @@ namespace jlib {
                 // message simply did not split into its parts, so an
                 // attachment went missing or the body was shown as one.
                 //
-                // The split is RFC 2046 5.1.1 now, rather than parse_divide on
+                // The split is RFC 2046 5.1.1 now, rather than a search for
                 // "--" + bound.  It is the leading CRLF belonging to the
                 // delimiter that this gets right and the old loop did not.
                 for(std::string& part : util::split_multipart(m_raw.substr(header_end),
@@ -176,8 +122,6 @@ namespace jlib {
                     jlib::util::upper(jlib::util::trim(
                         find("CONTENT-TRANSFER-ENCODING")));
 
-                // this is the end of the headers.  it's also possible to
-                // take ihead and grab the rest of it, but this is probaby faster
                 if(encoding == "BASE64") {
                     m_data = jlib::util::base64::decode(m_raw.substr(header_end));
                 }
@@ -188,52 +132,11 @@ namespace jlib {
                     m_data = m_raw.substr(header_end);
                 }
             }
-            if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                std::cerr <<"jlib::net::Email::create(): leaving"<<std::endl;
-            }
         }
-        
-        bool operator<(const Email& j1, const Email& j2) {
-            std::string s1 = j1.text(j1.m_sort);
-            std::string s2 = j2.text(j2.m_sort);
-            
-            if(j1.m_sort == "DATE" && j2.m_sort == "DATE") {
-                // A message with no Date header, or one nothing can read, is
-                // as old as possible and sorts first.  Not an exception:
-                // Date::set throws now where it used to guess, and a
-                // comparator that throws part way through std::sort leaves the
-                // range in an unspecified state -- which is a worse answer
-                // than putting one message in the wrong place.
-                const auto when = [](const std::string& s) -> time_t {
-                    try { return jlib::util::Date::parse_rfc5322(s); }
-                    catch(jlib::util::Date::exception&) { return 0; }
-                };
 
-                return when(s1) < when(s2);
-            }
-            else if(j1.m_sort == "SIZE" && j2.m_sort == "SIZE") {
-                return (j1.get_data_size() < j2.get_data_size());
-            }
-            //cout << "Testing operator< on '" << s1.c_str() << "' and '" << s2.c_str() << "'\n";
-            return (s1 < s2);
-        }
-        
-        void Email::sort(const std::string& field) {
-            m_sort = std::move(field);
-        }
         
         std::vector<Email>& Email::attach() {
             return m_attach;
-        }
-        
-        bool Email::internal() const {
-            std::string subject = find("SUBJECT");
-            if(subject != "") {
-                return jlib::util::icontains(subject,"FOLDER INTERNAL DATA");
-            }
-            else {
-                return false;
-            }
         }
 
         void Email::build() {
@@ -261,34 +164,6 @@ namespace jlib {
 
         void Email::add(const std::string& key,std::string val) {
             m_headers.add(key,val);
-        }
-
-        void Email::set_flag(flag_type flag) {
-            std::set<flag_type> f; f.insert(f.begin(), flag);
-            set_flags(f);
-        }
-
-        void Email::unset_flag(flag_type flag) {
-            std::set<flag_type> f; f.insert(f.begin(), flag);
-            unset_flags(f);
-        }
-
-        void Email::set_flags(std::set<flag_type> flags) {
-            std::copy(flags.begin(),flags.end(), inserter(m_flags,m_flags.begin()));
-        }
-
-        void Email::unset_flags(std::set<flag_type> flags) {
-            std::set<flag_type>::iterator i = flags.begin();
-            for(;i!=flags.end();i++) {
-                std::set<flag_type>::iterator j = m_flags.find(*i);
-                if(j != m_flags.end()) {
-                   m_flags.erase(j);
-                }
-            }
-        }
-
-        void Email::clear_flags() {
-            m_flags.clear();
         }
 
         namespace {
@@ -373,80 +248,6 @@ namespace jlib {
             return "";
         }
 
-        std::string Email::get_primary_text() const { return get_text(false,false,false,true); }
-        std::string Email::get_primary_text_html() const { return get_text(true,false,false,true); }
-        std::string Email::get_primary_text_html_render() const { return get_text(true,true,false,true); }
-
-        std::string Email::get_globbed_text() const { return get_text(false,false,true,true); }
-        std::string Email::get_globbed_text_html() const { return get_text(true,false,true,true); }
-        std::string Email::get_globbed_text_html_render() const { return get_text(true,true,true,true); }
-        
-        std::string Email::get_text(bool html, bool render, bool globbed, bool recurse) const {
-            std::string ctype = jlib::util::lower(find("CONTENT-TYPE"));
-            std::string globret = "["+ctype+"]\n\n";
-            std::string ret;
-
-            /*
-             * first, get the text of the current chunk.  for multipart/alternative,
-             * decide between pieces.  for all others, simply display text if available.
-             * 
-             */
-            if(globbed) {
-                if(ctype == "" || ctype.find("message") == 0 || ctype.find("text") == 0) {
-                    ret = data();
-                    if(ctype.find("text/html") == 0 && render)
-                        ret = jlib::net::html::render(ret);
-                }
-                else {
-                    
-                }
-                
-            }
-            else {
-                if(ctype.find("multipart/alternative") == 0) {
-                    std::string textpart, htmlpart, texttype, htmltype;
-                    for(const_iterator i = begin();i != end(); i++) {
-                        std::string subctype = jlib::util::lower(i->find("CONTENT-TYPE"));
-                        if(subctype.find("text/plain") == 0) {
-                            textpart = i->data();
-                            texttype = "["+subctype+"]\n\n";
-                        }
-                        else if(subctype.find("text/html") == 0) {
-                            htmlpart = i->data();
-                            if(render)
-                                htmlpart = jlib::net::html::render(htmlpart);
-                            htmltype = "["+subctype+"]\n\n";
-                        }
-                    }
-                    if(html && htmlpart != "") {
-                        ret = htmlpart;
-                    }
-                    else {
-                        ret = textpart;
-                    }
-                }
-                else if(ctype == "" || ctype.find("message") == 0 || ctype.find("text") == 0) {
-                    ret = data();
-                    if(ctype.find("text/html") == 0 && render)
-                        ret = jlib::net::html::render(ret);
-                    
-                }
-            }
-
-            if(globbed) {
-                ret = globret + ret;
-            }
-
-            if(recurse) {
-                for(const_iterator i = begin();i != end(); i++) {
-                    if(globbed || ctype.find("multipart/alternative") == std::string::npos)
-                        ret += (i->get_text(html,render,globbed,recurse));
-                }
-            }
-
-            return ret;
-        }
-
         bool Email::is(const std::string& type) const {
             // A whole-component comparison.  This used to be find() != npos
             // over the entire lowercased header, so is("text") was true for
@@ -468,8 +269,6 @@ namespace jlib {
         }
 
         void Email::parse_received() {
-            if(getenv("JLIB_NET_EMAIL_DEBUG")) 
-                std::cerr <<"jlib::net::parse_received(): entering"<<std::endl;
             m_received.clear();
             // Only the first ones, up to where another header comes.  Each
             // server puts its own at the top, so one that is further down may
@@ -479,15 +278,6 @@ namespace jlib {
 
             for(auto i = std::find_if(m_headers.begin(), m_headers.end(), is); i != m_headers.end() && is(*i); i++)
                 m_received.push_back(i->value());
-        }
-
-
-        bool Email::is_loaded() const {
-            return m_is_loaded;
-        }
-
-        void Email::set_loaded(bool b) {
-            m_is_loaded = b;
         }
 
         namespace {
@@ -538,32 +328,6 @@ namespace jlib {
             // there and nowhere else, and an attachment that displays with no
             // name is the whole of what this function is for.
             return get_name();
-        }
-
-        void Email::set_indx(int indx) {
-            m_indx = indx;
-        }
-
-        int Email::get_indx() const {
-            return m_indx;
-        }
-
-        Email::reference Email::grep(const std::string& s, bool recursive) {
-            std::string::size_type i;
-            if((i = m_data.find(s)) != std::string::npos) {
-                return *this;
-            }
-
-            if(recursive) {
-                for(iterator i = begin(); i != end(); i++) {
-                    try {
-                        reference r = i->grep(s, true);
-                        return r;
-                    } catch(exception& e) {}
-                }
-            }
-
-            throw exception("unable to find \""+s+"\"");
         }
 
     }

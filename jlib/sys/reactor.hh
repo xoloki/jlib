@@ -235,8 +235,7 @@ public:
      * Negative, not zero -- and this is the one place the reactor breaks with
      * listener::accept, basic_socketbuf's timeouts and server::serve_one, all
      * of which spell "forever" as 0.  Zero has to mean "do not wait" here,
-     * because a reactor embedded in somebody else's loop -- a GUI's, which is
-     * the case ASServent's response pipe exists for -- needs to drain what is
+     * because a reactor embedded in somebody else's loop -- a GUI's, say -- needs to drain what is
      * ready and hand control straight back.  A named constant makes the
      * divergence impossible to write by accident.
      */

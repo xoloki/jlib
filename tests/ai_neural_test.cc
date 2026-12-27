@@ -574,7 +574,7 @@ int main() {
     // That the network learns anything.  Nothing here trains to convergence or
     // checks an error goes down; these are assertions about one step, which is
     // where the batch semantics live.  Whether MNIST still converges is a
-    // question for jneural-alpha and a dataset, not for a unit test.
+    // question for jneural and a dataset, not for a unit test.
     //
     // Not float.  Everything here is NeuralNetwork<double>, because that is
     // what the apps use.  The class is a template and float should behave the

@@ -31,19 +31,14 @@ namespace jlib {
 namespace media {
 
 /**
- * An output device that accepts interleaved PCM.
- *
- * This is the contract Dsp grew organically against OSS, restated so a
- * backend other than /dev/dsp can satisfy it.  Two things changed in the
- * restatement:
+ * An output device that accepts interleaved PCM.  Two things about it that
+ * are easy to have otherwise, and that an older one here had:
  *
  *  - Buffering is counted in *frames*, not bytes.  A frame is one sample
- *    across every channel.  Dsp's fragments were a byte count with no
- *    relation to frame size, so a fragment boundary could fall in the middle
- *    of a frame and shear the channels apart.
+ *    across every channel.  A count of bytes has no relation to that, so a
+ *    boundary could fall in the middle of one and shear the channels apart.
  *
- *  - bits_per_sample is not a parameter.  It is implied by the format, and
- *    Dsp::config() took it only to ignore it.
+ *  - bits_per_sample is not a parameter.  It is implied by the format.
  */
 class AudioSink {
 public:

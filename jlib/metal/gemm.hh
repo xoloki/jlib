@@ -34,7 +34,7 @@ namespace metal {
  *
  * **Float only.**  Metal Shading Language has no double -- the compiler
  * refuses it in as many words -- so there is no `gemm<double>` here and there
- * cannot be one, where jlib/cuda/gemm.hh has one because cuBLAS supports fp64.
+ * cannot be one.
  * A caller that needs fp64 stays on the CPU; see math::operator*.
  *
  * That is less of a restriction than it looks for the work this is for.

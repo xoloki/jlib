@@ -206,7 +206,8 @@ int main() {
         std::string one, two;
 
         for(int i = 0; i < 2; i++) {
-            const std::string raw = imap.get(*sock, i, false).raw();
+            unsigned int size = 0;
+            const std::string raw = imap.fetch_attribute(*sock, i, "RFC822", "RFC822", size);
 
             if(raw.find("Subject: one") != std::string::npos)      one = raw;
             else if(raw.find("Subject: two") != std::string::npos) two = raw;
@@ -381,7 +382,8 @@ int main() {
             secure.login(*sock, "", "");
             secure.select(*sock, "INBOX");
 
-            const std::string raw = secure.get(*sock, 1, false).raw();
+            unsigned int size = 0;
+            const std::string raw = secure.fetch_attribute(*sock, 1, "RFC822", "RFC822", size);
 
             ok(std::string(scheme) + ":// handshakes, logs in and fetches",
                raw == impersonating_body(),
@@ -426,7 +428,8 @@ int main() {
             imap.login(*sock, "", "");
             imap.select(*sock, "INBOX");
 
-            const std::string raw = imap.get(*sock, 1, false).raw();
+            unsigned int size = 0;
+            const std::string raw = imap.fetch_attribute(*sock, 1, "RFC822", "RFC822", size);
 
             ok("the session works over the upgraded connection",
                raw == impersonating_body(),

@@ -40,8 +40,7 @@ namespace metal {
  *
  * Float and half.  **Not double**: Metal Shading Language has no such type,
  * and the compiler says so outright -- "'double' is not supported in Metal".
- * That is why gemm.hh offers float and stops, where jlib/cuda/gemm.hh has a
- * double specialisation on top of cuBLAS.  Any caller that needs fp64 stays
+ * That is why gemm.hh offers float and stops.  Any caller that needs fp64 stays
  * on the CPU, and no amount of API design changes that.
  *
  * ## Unified memory

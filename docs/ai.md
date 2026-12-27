@@ -23,13 +23,12 @@ flowchart TB
     subgraph be["backend, generic over T"]
         host["host_backend — immediate"]
         metal["Metal — deferred, batched"]
-        cuda["CUDA — cuBLAS"]
     end
     tr --> be
     nn --> be
 ```
 
-**This is the whole reason `backend` exists**, and the argument is written from a scar. `jlib/cuda/neural.hh` was a 399-line copy of the network with its multiplies routed through cuBLAS, and it carried three bugs that had since been fixed in the original — fan-out initialisation, backpropagation through already-updated weights, and a gradient that was not a mean. Nobody noticed, because it does not build without CUDA. A second fork for Metal would have made a third copy and a second wrong one.
+**This is the whole reason `backend` exists**, and the argument is written from a scar. `jlib/cuda/neural.hh` was a 399-line copy of the network with its multiplies routed through cuBLAS, and it carried three bugs that had since been fixed in the original — fan-out initialisation, backpropagation through already-updated weights, and a gradient that was not a mean. Nobody noticed, because it did not build without CUDA. It is gone; CUDA for the transformer, as a backend, is #610. A second fork for Metal would have made a third copy and a second wrong one.
 
 So the step exists once and the device is a parameter. A backend supplies opaque tensors and the operations a step performs; nothing above it knows whether the numbers are in host memory or on a GPU.
 
@@ -75,7 +74,19 @@ What it forecloses is reusing a cached prefix between requests, which nothing he
 
 ## The from-scratch network
 
-`neural.hh` is a dense feed-forward network with backpropagation, trained on MNIST, sharing `backend` with everything above and nothing else. It exists because writing one is the only way to be sure you know what the other half is doing.
+`neural.hh` is a dense feed-forward network, trained on MNIST, sharing `backend` with everything above and nothing else. It exists because writing one is the only way to be sure you know what the other half is doing. `jneural` trains and tries it: 96% of the test digits after two epochs, in some twenty seconds on the CPU.
+
+**Its error rule is not backpropagation, and is better at depth for it.** The network comes from Tariq Rashid's *Make Your Own Neural Network*, which leaves a factor out: the error goes back through the weights without the activation's derivative. In the book there is one hidden layer and it hardly matters. This carries the rule on to any number of them, where it is another algorithm. MNIST, three epochs, the best rate for each (#141):
+
+| hidden layers | the book's rule | textbook backpropagation |
+| --- | --- | --- |
+| sigmoid, 64 | 94.07% | 92.77% |
+| sigmoid, 64 64 | 95.47% | 90.63% |
+| sigmoid, 64 64 64 | 91.93% | 25.72% |
+| relu, 64 64 64 | 95.22% | 73.53% |
+| relu, 64 128 256 128 64 | 84.27% | 11.35% |
+
+The textbook's error is multiplied by a derivative at each layer, at most 0.25 for a sigmoid, and little of it gets to the first. This one's is not, and is the gradient of nothing in particular. It is one dataset and short runs, so it says what happens here and not what is so everywhere. **It is not a mistake to be put right**, and no test says so but this.
 
 It has an unexplained wall. Five hidden layers train; six do not. Three fixes moved earlier walls — fan-in initialisation, an activation that travels with its derivative, and a gradient that is genuinely a mean — and **none of them explains this one** (#245). That is written down rather than rounded off, because an unexplained boundary is more useful stated than tidied away.
 

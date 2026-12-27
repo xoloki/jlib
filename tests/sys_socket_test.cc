@@ -295,7 +295,7 @@ static void a_pipe_closes_what_it_opened() {
 
     // The destructor deleted the descriptor array and left both files open, so
     // a process making pipes in a loop ran out of descriptors rather than
-    // memory -- and Servent and ASServent each hold one for their lifetime.
+    // memory -- and each Servent holds one for its lifetime.
     // Five thousand is well past any soft limit this would have hit.
     bool ran_out = false;
     std::string why;

@@ -68,7 +68,7 @@ namespace ai {
  *
  * ## Why a grammar and not a regex
  *
- * Nothing available can run that pattern.  `util::Regex` is POSIX: no
+ * Nothing available can run that pattern.  `regex.h` is POSIX: no
  * `\p{...}`, no lookahead, and matching bytes rather than codepoints, so
  * `[[:alpha:]]` would test the halves of a UTF-8 sequence.  `std::regex` has
  * the lookahead and still no `\p{...}`.  Reading it by hand is what is left,

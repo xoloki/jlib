@@ -229,7 +229,6 @@ PWHASH_CPPFLAGS=
 AS_IF([test "x$have_sodium" = xyes], [PWHASH_CPPFLAGS="-DHAVE_PWHASH"])
 AC_SUBST([PWHASH_CPPFLAGS])
 
-dnl PortAudio replaces the OSS backend in jlib/media.
 PKG_CHECK_MODULES([PORTAUDIO], [portaudio-2.0 >= 19],
                   [have_portaudio=yes], [have_portaudio=no])
 AM_CONDITIONAL([HAVE_PORTAUDIO], [test "x$have_portaudio" = xyes])
@@ -347,45 +346,11 @@ AM_CONDITIONAL([HAVE_GLU],  [test "x$have_glu"  = xyes])
 AM_CONDITIONAL([HAVE_GLX],  [test "x$have_glx"  = xyes])
 
 dnl ------------------------------------------------------------------
-dnl OSS audio (legacy; superseded by PortAudio)
-dnl ------------------------------------------------------------------
-
-AC_CHECK_HEADERS([sys/soundcard.h], [have_oss_audio=yes], [have_oss_audio=no])
-AM_CONDITIONAL([HAVE_OSS_AUDIO], [test "x$have_oss_audio" = xyes])
-
-dnl ------------------------------------------------------------------
 dnl Linux joystick API, used by jlib/sys/joystick.hh
 dnl ------------------------------------------------------------------
 
 AC_CHECK_HEADERS([linux/joystick.h], [have_joystick=yes], [have_joystick=no])
 AM_CONDITIONAL([HAVE_JOYSTICK], [test "x$have_joystick" = xyes])
-
-dnl ------------------------------------------------------------------
-dnl CUDA
-dnl ------------------------------------------------------------------
-
-AC_ARG_WITH([cuda],
-  [AS_HELP_STRING([--with-cuda=/usr/local/cuda],
-                  [Use cuda located at the given path, or --without-cuda to disable])],
-  [cuda_path=$withval], [cuda_path=yes])
-
-AS_IF([test "x$cuda_path" = xyes], [cuda_path='/usr/local/cuda'])
-
-have_cuda=no
-AS_IF([test "x$cuda_path" != xno],
-  [jlib_save_CPPFLAGS="$CPPFLAGS"
-   CPPFLAGS="$CPPFLAGS -I$cuda_path/include"
-   AC_CHECK_HEADER([cuda_runtime.h], [have_cuda=yes], [have_cuda=no])
-   CPPFLAGS="$jlib_save_CPPFLAGS"])
-
-AS_IF([test "x$have_cuda" = xyes],
-  [CUDA_CFLAGS="-I$cuda_path/include"
-   CUDA_LIBS="-L$cuda_path/lib64 -lcublas -lcudart"],
-  [CUDA_CFLAGS=""
-   CUDA_LIBS=""])
-AC_SUBST([CUDA_CFLAGS])
-AC_SUBST([CUDA_LIBS])
-AM_CONDITIONAL([HAVE_CUDA], [test "x$have_cuda" = xyes])
 
 dnl ------------------------------------------------------------------
 dnl Metal (Apple GPU compute), for jlib/metal
@@ -486,16 +451,14 @@ dnl ------------------------------------------------------------------
 dnl Installed pkg-config file
 dnl ------------------------------------------------------------------
 
-dnl This must list only libraries that are actually built.  jlib/glfw does not
-dnl exist yet (phase 4), and jlib/media is still gated on OSS (phase 3).
+dnl This must list only libraries that are actually built.
 jlib_libs="-ljai -ljnet -ljcrypt -ljutil -ljsys"
-AS_IF([test "x$have_oss_audio" = xyes], [jlib_libs="-ljmedia $jlib_libs"])
+AS_IF([test "x$have_portaudio" = xyes], [jlib_libs="-ljmedia $jlib_libs"])
 AS_IF([test "x$have_x"    = xyes], [jlib_libs="-ljx $jlib_libs"])
 AS_IF([test "x$have_glx"  = xyes], [jlib_libs="-ljglx $jlib_libs"])
 AS_IF([test "x$have_glfw" = xyes], [jlib_libs="-ljglfw $jlib_libs"])
 AS_IF([test "x$have_glu"  = xyes], [jlib_libs="-ljglu $jlib_libs"])
 AS_IF([test "x$have_gl"   = xyes], [jlib_libs="-ljgl $jlib_libs"])
-AS_IF([test "x$have_cuda" = xyes], [jlib_libs="-ljcuda $jlib_libs"])
 AS_IF([test "x$have_metal" = xyes], [jlib_libs="-ljmetal $jlib_libs"])
 
 AC_SUBST([JLIB_PC_CFLAGS], ["-I\${includedir}/jlib-$jlib_release"])
@@ -515,7 +478,6 @@ AC_CONFIG_FILES([Makefile
     jlib/util/Makefile
     jlib/x/Makefile
     jlib/ai/Makefile
-    jlib/cuda/Makefile
     jlib/metal/Makefile
     jlib/apps/Makefile
     tests/Makefile
@@ -543,7 +505,6 @@ AC_MSG_NOTICE([
     glfw ................. $have_glfw
     ncurses .............. $have_curses
     ImageMagick++ ........ $have_magick
-    cuda ................. $have_cuda
     metal ................ $have_metal
 
   windowing
@@ -565,5 +526,4 @@ AC_MSG_NOTICE([
     tools/perf ........... $want_perf
 
   legacy
-    oss audio ............ $have_oss_audio
 ])

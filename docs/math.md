@@ -124,8 +124,8 @@ Capture is per frame and bounded, because the figure turns: one frame at a known
 
 ## Where this is load-bearing
 
-- **`ai/backend.hh`** — `math::matrix<T>` is the interchange type at the backend boundary. `read()`, `write()` and `make()` all speak it, so it is what crosses between host memory, Metal and CUDA.
-- **`jlib/metal`, `jlib/cuda`** — same boundary from the other side.
+- **`ai/backend.hh`** — `math::matrix<T>` is the interchange type at the backend boundary. `read()`, `write()` and `make()` all speak it, so it is what crosses between host memory and Metal.
+- **`jlib/metal`** — same boundary from the other side.
 - **`jlib/crypt/groth.cc`** — `Polynomial` over a curve field.
 - **the plot apps** — `jhardhyper`, `jglfwhyper`, `jgltorus`, `jhypermusic`, and the `jlib/x` and `jlib/glx` backends.
 

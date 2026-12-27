@@ -22,92 +22,27 @@
 #include <jlib/net/address.hh>
 
 #include <jlib/sys/sys.hh>
-#include <jlib/sys/tfstream.hh>
 #include <jlib/sys/socketstream.hh>
 #include <jlib/sys/sslstream.hh>
 
 #include <jlib/util/util.hh>
-#include <jlib/util/Regex.hh>
-#include <jlib/util/Date.hh>
 
-#include <mutex>
 #include <sstream>
-#include <stack>
 #include <algorithm>
 
 #include <cctype>
 
-#include <netinet/in.h>
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <netdb.h>
 #include <arpa/inet.h>
-#include <unistd.h>
 
-#include <paths.h>
 
 #ifdef HAVE_CONFIG_H
 #include <config.h>
 #endif
 
-const std::string SYS_MAIL_DIR = std::string(_PATH_MAILDIR);
 
 namespace jlib {
     namespace net {
 
-        long parse_size = 16384;
-
-        void parse_divide(std::istream& is, std::vector<long>& divide, const std::string& div) {
-            if(getenv("JLIB_NET_DEBUG")) {
-                std::cerr <<"net::parse_divide(is,divide,\""<<div<<"\"): entering"<<std::endl;
-            }
-            std::string buf;
-            bool newline_tail = true;
-            int count=is.tellg();
-            std::string::size_type p, q;
-            while(!is.eof()) {
-                if(getenv("JLIB_NET_DEBUG")) {
-                    std::cerr << "\treading "<<parse_size<<" bytes from is... " << std::flush;
-                }
-                sys::getstring(is, buf, parse_size);
-                if(getenv("JLIB_NET_DEBUG")) {
-                    std::cerr << "\tread " << buf <<std::endl;
-                }
-                
-                p=0;q=0;
-                while( (p=buf.find(div,q)) != buf.npos ) {
-                    if(getenv("JLIB_NET_DEBUG")) {
-                        std::cerr << "\tfound " << div 
-                                  << " at p="<<p<<";count="<<count<<std::endl;
-                    }
-                    if( (p == 0 && newline_tail) || (p>0 && buf[p-1] == '\n') ) {
-                        divide.push_back(count+p);
-                    }
-                    q = p+div.length();
-                }
-                
-                count += buf.length();
-
-                // The *last* byte of this chunk, so the next one can tell
-                // whether a divider at its position 0 was preceded by a
-                // newline.  This read length()-2, which is the byte before
-                // that, and read out of range entirely whenever a chunk came
-                // back shorter than two bytes -- including the zero-length
-                // read at end of file.  A "From " landing exactly on a 16K
-                // chunk boundary was therefore either missed or accepted when
-                // it should not have been, depending on what happened to be
-                // in memory.
-                newline_tail = (!buf.empty() && buf[buf.length()-1] == '\n');
-            }
-
-            if(getenv("JLIB_NET_DEBUG")) {
-                std::cerr <<"net::parse_divide(): leaving"<<std::endl;
-            }
-        }
-
-        // Returns size_type rather than long so that npos survives the round
-        // trip.  Callers used to store the result in a u_int, which truncates
-        // npos (SIZE_MAX) to 0xFFFFFFFF and so never compares equal to it.
         std::string dot_stuff(std::string data) {
             // RFC 5321 4.5.2.  Every line that begins with "." gets another,
             // including the first, because "the first line of the body" is
@@ -262,106 +197,6 @@ namespace jlib {
             }    
         }
 
-        bool is_addr(const std::string& s) {
-            // Four decimal octets separated by dots, and nothing else.
-            //
-            // This used to accept any string of digits and dots, which meant
-            // it could only ever return false and never true by mistake -- so
-            // "" and "...." were both addresses, the loop having nothing to
-            // reject.  get_host calls it to decide whether to attempt a
-            // reverse lookup.
-            int octets = 0;
-            std::string::size_type i = 0;
-
-            while(i < s.length()) {
-                std::string::size_type digits = 0;
-                int value = 0;
-
-                // isdigit takes an int that must be representable as unsigned
-                // char; a plain char is signed here, so a high-bit byte would
-                // be undefined behaviour.
-                while(i < s.length() &&
-                      isdigit(static_cast<unsigned char>(s[i]))) {
-                    value = value * 10 + (s[i] - '0');
-                    digits++;
-                    i++;
-                }
-
-                if(digits == 0 || digits > 3 || value > 255) {
-                    return false;
-                }
-
-                octets++;
-
-                if(i == s.length()) {
-                    break;
-                }
-
-                if(s[i] != '.') {
-                    return false;
-                }
-
-                i++;
-
-                // A dot has to be followed by another octet.  Without this,
-                // "1.2.3.4." consumed the trailing dot, fell out of the loop
-                // with four octets counted, and was accepted.
-                if(i == s.length()) {
-                    return false;
-                }
-            }
-
-            return (octets == 4);
-        }
-
-        std::pair< std::string, std::vector<std::string> > get_host(const std::string& s) {
-            struct hostent *h;
-            std::pair< std::string, std::vector<std::string> > ret;
-
-            static std::mutex hostex;
-            hostex.lock();
-            h = gethostbyname(s.c_str());
-
-            if (h == static_cast<struct hostent*>(0)) {
-                hostex.unlock();
-                throw exception("error resolving "+s);
-            }
-                        
-            if(is_addr(s)) {
-                h = gethostbyaddr(h->h_addr_list[0],h->h_length,h->h_addrtype);
-                if (h == static_cast<struct hostent*>(0)) {
-                    hostex.unlock();
-                    throw exception("error doing reverse lookup on "+s);
-                }
-            }
-
-            ret.first = h->h_name;
-
-            char** p = h->h_addr_list;
-            int i=0;
-            while(p[i] != static_cast<char*>(0)) {
-                char* b = p[i];
-                std::string addr;
-                for(std::string::size_type j=0;j<static_cast<std::string::size_type>(h->h_length);j++) {
-                    int val = static_cast<unsigned char>(b[j]);
-                    addr += util::string_value(val);
-                    if(j+1<static_cast<std::string::size_type>(h->h_length))
-                        addr += ".";
-                }
-                ret.second.push_back(addr);
-                i++;
-            }
-            hostex.unlock();
-            return ret;
-        }
-
-
-        std::string get_ip_string(long addr) {
-            struct in_addr a;
-            a.s_addr = addr;
-            return inet_ntoa(a);
-        }
-
         long get_ip_val(const std::string& addr) {
             return inet_addr(addr.c_str());
         }
@@ -385,199 +220,6 @@ namespace jlib {
                     (pass_ip & sxt_mask) == (sxt_ip & sxt_mask) );
         }
 
-
-        std::string pathstr(std::list<std::string> path, 
-                            const std::string& delim, 
-                            bool begin_delim,
-                            bool end_delim,
-                            bool only_delim) {
-            std::string ret;
-
-            std::list<std::string>::iterator i = path.begin();
-            std::list<std::string>::iterator j;
-            for(;i != path.end();i++) {
-                j = i; j++;
-
-                if(begin_delim && i == path.begin()) {
-                    ret += delim;
-                }
-
-                ret += *i;
-                if(j != path.end()) {
-                    ret += delim;
-                }
-                
-                if(end_delim && j == path.end()) {
-                    ret += delim;
-                }
-            }
-            
-            if(only_delim && path.size() == 0) {
-                ret += delim;
-            }
-
-            return ret;
-        }
-
-        namespace mbox {
-            std::string make_path(const std::string& maildir, std::list<std::string> path) {
-                if(path.size() == 1 && path.front() == "INBOX") {
-                    return (std::string(SYS_MAIL_DIR) + "/" + getenv("USER"));
-                } else {
-                    return (maildir + pathstr(path));
-                }
-
-            }
-
-            void create(const std::string& maildir, std::list<std::string> path) {
-                create(make_path(maildir, path));
-            }
-
-            void create(const std::string& path) {
-                std::fstream box(path.c_str(), (std::ios_base::out|std::ios_base::app));
-                box.close();
-            }
-
-            void deleet(const std::string& maildir, std::list<std::string> path) {
-                deleet(make_path(maildir, path));
-            }
-
-            void deleet(const std::string& path) {
-                int e = unlink(path.c_str());
-                if(e == -1) {
-                    std::ostringstream o;
-                    o << "unable to delete " << path << ": " << strerror(errno);
-                    throw exception(o.str());
-                }
-            }
-
-            void rename(const std::string& maildir, std::list<std::string> src, std::list<std::string> dst) {
-                rename(make_path(maildir, src), make_path(maildir, dst));
-            }
-
-            void rename(const std::string& src, const std::string& dst) {
-                int e = ::rename(src.c_str(), dst.c_str());
-                if(e == -1) {
-                    std::ostringstream o;
-                    o << "unable to rename " << src << " to " << dst << ": " << strerror(errno);
-                    throw exception(o.str());
-                }
-            }
-
-            void remove(const std::string& maildir, std::list<std::string> path, std::list<int> which, std::vector<long> divide) {
-                remove(make_path(maildir, path), which, divide);
-            }
-
-            void remove(const std::string& path, std::list<int> which, std::vector<long> divide) {
-                std::vector<int> phys;
-                std::vector<int>::iterator pi;
-                for(std::list<int>::iterator i = which.begin(); i != which.end(); i++) {
-                    phys.push_back(*i);
-                }
-                
-                std::sort(phys.begin(), phys.end());
-                
-                if(getenv("JLIB_NET_MBOX_DEBUG")) {
-                    for(pi = phys.begin(); pi != phys.end(); pi++) {
-                        std::cout << "phys[i] = " << *pi << std::endl;
-                    }
-                }
-                
-                std::vector<long> pts;
-                for(pi = phys.begin(); pi != phys.end(); pi++) {
-                    pts.push_back(divide[*pi]);
-                    if((*pi + 1) != divide.size()) {
-                        pts.push_back(divide[*pi + 1]);
-                    }
-                }
-                
-                if(getenv("JLIB_NET_MBOX_DEBUG")) {
-                    for(unsigned int i=0;i<pts.size();i++) {
-                        std::cout << "pts[i] = " << pts[i] << std::endl;
-                    }
-                }
-                
-                util::file::kill(path, pts);
-                
-            }
-            
-            Email get(const std::string& maildir, std::list<std::string> path, int i, std::vector<long> divide, bool oheader) {
-                return get(make_path(maildir, path), i, divide, oheader);
-            }
-
-            Email get(const std::string& path, int i, std::vector<long> divide, bool oheader) {
-                std::ifstream ifs(path.c_str(), std::ios_base::in);
-                return get(ifs, i, divide, oheader);
-            }
-
-
-            Email get(std::istream& is, int i, std::vector<long> divide, bool oheader) {
-                is.seekg(divide[i], std::ios_base::beg);
-                std::string buf;
-
-                if(getenv("JLIB_NET_MBOX_DEBUG")) {
-                    std::cout << "net::mbox::get(is, " << i << ", divide, "<< oheader << ")" << std::endl;
-                }
-
-                if(getenv("JLIB_NET_MBOX_DEBUG")) {
-                    std::cout << "net::mbox::get: is.tellg() " << is.tellg() << std::endl;
-                }
-                // get rid of "From " pseudoheader
-                //sys::getline(is,buf);
-                
-                if(i+1 == divide.size()) {
-                    if(getenv("JLIB_NET_MBOX_DEBUG")) {
-                        std::cout << "net::mbox::get: reading to end" << std::endl;
-                    }
-                    sys::read(is, buf);
-                }
-                else {
-                    if(getenv("JLIB_NET_MBOX_DEBUG")) {
-                        std::cout << "net::mbox::get: reading " << (divide[i+1] - divide[i]) << " bytes" << std::endl;
-                    }
-                    sys::read(is, buf, (divide[i+1] - divide[i]) );
-                }
-
-                if(getenv("JLIB_NET_MBOX_DEBUG")) {
-                    std::cout << "net::mbox::get: creating buffer from:" << std::endl
-                              << buf << std::endl;
-                }
-
-                Email ret(buf);
-                ret.set_data_size(buf.length());
-
-                if(getenv("JLIB_NET_MBOX_DEBUG")) {
-                    std::cout << "net::mbox::get: buffer created:" << std::endl
-                              << ret.raw() << std::endl;
-                }
-
-
-                return ret;
-             }
-
-
-            void append(const std::string& maildir, std::list<std::string> path, Email e) {
-                append(make_path(maildir, path), e);
-            }
-
-            void append(const std::string& path, Email e) {
-                std::ofstream ofs(path.c_str(), std::ios_base::out | std::ios_base::app);
-                std::ifstream ifs(path.c_str());
-                ifs.seekg(-1,std::ios_base::end);
-                char c;
-                ifs >> c;
-                
-                if(c != '\n') 
-                    ofs << '\n';
-                if(e.raw().find("From ") != 0) {
-                    util::Date date;
-                    ofs << "From MAILER-DAEMON " << util::Date() << "\n";
-                }
-                ofs << e.raw();
-            }
-        }
-
-        
 
         namespace smtp {
 
@@ -847,24 +489,6 @@ namespace jlib {
             port = static_cast<unsigned int>(n);
 
             return true;
-        }
-
-        namespace html {
-            std::string render(const std::string& s) {
-                sys::tfstream buf;
-                std::string out, err;
-
-                buf << s;
-                buf.close();
-
-                // The path is jlib's own temporary name, so this was not
-                // exploitable -- but it was the same shape as the four that
-                // were, and there is no reason for a shell to be here.
-                sys::run({ "lynx", "-dump", "-force_html", buf.get_path() },
-                         out, err);
-
-                return out;
-            }
         }
 
 

@@ -24,7 +24,7 @@
 /**
  * A pseudo-terminal, so a curses program can be driven by `make check`.
  *
- * `sys::pstream` drives a subprocess down a pipe, and the first draft of this
+ * `popen` drives a subprocess down a pipe, and the first draft of this
  * comment claimed a curses program refuses to start without a terminal. It
  * does not, and the difference is worth stating because it decides what the
  * harness is actually for. Measured, same program both ways:

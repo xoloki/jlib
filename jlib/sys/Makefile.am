@@ -13,9 +13,9 @@ libjsys_la_LIBADD = $(PTHREAD_LIBS) $(OPENSSL_LIBS) $(KEYCHAIN_LIBS)
 libjsysincludedir = $(includedir)/jlib-$(JLIB_RELEASE)/jlib/sys
 libjsysinclude_HEADERS = tfstream.hh address.hh box.hh cutoff.hh keychain.hh socketstream.hh sslstream.hh proxystream.hh \
                          listener.hh tls.hh server.hh reactor.hh task.hh await.hh async_reader.hh async_writer.hh async_tls.hh \
-                         sslproxystream.hh serialstream.hh pstream.hh \
+                         sslproxystream.hh \
                          sys.hh Directory.hh auto.hh sync.hh ringbuffer.hh Servent.hh \
-                         ASServent.hh pipe.hh relay.hh object.hh joystick.hh \
+                         pipe.hh relay.hh object.hh joystick.hh \
                          signal.hh
 
 if HAVE_KQUEUE

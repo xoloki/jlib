@@ -53,13 +53,11 @@ namespace sys {
  * descriptor, and a pipe is the cheapest one.  The byte's *value* means
  * nothing; that one arrived is the whole message.
  *
- * ## Why not ASServent
+ * ## One for each action
  *
- * sys::ASServent is this pattern and predates it by twenty-five years, with
- * the same reasoning written on get_response_reader().  What it does not have
- * is **correlation**: one response pipe per servent, shared by every request
- * it has ever been given, so two actions in flight each wake on the other's
- * output.  A relay is one per action, which is the whole difference.
+ * An older class of this pattern had one pipe for all the requests that it was
+ * ever given, so two actions in flight each woke on the other's output.  A
+ * relay is one per action, which is the whole difference.
  *
  * ## What crosses the thread boundary
  *

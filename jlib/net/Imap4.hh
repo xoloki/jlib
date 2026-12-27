@@ -559,32 +559,6 @@ namespace jlib {
             //void x(const std::string& cmd);
             
             /**
-             * Get the the specified email with flags
-             *
-             * @param which which email we're retrieving (0-(n-1))
-             * @throw imap4_exception if an exception occurs while doing i/o
-             */
-            Email get(jlib::sys::socketstream& sock, int which, bool only_headers=false);
-
-            /**
-             * Retrieve the text of specified email
-             *
-             * @param which which email we're retrieving
-             * @throw imap4_exception if an exception occurs while doing i/o
-             */
-            std::string retrieve(int which, const std::string& mailbox="INBOX");
-            std::string retrieve(jlib::sys::socketstream& sock, int which, const std::string& mailbox="INBOX");
-            
-            /**
-             * Retrieve the text of specified email
-             *
-             * @param which which email we're retrieving
-             * @throw std::exception if an exception occurs while doing i/o
-             */
-            std::string retrieve_headers(unsigned int which, const std::string& mailbox,unsigned int& size);
-            std::string retrieve_headers(jlib::sys::socketstream& sock, unsigned int which, const std::string& mailbox,unsigned int& size);
-
-            /**
              * Send a command and return the untagged responses it produced.
              *
              * What handshake() would be if it had existed after the grammar:
@@ -661,18 +635,8 @@ namespace jlib {
                                         const std::string& want,
                                         unsigned int& size);
             
-            /**
-             * Remove this email from it's server
-             *
-             * @param which which email we're removing
-             * @throw std::exception if an exception occurs while doing i/o
-             */
-            void remove(int which, const std::string& mailbox="INBOX");
-            
             std::vector<std::string> handshake(jlib::sys::socketstream& sock, const std::string& data);
             
-            bool unseen(jlib::sys::socketstream& sock,int i);
-
             /**
              * parse the handshake output for exists, recent
              *
