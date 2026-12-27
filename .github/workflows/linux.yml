@@ -50,3 +50,42 @@ jobs:
       # test that failed, and not a machine that went away.
       - name: Test
         run: docker run --rm --init --memory 12g --memory-swap 12g jlib-ci sh tools/ci/suite.sh
+
+  # The packages for a server, and whether they do there what they are for. Not
+  # after the suite, which takes longer, and without running it again.
+  debs:
+    name: packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: NOCHECK=1 sh tools/package-debs.sh
+
+      - name: Install and serve
+        run: docker run --rm --init -v "$PWD/../debs-${{ matrix.arch }}:/debs:ro" -v "$PWD/tools/ci:/ci:ro" ubuntu:24.04 sh /ci/smoke.sh
+
+      # Only what has been merged, so that nobody deploys what a stranger has
+      # proposed. STAMP in it says which commit it is.
+      - name: Keep
+        if: github.event_name == 'push'
+        run: cp -R "../debs-${{ matrix.arch }}" debs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: debs-${{ matrix.arch }}
+          path: debs
+          if-no-files-found: error
+          retention-days: 30

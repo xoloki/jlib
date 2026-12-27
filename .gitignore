@@ -18,6 +18,10 @@ configure
 debian/.debhelper*
 debian/files
 debian/jlib*
+# What the packages are made by, and not of. The line above had one of them, and
+# nobody could build them from a clone.
+!debian/jlib*.install
+!debian/jlib*.docs
 depcomp
 html/
 install-sh

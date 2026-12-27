@@ -71,8 +71,10 @@ if [ -n "$dirty" ]; then
     echo "  WARNING: the tree has uncommitted changes"
 fi
 
+# Up to the source and no further: dpkg-buildpackage compiles all of it itself,
+# and what comes after that in the Dockerfile is a build of another kind.
 # shellcheck disable=SC2086
-docker build -q $platform -t "$tag" "$here" >/dev/null
+docker build -q $platform --target source -t "$tag" "$here" >/dev/null
 
 # **The maintainer options go in as an environment variable, not as an
 # `export` inside the command.** The first version built the string
