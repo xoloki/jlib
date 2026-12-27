@@ -23,6 +23,18 @@
 // is meant to come to, written out; what may never come out of a page whatever
 // is in it; and that nothing that went in is lost on the way.
 
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#define ALLOCATED ::malloc_size
+#else
+#include <malloc.h>
+#define ALLOCATED ::malloc_usable_size
+#endif
+
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
 #include <jlib/util/css.hh>
 #include <jlib/util/html.hh>
 #include <jlib/util/page.hh>
@@ -37,6 +49,22 @@
 namespace css = jlib::util::css;
 namespace html = jlib::util::html;
 namespace page = jlib::util::page;
+
+/** How much memory there is in use, and the most there has been. */
+static std::atomic<std::size_t> in_use{0}, most_in_use{0};
+
+void* operator new(std::size_t n) {
+    void* const p = std::malloc(n);
+    if(!p) throw std::bad_alloc();
+
+    const std::size_t now = in_use += ALLOCATED(p);
+    if(now > most_in_use) most_in_use = now;
+
+    return p;
+}
+
+void operator delete(void* p) noexcept { if(p) in_use -= ALLOCATED(p); std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { ::operator delete(p); }
 
 static int failures = 0;
 
@@ -763,7 +791,34 @@ static void anything_at_all() {
     ok("and every link is to something", mislinked == 0, std::to_string(mislinked));
 }
 
+/**
+ * Each line of a paragraph once took as much memory as all of the paragraph
+ * while they were made, and there was no end to what 90,000 of them took. What
+ * came out was as small as it is now, so it is the most at any time that counts.
+ */
+static void what_lines_take() {
+    std::string text;
+    for(int i = 0; i < 2000; i++) text += (i ? "\nline " : "line ") + std::to_string(i);
+
+    for(const page::block::kind type : { page::block::kind::paragraph, page::block::kind::code }) {
+        page::content c;
+        page::block b;
+
+        b.type = type;
+        b.text.push_back({ text, page::PLAIN, -1 });
+        c.blocks.push_back(b);
+
+        const std::size_t before = in_use;
+        most_in_use = before;
+
+        const std::size_t lines = page::lines(c, 80).size(), took = most_in_use - before;
+
+        ok("2,000 lines of 19 KB take less than 5 MB", lines == 2000 && took < 5000000, std::to_string(took) + " bytes, " + std::to_string(lines) + " lines");
+    }
+}
+
 int main() {
+    what_lines_take();
     std::cout << std::unitbuf;
 
     paragraphs();

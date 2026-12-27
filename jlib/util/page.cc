@@ -1827,10 +1827,10 @@ void add(pieces& to, const std::string& s, const piece& as) {
     if(s.empty()) return;
 
     if(!to.empty() && to.back().like(as)) to.back().text += s;
-    else {
-        to.push_back(as);
-        to.back().text = s;
-    }
+    // Not a copy of `as` with its text replaced: that is a paragraph, this a line
+    // of it, and a string keeps the room it once had, here for as long as it
+    // takes to make all of them.
+    else to.push_back({ s, as.looks, as.link, as.field, as.picture });
 }
 
 void add(pieces& to, const std::string& s, unsigned looks = PLAIN, int link = -1) { add(to, s, piece{ "", looks, link }); }
@@ -2413,8 +2413,7 @@ private:
                         }
                     }
 
-                    piece as = p;
-                    as.looks |= CODE;
+                    const piece as = { std::string(), p.looks | CODE, p.link, p.field, p.picture };
                     add(one, plain_spaces(s2), as);
                 }
 
