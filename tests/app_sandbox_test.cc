@@ -484,6 +484,12 @@ static int all(const std::string& self) {
         ok("  by another name" + who, !has(run("mv .env b; cat b; cp .env c; cat c; ln .env d; cat d").output, "hunter2") &&
            fs::exists(project + "/.env"));
         ok("  and not what is only like one" + who, has(run("cat .env.example").output, "KEY="));
+        put(project + "/.claude/skills/a/SKILL.md", "do this\n");
+        ok("a project's skills are read and not written" + who, run("cat .claude/skills/a/SKILL.md").output == "do this\n" &&
+           run("echo x >> .claude/skills/a/SKILL.md").status != 0 && run("mkdir .claude/skills/b").status != 0 && run("mv .claude c").status != 0);
+        fs::remove_all(project + "/.claude");
+        ok("  nor moved to where they are" + who, run("mkdir -p c/skills/a && echo x > c/skills/a/SKILL.md && mv c .claude").status != 0 && !fs::exists(project + "/.claude"));
+        fs::remove_all(project + "/c");
         ok("the instructions are read and not written" + who, run("cat AGENTS.md").output == "read this\n" &&
            run("echo x >> AGENTS.md").status != 0 && run("rm AGENTS.md").status != 0 && run("mv AGENTS.md e").status != 0);
         ok("  and what is no secret is" + who, run("cat a.cc").status == 0);

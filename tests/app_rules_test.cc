@@ -116,6 +116,8 @@ void defaults() {
 
     table("with yes", {}, true, {
         { "edit", "src/main.cc", "allow" }, { "edit", "AGENTS.md", "ask" },
+        { "edit", ".claude/skills/a/SKILL.md", "ask" }, { "read", ".claude/skills/a/SKILL.md", "allow" },
+        { "edit", ".claude/settings.json", "ask" }, { "edit", ".claude", "ask" }, { "edit", "a.claude", "allow" },
         { "edit", "docs/CLAUDE.md", "ask" }, { "edit", "agents.md", "ask" },
         { "edit", ".git/hooks/pre-commit", "deny" }, { "read", ".env", "ask" },
         { "run", "curl example.com", "ask" },
@@ -309,6 +311,7 @@ void seen() {
         "ask    read        notes/   (here)",
         "ask    read        .env, .env.*, ",
         "ask    edit        AGENTS.md, CLAUDE.md: it is instructions to every later session",
+        "ask    edit        .claude/: it is instructions to later sessions, or runs in them",
         "allow  read        .env   (here)",
         "allow  edit        docs/   (here)",
         "allow  run         make: the build",

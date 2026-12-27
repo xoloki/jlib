@@ -69,7 +69,7 @@ EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/picture
              harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh harness/lend.hh harness/monitor.hh \
              harness/listing.hh \
              harness/markup.hh harness/model.hh harness/rules.hh harness/sandbox.hh harness/screen.hh \
-             harness/session.hh harness/settings.hh harness/terminal.hh harness/undo.hh \
+             harness/session.hh harness/settings.hh harness/skill.hh harness/terminal.hh harness/undo.hh \
              harness/worker.hh \
              mail/account.hh mail/message.hh \
              jhttpd.conf.example jhttpd.service.example \
@@ -98,7 +98,7 @@ jcrypt_LDADD   = $(JCRYPT_LA) $(JSYS_LA)
 # where the program itself has to be.
 juanaco_SOURCES  = juanaco.cc harness/commands.cc harness/fetch.cc harness/input.cc \
                    harness/jcode.cc harness/lend.cc harness/listing.cc harness/monitor.cc harness/markup.cc harness/rules.cc harness/sandbox.cc harness/screen.cc \
-                   harness/session.cc harness/settings.cc harness/terminal.cc \
+                   harness/session.cc harness/settings.cc harness/skill.cc harness/terminal.cc \
                    harness/undo.cc harness/worker.cc
 juanaco_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
 juanaco_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \

@@ -3991,6 +3991,47 @@ static void rules_held() {
                     run("true", W + ", \"also_reads\": [\"" + base + "\"]");
                     ok("  but one that goes outside is", asked.size() == 1 && asked[0].find("it goes outside of the project") != std::string::npos);
 
+                    // What the user has opened in the config is not asked about for
+                    // having been named again.
+                    {
+                        const std::string notes = base + "/notes", other = base + "/other";
+                        ::mkdir(notes.c_str(), 0755);
+                        ::mkdir(other.c_str(), 0755);
+                        ::symlink(notes.c_str(), (base + "/linked").c_str());
+                        const std::vector<std::string> before = may.how.box.write;
+                        may.how.box.write.push_back(base + "/linked");
+                        r = run("echo hello > " + notes + "/one.md", ", \"also_writes\": [\"" + notes + "\"]");
+                        std::ifstream in(notes + "/one.md");
+                        std::string said;
+                        std::getline(in, said);
+                        ok("  nor one that writes where the config lets it", asked.empty() && said == "hello", r + (asked.empty() ? "" : asked[0]));
+                        run("true", W + ", \"also_writes\": [\"" + other + "\"]");
+                        ok("  and beside it is asked about", asked.size() == 1 && asked[0].find("and write ") != std::string::npos);
+                        run("true", W + ", \"also_writes\": [\"" + notes + "\", \"" + other + "\"]");
+                        ok("  for that one alone", asked.size() == 1 && asked[0].find("/other") != std::string::npos && asked[0].find("/notes") == std::string::npos, asked.empty() ? "" : asked[0]);
+                        // Opened for reading alone.
+                        may.how.box.write = before;
+                        may.how.box.read.push_back(other);
+                        run("true", W + ", \"also_reads\": [\"" + other + "\"]");
+                        ok("  one that it lets it read is not asked about for that", asked.empty(), asked.empty() ? "" : asked[0]);
+                        run("true", W + ", \"also_writes\": [\"" + other + "\"]");
+                        ok("  and is, to be written to", asked.size() == 1 && asked[0].find("and write ") != std::string::npos, asked.empty() ? "" : asked[0]);
+                        may.how.box.read.pop_back();
+
+                        may.how.box.write.push_back(base + "/linked");
+                        std::ofstream(notes + "/key.pem") << "KEY\n";
+                        run("true", W + ", \"also_reads\": [\"" + notes + "/key.pem\"]");
+                        ok("  nor a secret that is in it", asked.size() == 1 && asked[0].find("it may hold a secret") != std::string::npos, asked.empty() ? "" : asked[0]);
+                        may.how.box.write = before;
+                        may.memory->secrets.clear();
+                    }
+
+                    r = run("echo " + std::string(5000, 'x') + " | wc -c", W);
+                    ok("one that nobody is asked about may be long", asked.empty() && r.find("5001") != std::string::npos, r.substr(0, 200));
+                    *now = rules::leave::ask;
+                    ok("  and one that somebody is may not", run("echo " + std::string(5000, 'x'), W).find("error: nothing of it was run") == 0 && asked.empty());
+                    *now = rules::leave::automatic;
+
                     run("echo x > .git/hooks/pre-commit; echo x > AGENTS.md", W);
                     ok("  and what is closed is", get(".git/hooks/pre-commit").empty() && get("AGENTS.md").empty());
 

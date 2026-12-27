@@ -174,6 +174,7 @@ TESTS = \
 	app_fetch_test \
 	app_lend_test \
 	app_monitor_test \
+	app_skill_test \
 	app_input_test \
 	app_jcode_test \
 	app_markup_test \
@@ -608,6 +609,13 @@ app_lend_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 # What Tab makes of a line (#541).
 app_input_test_SOURCES  = app_input_test.cc $(top_srcdir)/jlib/apps/harness/input.cc
 app_input_test_CPPFLAGS = $(AM_CPPFLAGS)
+
+# Instructions that are loaded when they are for something (#532).
+app_skill_test_SOURCES  = app_skill_test.cc $(top_srcdir)/jlib/apps/harness/skill.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
+                          $(top_srcdir)/jlib/apps/harness/listing.cc $(top_srcdir)/jlib/apps/harness/rules.cc \
+                          $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
+app_skill_test_CPPFLAGS = $(AM_CPPFLAGS)
+app_skill_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # What is watched while juanaco runs (#591).
 app_monitor_test_SOURCES  = app_monitor_test.cc $(top_srcdir)/jlib/apps/harness/monitor.cc \

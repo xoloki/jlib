@@ -22,6 +22,7 @@
 
 #include <jlib/apps/harness/input.hh>
 #include <jlib/apps/harness/settings.hh>
+#include <jlib/apps/harness/skill.hh>
 #include <jlib/apps/harness/worker.hh>
 
 #include <algorithm>
@@ -87,6 +88,7 @@ const char* HELP[] = {
     "/rules           what the model may read, edit and run, and what was agreed to",
     "/undo [N]        put back what the last prompt changed, or the last N; /redo takes that back",
     "/monitors        what is watched while this runs, and /monitors stop NAME or start NAME",
+    "/skills          instructions for one kind of task: /NAME loads one, with what is typed after it",
     "/compact         have the model put the conversation together in a note, and go on from that",
     "/new             start a fresh conversation: earlier prompts are not sent",
     "/sessions        this project's saved sessions, for --resume ID",
@@ -122,6 +124,10 @@ chooser choices(const options& o, const state& s) {
             }
 
             out.push_back("/redo");
+
+            if(o.skills)
+                for(const skill::skill& k : skill::find(o.root, skill_dirs(o)))
+                    if(k.wrong.empty()) out.push_back("/" + k.name);
 
             return out;
         }
@@ -292,11 +298,13 @@ void replay(const std::vector<std::vector<ai::message> >& conversation, transcri
         for(const ai::message& m : prompt) {
             // After the first, a user's turn is a failed build, sent back.
             std::vector<std::string> events;
+            std::string typed;
 
             if(m.role == "user" && first && jcode::is_noted(m.content))
                 t.add(kind::note, "the conversation before this, put together in a note:");
             else if(m.role == "user" && first && monitor::made(m.content, events))
                 for(const std::string& l : events) t.add(kind::note, l);
+            else if(m.role == "user" && first && skill::made(m.content, typed)) t.add(kind::you, typed);
             else if(m.role == "user" && first) t.add(kind::you, m.content);
             else if(m.role == "user")
                 for(const std::string& l : first_lines(m.content, 12))
@@ -851,7 +859,55 @@ bool command(const std::string& line, state& s, transcript& t,
         return true;
     }
 
-    t.add(kind::note, "no such command: /" + c + " -- try /help");
+    if(c == "skills") {
+        if(!o.skills) { t.add(kind::note, "there are none to be used here (skills = off)"); return true; }
+
+        const std::vector<skill::skill> all = skill::find(o.root, skill_dirs(o));
+
+        for(const skill::skill& k : all) {
+            t.add(kind::note, "/" + k.name + "  " + (k.wrong.empty() ? k.description : "cannot be used: " + k.wrong));
+            t.add(kind::note, "    from " + k.from + (k.wrong.empty() && !k.offered ? "; only you can load it" : ""));
+        }
+
+        if(all.empty()) t.add(kind::note, "there are none");
+
+        std::string places;
+
+        for(const std::string& d : skill_dirs(o)) places += (places.empty() ? "" : ", ") + d;
+
+        t.add(kind::note, "each is a directory with a SKILL.md, in " + places + (places.empty() ? "" : ", or ") +
+                          "the project's " + skill::IN_PROJECT + "; the first of a name is the one");
+
+        return true;
+    }
+
+    // **After all of the commands**, so that no skill takes the place of one.
+    if(o.skills) {
+        const std::vector<skill::skill> all = skill::find(o.root, skill_dirs(o));
+
+        if(const skill::skill* const k = skill::named(all, c)) {
+            if(s.working) {
+                t.add(kind::note, "a reply is still coming -- wait for it, or Escape it, and then /" + c);
+
+                return true;
+            }
+
+            const std::size_t end = line.find_first_of(" \t");
+            const std::size_t from = end == std::string::npos ? end : line.find_first_not_of(" \t", end);
+            const std::string with = from == std::string::npos ? "" : line.substr(from);
+
+            std::string text;
+
+            const std::string wrong = skill::load(*k, with, o.context / 2, text);
+
+            if(wrong.empty()) s.sending = skill::prompt(*k, with, text);
+            else t.add(kind::note, "/" + c + " cannot be loaded: " + wrong);
+
+            return true;
+        }
+    }
+
+    t.add(kind::note, "no such command: /" + c + " -- try /help" + (o.skills ? ", or /skills" : ""));
 
     return true;
 }

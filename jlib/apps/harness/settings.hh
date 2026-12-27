@@ -76,6 +76,10 @@ std::string apply(const setting& v, options& o, state& s);
  */
 std::string config_path();
 
+/** Where the user's skills are (#532): `~/.local/lib/juanaco/skills`, and then
+ *  where the config says. The first that has one of a name wins. */
+std::vector<std::string> skill_dirs(const options& o);
+
 /** What the file said, and which of its sections were for this project. */
 struct config {
     std::string path;                      ///< empty if no file was read

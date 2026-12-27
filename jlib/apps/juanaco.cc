@@ -87,6 +87,7 @@
 #include <jlib/apps/harness/screen.hh>
 #include <jlib/apps/harness/session.hh>
 #include <jlib/apps/harness/settings.hh>
+#include <jlib/apps/harness/skill.hh>
 #include <jlib/apps/harness/worker.hh>
 
 #include <jlib/sys/relay.hh>
@@ -100,6 +101,7 @@
 #include <string>
 #include <vector>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace ai = jlib::ai;
@@ -313,6 +315,7 @@ void usage(std::ostream& o, const char* me) {
       << "                  environment and the network, and nothing else on\n"
       << "                  the line is: --lend 'gh GH_TOKEN'. Each call is\n"
       << "                  asked about, unless a rule allows it\n"
+      << "  --skill-dir DIR also look for skills there; --no-skills has none\n"
       << "  --monitor 'N C' run command C for as long as this does, by the name\n"
       << "                  N: each line that it prints is an event, which wakes\n"
       << "                  the model when nothing else is going on\n"
@@ -394,7 +397,7 @@ int main(int argc, char** argv) {
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
         "rounds", "attempts", "instructions", "key-command", "header", "price",
-        "sandbox-read", "sandbox-write", "network", "fetch", "lend", "monitor", "monitor-rounds", 0
+        "sandbox-read", "sandbox-write", "network", "fetch", "lend", "monitor", "monitor-rounds", "skill-dir", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a
@@ -408,6 +411,7 @@ int main(int argc, char** argv) {
         { "--sandbox", "sandbox", "on" }, { "--no-sandbox", "sandbox", "off" },
         { "--commands", "commands", "on" }, { "--no-commands", "commands", "off" },
         { "--monitors", "monitors", "on" }, { "--no-monitors", "monitors", "off" },
+        { "--skills", "skills", "on" }, { "--no-skills", "skills", "off" },
         { "--compact", "compact", "on" }, { "--no-compact", "compact", "off" },
         { "--mouse", "mouse", "on" },   { "--no-mouse", "mouse", "off" },
         { 0, 0, 0 }
@@ -677,7 +681,7 @@ int main(int argc, char** argv) {
                           clock_of(s.session.at));
 
         if(!s.conversation.empty() && !s.titled && !s.conversation.back().empty())
-            s.task = jlib::apps::monitor::title(s.conversation.back()[0].content);
+            s.task = jlib::apps::skill::title(jlib::apps::monitor::title(s.conversation.back()[0].content));
 
         // The next prompt has to have an answer before it, and the model has to
         // know that this was none.
@@ -693,6 +697,12 @@ int main(int argc, char** argv) {
 
         s.session.unfinished = false;
     }
+
+    // What a skill has with it is there to be used, by a command too, and not to
+    // be changed by one.
+    if(o.skills)
+        for(const std::string& d : skill_dirs(o))
+            if(struct stat st; ::stat(d.c_str(), &st) == 0) o.box.read.push_back(d);
 
     // Before the terminal is taken, and it is said below how each does.
     if(o.watch && !o.monitors.empty()) {
@@ -767,9 +777,17 @@ int main(int argc, char** argv) {
 
         // What it is about has been shown.
         if(compact) t.add(kind::note, "putting the conversation together in a note, to go on from:");
-        else if(!woken) t.add(kind::you, text);
+        else if(!woken) {
+            std::string typed;
 
-        if(!s.titled && !compact) s.task = woken ? jlib::apps::monitor::title(text) : text;
+            if(jlib::apps::skill::made(text, typed)) {
+                t.add(kind::you, typed);
+                t.add(kind::note, "a skill, about " + std::to_string(jcode::estimate_tokens(text)) + " tokens, which stays in the conversation");
+            }
+            else t.add(kind::you, text);
+        }
+
+        if(!s.titled && !compact) s.task = woken ? jlib::apps::monitor::title(text) : jlib::apps::skill::title(text);
 
         worker.reset(new sys::relay<event>());
 
@@ -900,7 +918,7 @@ int main(int argc, char** argv) {
     input_history history;
 
     for(const std::vector<ai::message>& asked : s.conversation)
-        if(std::vector<std::string> none; !asked.empty() && !jcode::is_noted(asked[0].content) && !jlib::apps::monitor::made(asked[0].content, none)) history.sent(asked[0].content);
+        if(std::vector<std::string> none; !asked.empty() && !jcode::is_noted(asked[0].content) && !jlib::apps::monitor::made(asked[0].content, none)) history.sent(jlib::apps::skill::title(asked[0].content));
 
     sc.draw(t, s, prompt, caret);
 
@@ -1325,11 +1343,15 @@ int main(int argc, char** argv) {
             if(is_command(line)) {
                 if(!command(line, s, t, o, store.get())) break;
             }
-            else {
+
+            // What a skill was loaded with is a prompt like any other.
+            if(!is_command(line) || !s.sending.empty()) {
                 // `//x` was a prompt whose first character is a slash.
-                const std::string text =
+                const std::string text = !s.sending.empty() ? s.sending :
                     line.size() > 1 && line[0] == '/' && line[1] == '/'
                         ? line.substr(1) : line;
+
+                s.sending.clear();
 
                 // **A model that may write and may build can write a program
                 // and run it**, which is more than either says, so the two

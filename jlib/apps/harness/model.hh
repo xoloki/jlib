@@ -254,6 +254,9 @@ struct state {
      * an event. Not tried twice for the same.
      */
     bool compact = false, compacting = false;
+
+    /** What a command has made for the model, to be sent as if typed (#532). */
+    std::string sending;
     std::string note, after;
     bool after_event = false, tried = false;
 
@@ -468,6 +471,11 @@ struct options {
     /** Whether a long conversation is put together in a note by itself, before
      *  its oldest prompts would be left out (#600). */
     bool compact = true;
+
+    /** Whether there are skills (#532), and where besides the user's own and
+     *  the project's. See skill_dirs(). */
+    bool skills = true;
+    std::vector<std::string> skill_dirs;
 
     /** What is run to watch, for as long as this does (#591). */
     std::vector<monitor::spec> monitors;

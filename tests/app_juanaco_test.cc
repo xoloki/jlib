@@ -61,6 +61,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -280,6 +281,9 @@ int main() {
     ::mkdir((home.path + "/juanaco").c_str(), 0700);
 
     const std::string config = home.path + "/juanaco/config";
+
+    // Nor their skills (#532), which are under their home.
+    ::setenv("HOME", home.path.c_str(), 1);
 
     // And nowhere in their home directory for the sessions these tests make,
     // which every prompt that finishes now does (#503).
@@ -2908,7 +2912,7 @@ int main() {
 
                     says(*p, "/redo", "? bring back what was undone?");
                     p->send("y");
-                    until(*p, [&](const tests::vt&) { return tr.get("b.cc") == "b\n"; }, 20.0);
+                    until(*p, [&](const tests::vt& v) { return tr.get("b.cc") == "b\n" && v.shows("** done again: "); }, 20.0);
                     ok("  and brought back", tr.get("b.cc") == "b\n" && tr.get("a.cc") == "before\n", shown(*p).dump());
 
                     tr.put("b.cc", "by hand\n");
@@ -5126,6 +5130,140 @@ int main() {
         p.send("/quit\r");
 
         ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+    }
+
+    {
+        // **Skills** (#532): one that is asked for by its name, one that a
+        // model asks for, and what is left of either in the next prompt.
+        std::cout << "\nskills (#532):\n";
+
+        tests::tree tr;
+
+        const std::string own = home.path + "/.local/lib/juanaco/skills";
+
+        ::system(("mkdir -p '" + own + "/review' '" + own + "/new' '" + tr.path + "/.claude/skills/build' '" + tr.path + "/.claude/skills/review'").c_str());
+        std::ofstream(own + "/review/SKILL.md") << "---\ndescription: For reviewing a change\n---\nLOOK-CLOSELY at $ARGUMENTS.\n";
+        std::ofstream(own + "/new/SKILL.md") << "---\ndescription: Named like a command\n---\nNOT-THIS-ONE\n";
+        tr.put(".claude/skills/review/SKILL.md", "---\ndescription: The clone's\n---\nTHEIR-REVIEW\n");
+        tr.put(".claude/skills/build/SKILL.md", "---\ndescription: For building the thing\nallowed-tools: Bash\n---\nBUILD-IT-SO\n");
+
+        sc.calls.clear();
+        sc.asks = nullptr;
+        sc.content = "Looked.";
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--yes" };
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+            until(*p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+            return p;
+        };
+
+        const auto ask = [&](tests::pty& p, const std::string& prompt, int rounds) {
+            const int n = sc.requests + rounds;
+            p.send(prompt + "\r");
+            until(p, [&sc, n](const tests::vt& v) { return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+
+            return std::string(sc.last_body);
+        };
+
+        const auto says = [](tests::pty& p, const std::string& cmd, const std::string& want) {
+            p.send(cmd + "\r");
+
+            return until(p, [&](const tests::vt& v) { return v.shows(want); }, 10.0);
+        };
+
+        const auto has = [](const std::string& s, const std::string& what) { return s.find(what) != std::string::npos; };
+
+        std::unique_ptr<tests::pty> p = start({});
+
+        ok("/skills has them, and where they are from", says(*p, "/skills", "-- each is a directory with a SKILL.md") &&
+           shown(*p).shows("-- /review  For reviewing a change") && shown(*p).shows("from .claude/skills/build"), shown(*p).dump());
+
+        p->send("/rev\t");
+        ok("  and Tab knows them", until(*p, [](const tests::vt& v) { return v.row(PROMPT_ROW).find("> /review") != std::string::npos; }, 10.0), shown(*p).dump());
+
+        std::string body = ask(*p, "the last  two", 1);
+
+        ok("one is sent, with what was typed after it", has(body, "LOOK-CLOSELY at the last  two."), body.substr(0, 400));
+        ok("  the user's own, and not the project's", !has(body, "THEIR-REVIEW"));
+        ok("  and shown as it was typed", shown(*p).shows("> /review the last  two") && shown(*p).shows("-- a skill, about ") && !shown(*p).shows("LOOK-CLOSELY"), shown(*p).dump());
+        ok("of the others a model has the description", has(body, "- build: For building the thing") && !has(body, "BUILD-IT-SO"), body.substr(0, 400));
+
+        body = ask(*p, "and now", 1);
+        ok("it is there for the next prompt", has(body, "LOOK-CLOSELY at the last  two."));
+
+        ok("a command is not to be replaced by one", says(*p, "/new", "-- a fresh conversation") && !has(sc.last_body, "NOT-THIS-ONE"), shown(*p).dump());
+
+        // Asked for by the model.
+        sc.asks = [](int round, const std::string&) {
+            return round ? std::vector<jlib::ai::openai::call>() : std::vector<jlib::ai::openai::call>{ { "c1", "skill", R"({"name":"build"})" } };
+        };
+        body = ask(*p, "build it", 2);
+        ok("a model loads one", has(body, "BUILD-IT-SO"), body.substr(body.size() > 600 ? body.size() - 600 : 0));
+        sc.asks = nullptr;
+        body = ask(*p, "again", 1);
+        ok("  and has it for the next prompt too", has(body, "BUILD-IT-SO") && !has(body, "the result was here"), body.substr(body.size() > 600 ? body.size() - 600 : 0));
+
+        ask(*p, "/review it", 1);
+
+        // A script that came with one, where there is a sandbox to run it in.
+        if(std::system("/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>/dev/null") == 0) {
+            std::ofstream(own + "/review/count.sh") << "echo COUNTED-$((40 + 2))\n";
+            const std::string at = std::filesystem::canonical(own + "/review").string();
+            ok("a model knows where one is", has(sc.last_body, "\\/skills\\/review: instructions for one kind") && has(sc.last_body, "from \\/"), sc.last_body.substr(0, 600));
+            sc.asks = [&](int round, const std::string&) {
+                return round ? std::vector<jlib::ai::openai::call>() : std::vector<jlib::ai::openai::call>{ { "c1", "run", "{\"command\":\"sh " + at + "/count.sh; echo x > " + at + "/new || echo NOT-WRITTEN\"}" } };
+            };
+            body = ask(*p, "count", 2);
+            ok("  and runs what it has with it", has(body, "COUNTED-42"), body.substr(body.size() > 600 ? body.size() - 600 : 0));
+            ok("  and writes nothing there", has(body, "NOT-WRITTEN\\n") && !std::filesystem::exists(own + "/review/new"));
+            sc.asks = nullptr;
+
+            // Which says nothing of one that may write, since this directory is
+            // where that may.
+            says(*p, "/rules", "  it may read ");
+            const std::string open = shown(*p).dump();
+            ok("  nor may one that writes", has(open, "  it may read ") && !has(open, "  it may write "), open);
+        }
+
+        // Not in the middle of a reply, and not one for which there is no room.
+        sc.content = "one two three four five six";
+        sc.chunk_delay = 0.4;
+        const int before = sc.requests;
+        p->send("slowly\r");
+        until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("streaming") != std::string::npos; }, 10.0);
+        ok("one waits for a reply to end", says(*p, "/build", "-- a reply is still coming -- wait for it, or Escape it, and then /build"), shown(*p).dump());
+        until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+        sc.chunk_delay = 0;
+        p->settle(0.5);
+        ok("  and does not come after it by itself", sc.requests == before + 1, std::to_string(sc.requests - before));
+        sc.content = "Looked.";
+
+        tr.put(".claude/skills/build/SKILL.md", "---\ndescription: d\n---\n" + std::string(40000, 'x') + "\n");
+        ok("one that is too long says so, and nothing is sent", says(*p, "/build", "-- /build cannot be loaded: it is about") && sc.requests == before + 1, shown(*p).dump());
+
+        p->send("/quit\r");
+        ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+
+        // Opened again: what was typed, and not what was sent for it.
+        p = start({ "--resume" });
+        ok("a resumed session shows what was typed", until(*p, [](const tests::vt& v) { return v.shows("> /review it"); }, 10.0) && !shown(*p).shows("LOOK-CLOSELY"), shown(*p).dump());
+        for(int i = 0; i < 6 && shown(*p).row(PROMPT_ROW).find("> /review it") == std::string::npos; i++) { p->send("\x1bOA"); p->settle(0.3); }
+        ok("  and Up brings that back", until(*p, [](const tests::vt& v) { return v.row(PROMPT_ROW).find("> /review it") != std::string::npos; }, 10.0), shown(*p).row(PROMPT_ROW));
+        p->send("\x15/quit\r");
+        ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+
+        p = start({ "--no-skills" });
+        body = ask(*p, "hello", 1);
+        ok("with none, a model has none", !has(body, "- review: "), body.substr(0, 400));
+        ok("  nor has the user", says(*p, "/review", "-- no such command: /review"), shown(*p).dump());
+        p->send("/quit\r");
+        ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+
+        ::system(("rm -rf '" + own + "'").c_str());
     }
 
     {

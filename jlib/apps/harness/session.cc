@@ -22,6 +22,7 @@
 
 #include <jlib/apps/harness/jcode.hh>
 #include <jlib/apps/harness/monitor.hh>
+#include <jlib/apps/harness/skill.hh>
 
 #include <jlib/ai/openai.hh>
 #include <jlib/util/json.hh>
@@ -346,8 +347,8 @@ std::vector<listed> store::list() const {
             if(!s.conversation.empty() && !s.conversation[0].empty()) {
                 // One that goes on from a note is called by what came next.
                 const bool from_note = jcode::is_noted(s.conversation[0][0].content);
-                const std::string text = !from_note ? monitor::title(s.conversation[0][0].content) :
-                    "from a note" + (s.conversation.size() > 1 && !s.conversation[1].empty() ? ", " + monitor::title(s.conversation[1][0].content) : "");
+                const std::string text = !from_note ? skill::title(monitor::title(s.conversation[0][0].content)) :
+                    "from a note" + (s.conversation.size() > 1 && !s.conversation[1].empty() ? ", " + skill::title(monitor::title(s.conversation[1][0].content)) : "");
 
                 l.first = text.substr(0, text.find('\n'));
             }

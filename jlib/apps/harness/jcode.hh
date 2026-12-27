@@ -957,6 +957,10 @@ std::string about_earlier(bool resumed = false);
  *  what came before is no answer, and the next prompt is to have one before it. */
 extern const char* const CUT_OFF;
 
+/** How a result begins that is not taken out when its prompt has ended: a skill
+ *  (#532), which is to be gone by from there on. */
+inline const std::string STAYS = "[loaded, and to go by from here on: ";
+
 /**
  * What a model is asked for when a conversation is put together in a note
  * (#600), which it then goes on from: see noted().

@@ -20,6 +20,8 @@
 
 #include <jlib/apps/harness/worker.hh>
 
+#include <jlib/apps/harness/settings.hh>
+#include <jlib/apps/harness/skill.hh>
 #include <jlib/net/http.hh>
 #include <jlib/util/URL.hh>
 
@@ -77,6 +79,8 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.build = s.build ? o.build : std::string();
     j.box = o.box;
     j.commands = o.commands;
+    j.skills = o.skills;
+    j.skill_dirs = skill_dirs(o);
     j.fetch = o.fetch;
     j.loans = o.loans;
     j.resumed = s.resumed;
@@ -228,6 +232,13 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
         pages.how = j.fetch;
         tools.push_back(fetch::make(may, pages));
+    }
+
+    // Looked for again for each prompt, as the instructions are read again.
+    if(j.skills) {
+        const std::vector<skill::skill> all = skill::find(j.root, j.skill_dirs);
+
+        if(skill::any_offered(all)) tools.push_back(skill::make(all, may, j.context));
     }
 
     // It is to write, and to do nothing.
