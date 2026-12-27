@@ -954,6 +954,20 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
 std::string about_earlier(bool resumed = false);
 
 /**
+ * What a model is asked for when a conversation is put together in a note
+ * (#600), which it then goes on from: see noted().
+ */
+std::string ask_for_note();
+
+/** A conversation that is one note, as a prompt of its own in the next. */
+std::vector<ai::message> noted(const std::string& note);
+
+/** How such a prompt begins, which is nobody's words. */
+inline const char* const NOTED = "[Asked by juanaco, to save room, and not by the user] Put this conversation together in a note to go on from.";
+
+inline bool is_noted(const std::string& text) { return text == NOTED; }
+
+/**
  * Give a prompt from a session saved before #550 the lines that remember()
  * would leave now. The old ones read as if nothing had ever been there.
  */

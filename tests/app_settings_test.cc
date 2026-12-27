@@ -186,6 +186,8 @@ void headers() {
     ok("  whether at all, and how far", o.watch && set("monitors", "off", o, s).empty() && !o.watch && o.monitor_rounds == 50 &&
        set("monitor-rounds", "7", o, s).empty() && o.monitor_rounds == 7 && !set("monitor-rounds", "0", o, s).empty() && !set("monitor-rounds", "x", o, s).empty());
 
+    ok("whether a long conversation is put together", o.compact && set("compact", "off", o, s).empty() && !o.compact && !set("compact", "maybe", o, s).empty());
+
     // Where a build runs (#520).
     ok("a sandbox, unless it is turned off", o.box.on && set("sandbox", "off", o, s).empty() && !o.box.on &&
        set("sandbox", "on", o, s).empty() && o.box.on);

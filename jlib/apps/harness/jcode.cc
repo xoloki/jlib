@@ -973,6 +973,10 @@ attempts until_built(std::vector<ai::message> turns,
     // What was let go of in one attempt is not there in the next.
     bounds room = within;
 
+    // How the last edit came out, when the model has been told and has the word.
+    settled so_far = settled::nothing;
+    std::string so_far_detail;
+
     while(out.made < max_attempts) {
         out.made++;
 
@@ -1019,6 +1023,15 @@ attempts until_built(std::vector<ai::message> turns,
         // Sorted, because the same edits in a different order are the same
         // edits and a model has no reason to keep one.
         std::sort(now.begin(), now.end());
+
+        // What is there, sent again, once it has been told that it is: that is no
+        // more to do, and nothing to go round with.
+        if(so_far != settled::nothing && !now.empty() && now == before) {
+            out.why = so_far;
+            out.detail = so_far_detail;
+
+            return out;
+        }
 
         if(!parsed.edits.empty() && !before.empty() && now == before) {
             out.why = settled::stalled;
@@ -1067,6 +1080,15 @@ attempts until_built(std::vector<ai::message> turns,
             continue;
         }
 
+        // **It had been told that what it wrote is there, and had no more to
+        // write.** So that was the end of it, and this is what it says of it.
+        if(so_far != settled::nothing && parsed.edits.empty()) {
+            out.why = so_far;
+            out.detail = so_far_detail;
+
+            return out;
+        }
+
         if(!wrote) {
             out.why = settled::nothing;
             out.detail = parsed.edits.empty()
@@ -1080,15 +1102,47 @@ attempts until_built(std::vector<ai::message> turns,
 
         out.last = check.output;
 
-        if(check.passed) { out.why = settled::built; return out; }
+        if(check.passed || !check.ran) {
+            so_far = check.passed ? settled::built : settled::unbuilt;
+            so_far_detail = check.passed ? std::string() : check.output;
 
-        if(!check.ran) {
-            out.why = settled::unbuilt;
-            out.detail = check.output;
-            out.last.clear();
+            if(!check.ran) out.last.clear();
 
-            return out;
+            const bool spent = room.rounds && talk.rounds >= room.rounds;
+
+            // One that answers and calls nothing has said all that it will. One
+            // that works by its tools takes an edit for a step, and has the
+            // next one to do (#607): it was left there, its tests not run and
+            // nothing said of how it came out.
+            if(out.calls.empty() || !talk.cut.empty() || spent) {
+                out.why = so_far;
+                out.detail = so_far_detail;
+
+                return out;
+            }
+
+            if(room.rounds) room.rounds -= talk.rounds;
+
+            ai::message said;
+
+            said.role = "user";
+            said.content = "[From juanaco: what you sent was written, and is there now";
+
+            for(std::size_t i = 0; i < put.written.size(); i++) said.content += (i ? ", " : ": ") + put.written[i];
+
+            said.content += std::string(check.passed ? ". The build passes" : "") +
+                            ".]\n\nGo on with what is left to do for this request. If nothing is, say in a line or two how it came out.";
+
+            turns = talk.turns;
+            turns.push_back(said);
+
+            // Attempts are for what did not work.
+            out.made--;
+
+            continue;
         }
+
+        so_far = settled::nothing;
 
         // **The compiler's answer, back to the model.**  A user turn rather
         // than a tool result: the model did not ask for this, and a `tool`
@@ -3022,6 +3076,25 @@ std::string about_earlier(bool resumed) {
                       "juanaco or with other settings. Your tools are as they are described now: what was "
                       "refused or missing before may work, so try it again before you say that it cannot be "
                       "done.\n" : "");
+}
+
+std::string ask_for_note() {
+    return "Write a note that this work can go on from. It is for yourself: after it you will have the note and the "
+           "last request or two, and nothing else of this conversation, so what is not in it is gone.\n\n"
+           "- What the user wants, in their own words where those matter, and first of all what they have asked for "
+           "that still holds: how to work, what not to do, what to do when something happens.\n"
+           "- What was decided, and why, so that it is not decided again.\n"
+           "- How things are now: the branch, the files that were changed, what is written, tested, staged or "
+           "committed, and the commands that worked.\n"
+           "- What is still to be done, and what waits for whom.\n"
+           "- What was found out that cost some effort, with names of files and numbers.\n\n"
+           "Only what is so by this conversation. Where you are not sure, say so and do not guess. Leave out what "
+           "is over and done with, and what can be read in the files. At most about 1,500 words. Answer with the "
+           "note alone: send no files and call no tools.";
+}
+
+std::vector<ai::message> noted(const std::string& note) {
+    return { { "user", NOTED }, { "assistant", note } };
 }
 
 void reword(std::vector<ai::message>& turns) {

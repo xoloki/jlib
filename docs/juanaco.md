@@ -154,7 +154,19 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 - **Of a result that is too long still, the model gets both ends**, and that it ran, how long it was and how much room there is. It can ask for some of the lines.
 - **With next to no room a call is not run, and the model is told that.** It was once run and then said to have failed, and a model whose build had passed wrote that nothing had been done.
 
-The bottom line has `ctx` against `context`, or against what the model takes where that is less, and juanaco says so when three quarters of it are used. `/new` begins a fresh conversation.
+The bottom line has `ctx` against `context`, or against what the model takes where that is less, and juanaco says so when three quarters of it are used. `/new` begins a fresh conversation, and `/compact` a shorter one.
+
+### A long conversation
+
+**`/compact` has the model write a note that the work can go on from** (#600): what you want and what you have said that still holds, what was decided and why, how things are, what is still to be done. The conversation is then that note and the last two prompts, word for word. The note is on the screen as it is written, so that you can say what is wrong with it.
+
+- **It happens by itself** when the oldest prompts would be left out for the next one. What you typed is sent when the note is there. With `compact = off` they are left out, and juanaco says how many.
+- **All of what there was is kept**, as a session of its own: juanaco says which, and `--resume` opens it.
+- **It is a round over all of the conversation**, and is paid for as that. Each one after it is shorter.
+- **Escape stops it.** The conversation is as it was then, and what you typed is back in the prompt.
+- What was read that may be a secret, and what you agreed to for the session, hold as before.
+
+It is a note, and something is lost in one. What has to hold for good belongs in `AGENTS.md`, which goes with every prompt that has room for it.
 
 **However it is stopped, it answers.** The last results go to it with a line that says why there will be no more tools, and to answer with what it has. A note here says the same. If it asks for a tool all the same, that is the end.
 
@@ -220,6 +232,7 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | `/stats` | tokens in and out across the session and what they cost, what the estimate of the last prompt was worth, **context used against the model's ceiling**, the layout budget, and the last request's rounds, attempts and seconds |
 | `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget — and how many earlier prompts went with it |
 | `/rules` | what the model may read, edit and run, and what this session has agreed to |
+| `/compact` | has the model put the conversation together in a note, and goes on from that; see [below](#a-long-conversation) |
 | `/monitors` | what is [watched](#what-is-watched) while this runs, and how each does; `/monitors stop NAME`, `start NAME` |
 | `/undo [N]`, `/redo` | put back what the last prompt changed, or the last N; and take that back; see [below](#undo) |
 | `/new` | a fresh conversation: earlier prompts are no longer sent, and what follows is saved as a session of its own |
@@ -271,6 +284,7 @@ loop = on
 | `monitor` | `--monitor` | none; a name and a command, once for each, see [below](#what-is-watched) |
 | `monitors` | `--monitors`, `--no-monitors` | on: they are run |
 | `monitor-rounds` | `--monitor-rounds` | 50: how many rounds they may have with nobody typing in between |
+| `compact` | `--compact`, `--no-compact` | on: a long conversation is [put together in a note](#a-long-conversation) by itself |
 | `commands` | `--commands`, `--no-commands` | on: the model may [run commands](#running-commands) |
 | `sandbox` | `--sandbox`, `--no-sandbox` | on, see [below](#where-a-build-runs) |
 | `sandbox-read`, `sandbox-write` | the same | none; a path, once for each |
@@ -551,6 +565,12 @@ That is a name and a command, with no shell: the words are as they are written, 
 **It watches, so it is confined as a command that only reads is**: it changes nothing, has no network and none of the environment, and what is outside of the project has to be opened with `sandbox-read`. On Linux, where nothing is confined yet, it is run as you.
 
 `tools/monitor/new-files.sh DIRECTORY PATTERN [SECONDS]` prints the name of each file that is new. **What came while no juanaco ran is new too**: up to when a model was told is kept, and given to each monitor as `JUANACO_SINCE`, in seconds. An empty line is no event. One in each turn of a script's loop is how it finds out that nobody reads it any more.
+
+### An edit in the middle of things
+
+**An edit is a step, to a model that works by its tools** (#607). What it sent is written, the build is run, and then it is told which files are there and that the build passes, and goes on: to run a test, to change the next file, or to say how it came out. The prompt ends when a reply has neither an edit nor a call. That used to be at the first edit that built, whatever was still to be done.
+
+A model that called no tool for a prompt has said all that it will in one reply, and is not asked again. `attempts` counts builds that failed, and none of these.
 
 ### What is said
 

@@ -165,6 +165,7 @@ struct job {
     double timeout = 600;
 
     double density = 1;             ///< see state::density
+    bool compact = false;           ///< a note is wanted of it all, and nothing else (#600)
 
     unsigned int rounds = 0;        ///< 0 for no limit; see state::rounds
     unsigned int attempts = 3;

@@ -2861,6 +2861,9 @@ int main() {
                 const bool snapshots = q.empty() && sandbox;
 
                 if(!sandbox) {
+                    // Once: a model that has the word again after its edit (#607)
+                    // would ask for the same, and what is typed next answer it.
+                    sc.calls.clear();
                     answer(*p, "n");
 
 #if defined(__APPLE__)
@@ -2972,6 +2975,33 @@ int main() {
                 ok("--fetch ask is asked about in auto", question_on(shown(*p)).find("? fetch https://127.0.0.1:") == 0, shown(*p).dump());
                 answer(*p, "n");
                 ok("  as /rules says", says(*p, "/rules", "and each site is asked about, in auto too (fetch = ask)"), shown(*p).dump());
+                sc.calls.clear();
+                quit(*p);
+            }
+
+            // An edit in the middle of what a model is doing (#607).
+            {
+                std::unique_ptr<tests::pty> p = start({ "--yes" });
+
+                const int before = sc.requests;
+
+                bool there = false;
+
+                sc.asks = [&](int round, const std::string& told) {
+                    if(told.find("[From juanaco: what you sent was written") != std::string::npos) { there = true; round = 0; }
+
+                    sc.content = !there ? "First this.\n\ngoes_on.cc\n```\nint a;\n```\n" : "It is written, and I looked at it.";
+                    return round == 0 ? std::vector<jlib::ai::openai::call>{ { "c" + std::to_string(round), "list_files", there ? "{\"path\":\"after\"}" : "{\"path\":\"before\"}" } }
+                                                    : std::vector<jlib::ai::openai::call>();
+                };
+
+                asks(*p, "do it");
+                ok("a model goes on after an edit", until(*p, [&](const tests::vt& v) { return v.shows("It is written, and I looked at it.") && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 10.0) &&
+                   sc.requests == before + 4 && shown(*p).shows(":: list_files {\"path\":\"after\"}") && tr.get("goes_on.cc") == "int a;\n", shown(*p).dump());
+                ok("  having been told that it is there", sc.last_body.find("[From juanaco: what you sent was written, and is there now: goes_on.cc") != std::string::npos,
+                   sc.last_body.substr(sc.last_body.size() > 500 ? sc.last_body.size() - 500 : 0));
+
+                sc.asks = nullptr;
                 sc.calls.clear();
                 quit(*p);
             }
@@ -3700,7 +3730,7 @@ int main() {
             sc.calls.clear();
             sc.content = std::string(12000, 'e');
 
-            p = start({ "--context", "16384" });
+            p = start({ "--context", "16384", "--no-compact" });
 
             for(int i = 0; i < 4; i++) ask(*p, "prompt " + std::to_string(i) + ".");
 
@@ -3723,10 +3753,110 @@ int main() {
 
             quit(*p);
 
+            // All of it that can be sent goes into the note, and not the half that a
+            // prompt gets; and not in the middle of a reply.
+            sc.asks = nullptr;
+            sc.calls.clear();
+            sc.content = std::string(12000, 'n');
+            p = start({ "--context", "16384", "--no-compact" });
+            for(int i = 0; i < 3; i++) ask(*p, "note " + std::to_string(i) + ".");
+            sc.content = "one two three four five six";
+            sc.chunk_delay = 0.4;
+            const int at_once = sc.requests;
+            p->send("slowly\r");
+            until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("streaming") != std::string::npos; }, 10.0);
+            ok("/compact waits for a reply to end", says(*p, "/compact", "-- a reply is still coming -- wait for it, or Escape it, and then /compact"), shown(*p).dump());
+            until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+            sc.chunk_delay = 0;
+            p->settle(0.5);
+            ok("  and does not come after it by itself", sc.requests == at_once + 1, std::to_string(sc.requests - at_once));
+            p->send("/compact\r");
+            until(*p, [](const tests::vt& v) { return v.shows("-- it goes on from that note"); }, 10.0);
+            ok("  and has all that there is room for", sc.last_body.find("note 0.") != std::string::npos && sc.last_body.find("Write a note that") != std::string::npos, sc.last_body.substr(0, 300));
+            quit(*p);
+
+            // No note comes of it: once, and then the prompt goes as it would.
+            sc.content = std::string(12000, 'n');
+            p = start({ "--context", "16384" });
+            for(int i = 0; i < 3; i++) ask(*p, "none " + std::to_string(i) + ".");
+            sc.content = "";
+            const int none = sc.requests;
+            p->send("and this\r");
+            ok("with no note it is as it was, and is tried once", until(*p, [&](const tests::vt& v) { return v.shows("-- the conversation is as it was") && sc.requests >= none + 2 && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 15.0) &&
+               sc.last_body.find("and this") != std::string::npos, shown(*p).dump());
+            p->settle(1.0);
+            ok("  and not again and again", sc.requests == none + 2, std::to_string(sc.requests - none));
+            quit(*p);
+
+            // Put together in a note, when it is asked for.
+            sc.asks = nullptr;
+            sc.calls.clear();
+            sc.content = "I will.";
+
+            p = start({ "--context", "16384" });
+
+            ok("too little to put together", says(*p, "/compact", "there is too little of a conversation"), shown(*p).dump());
+
+            for(int i = 0; i < 4; i++) ask(*p, "never do " + std::to_string(i) + ".");
+
+            const int before = sc.requests;
+
+            sc.content = "THE NOTE: never do 0.\n\nnoted.cc\n```\nint made;\n```\n";
+            p->send("/compact\r");
+            ok("/compact has the model write a note", until(*p, [&](const tests::vt& v) { return v.shows("-- it goes on from that note and the last two prompts, word for word"); }, 10.0) &&
+               sc.requests == before + 1 && sc.last_body.find("Write a note that this work can go on from") != std::string::npos &&
+               sc.last_body.find("never do 0.") != std::string::npos && sc.last_body.find("\"tools\"") == std::string::npos &&
+               shown(*p).shows("THE NOTE: never do 0."), shown(*p).dump() + sc.last_body.substr(0, 200));
+            ok("  in which a file is nothing to be written", tr.get("noted.cc").empty() && question_on(shown(*p)).empty());
+
+            sc.content = "Going on.";
+            ask(*p, "go on");
+            ok("  and goes on from it", sc.last_body.find("THE NOTE: never do 0.") != std::string::npos && sc.last_body.find("never do 1.") == std::string::npos &&
+               sc.last_body.find("never do 3.") != std::string::npos && sc.last_body.find("Write a note that this work") == std::string::npos, sc.last_body.substr(0, 900));
+            ok("  what there was before being a session of its own", says(*p, "/sessions", "4 prompt(s): never do 0.") &&
+               shown(*p).shows("4 prompt(s): from a note, never do 2."), shown(*p).dump());
+            quit(*p);
+
+            p = start({ "--context", "16384", "--resume" });
+            ok("  which is opened again as what it is", shown(*p).shows("-- the conversation before this, put together in a note:") && shown(*p).shows("THE NOTE: never do 0.") &&
+               !shown(*p).shows("Asked by juanaco"), shown(*p).dump());
+
+            for(int i = 0; i < 8; i++) p->send("\x1bOA");
+            p->settle(0.5);
+            ok("  and Up has only what was typed", shown(*p).row(PROMPT_ROW) == "> never do 2.", shown(*p).row(PROMPT_ROW));
+            p->send("\x15");
+            quit(*p);
+
+            // And by itself, before the oldest would be left out.
+            sc.content = std::string(12000, 'e');
+            p = start({ "--context", "16384" });
+
+            for(int i = 0; i < 3; i++) ask(*p, "long " + std::to_string(i) + ".");
+
+            const int then = sc.requests;
+
+            sc.content = "THE NOTE.";
+            p->send("and now this\r");
+            ok("a long one is put together by itself, and then goes on", until(*p, [&](const tests::vt& v) { return sc.requests == then + 2 && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 15.0) &&
+               sc.last_body.find("THE NOTE.") != std::string::npos && sc.last_body.find("and now this") != std::string::npos && sc.last_body.find("long 0.") == std::string::npos &&
+               shown(*p).shows("-- putting the conversation together in a note, to go on from:") && shown(*p).shows("> and now this"), shown(*p).dump() + std::to_string(sc.requests - then));
+
+            // Stopped, it is as it was, and so is what was typed.
+            sc.content = std::string(12000, 'e');
+            for(int i = 0; i < 2; i++) ask(*p, "more " + std::to_string(i) + ".");
+            sc.chunk_delay = 0.4;
+            p->send("not yet\r");
+            until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("streaming") != std::string::npos; }, 10.0);
+            p->send("\x1b");
+            ok("  stopped, nothing is lost", until(*p, [&](const tests::vt& v) { return v.shows("-- the conversation is as it was") && v.row(PROMPT_ROW) == "> not yet"; }, 15.0), shown(*p).dump());
+            sc.chunk_delay = 0;
+            p->send("\x15");
+            quit(*p);
+
             // Fitted by what the server counts, where that is twice what we do.
             sc.asks = nullptr;
             sc.content = std::string(6000, 'd');
-            p = start({ "--context", "16384" });
+            p = start({ "--context", "16384", "--no-compact" });
             ask(*p, "dense 0.");
             ask(*p, "dense 1.");
             sc.counted = 11000;
@@ -3745,7 +3875,7 @@ int main() {
             p = start({ "--context", "4000" });
             ask(*p, "a prompt");
 
-            ok("one that is nearly full says so, against what runs out", shown(*p).shows("-- this conversation has come to 3,320 of the 4,000 tokens that `context` allows. ") &&
+            ok("one that is nearly full says so, against what runs out", shown(*p).shows("-- this conversation has come to 3,320 of the 4,000 tokens that `context` allows.") &&
                shown(*p).row(STATUS_ROW).find("ctx 3320/4000") != std::string::npos, shown(*p).dump());
 
             ask(*p, "another");
