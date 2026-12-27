@@ -62,6 +62,9 @@ void usage(std::ostream& out) {
         << "       jcurve --prove-one-of --commitments FILE --blind-in FILE\n"
         << "       jcurve --verify-one-of --commitments FILE --proof FILE\n"
         << "       jcurve --check TYPE:HEX | -\n"
+        << "       jcurve --hash-to-curve HEX\n"
+        << "       jcurve --hash-to-scalar HEX\n"
+        << "       jcurve --vectors\n"
         << "\n"
         << "  --gen-key          make a key: the secret to --secret-out, the\n"
         << "                     public key to stdout\n"
@@ -90,6 +93,11 @@ void usage(std::ostream& out) {
         << "                     public, point or commitment.  With -, read it\n"
         << "                     from stdin, which is how to check a secret:\n"
         << "                     anyone on this machine can read a command line\n"
+        << "  --hash-to-curve HEX, --hash-to-scalar HEX\n"
+        << "                     hash those bytes, with BLAKE2b to 64, and print\n"
+        << "                     the point or the scalar made of the hash.  Not\n"
+        << "                     for secrets\n"
+        << "  --vectors          print known answers, to compare two builds\n"
         << "  --secret-in FILE   a secret, as scalar:HEX\n"
         << "  --value-in FILE    a value, as scalar:HEX, least significant byte first\n"
         << "  --blind-in FILE    a blinding factor, as scalar:HEX\n"
@@ -533,6 +541,94 @@ void check(const std::string& value) {
     print("ok");
 }
 
+/** The hash of the bytes that hex spells, which both maps start from. */
+curve::Hash<curve::Point::HASHSIZE> digest(const std::string& hex) {
+    if(hex.size() % 2 || hex.find_first_not_of("0123456789abcdef") != std::string::npos)
+        throw std::runtime_error("expected lower case hex, two digits to a byte");
+
+    std::vector<unsigned char> bytes(hex.size() / 2);
+
+    // An empty vector's data() may be null, which sodium_hex2bin does not allow.
+    if(!hex.empty())
+        sodium_hex2bin(bytes.data(), bytes.size(), hex.data(), hex.size(), nullptr, nullptr,
+                       nullptr);
+
+    curve::Hash<curve::Point::HASHSIZE> hash;
+
+    hash.update(bytes.data(), bytes.size());
+    hash.finalize();
+
+    return hash;
+}
+
+std::string hash_to_curve(const std::string& hex) {
+    return encode("point", curve::Point(digest(hex)).data());
+}
+
+std::string hash_to_scalar(const std::string& hex) {
+    return encode("scalar", curve::Scalar(digest(hex)).data());
+}
+
+/** Whether from_bytes takes it. */
+bool accepted(const std::string& value) {
+    const Object o(value.data(), value.size());
+
+    try {
+        if(o.type == "scalar")
+            curve::Scalar::from_bytes(o.bytes);
+        else
+            curve::Point::from_bytes(o.bytes);
+    }
+    catch(std::exception&) {
+        return false;
+    }
+
+    return true;
+}
+
+/**
+ * Nothing here is random or says which build this is, so two builds that agree
+ * print the same.
+ */
+void vectors() {
+    const std::string G = encode("point", curve::Point(curve::Scalar::one()).data());
+
+    print("one-times-G " + G);
+    print("H " + encode("point", curve::Commitment::H().data()));
+    print("commitment-of-1-blind-1 " +
+          encode("commitment",
+                 curve::Commitment(curve::Scalar::one(), curve::Scalar::one()).data()));
+
+    // The last is the encoding of G, which is what H is the hash of.
+    for(const std::string& input : { std::string(), std::string("00"),
+                                     std::string("6a6c6962"), G.substr(G.find(':') + 1) }) {
+        print("hash-to-curve:" + input + " " + hash_to_curve(input));
+        print("hash-to-scalar:" + input + " " + hash_to_scalar(input));
+    }
+
+    const std::string zeros(62, '0'), ones(62, 'f');
+    const std::string order = "d3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010";
+
+    const std::string boundaries[] = {
+        "00" + zeros,                               // zero, the identity
+        "01" + zeros,
+        "ec" + order,                               // L - 1
+        "ed" + order,                               // L
+        "ed" + ones.substr(2) + "7f",               // p
+        "ed" + ones,                                // p with bit 255
+        "ff" + ones,
+        G.substr(G.find(':') + 1, 62) + "f6"        // G with bit 255
+    };
+
+    for(const std::string& bytes : boundaries) {
+        for(const char* type : { "scalar:", "point:" }) {
+            const std::string value = type + bytes;
+
+            print(value + (accepted(value) ? " accept" : " reject"));
+        }
+    }
+}
+
 /** What a command takes: every one of needs, and any of may. */
 struct Command {
     std::set<std::string> needs, may;
@@ -549,7 +645,10 @@ const std::map<std::string, Command> COMMANDS = {
     { "--verify-bit",    { { "--commitment", "--proof" }, {} } },
     { "--prove-one-of",  { { "--commitments", "--blind-in" }, {} } },
     { "--verify-one-of", { { "--commitments", "--proof" }, {} } },
-    { "--check",      { {}, {} } }
+    { "--check",      { {}, {} } },
+    { "--hash-to-curve",  { {}, {} } },
+    { "--hash-to-scalar", { {}, {} } },
+    { "--vectors",        { {}, {} } }
 };
 
 void run(int argc, char** argv) {
@@ -572,7 +671,7 @@ void run(int argc, char** argv) {
 
             command = a;
 
-            if(a == "--check") {
+            if(a == "--check" || a == "--hash-to-curve" || a == "--hash-to-scalar") {
                 value = next();
 
                 if(value.empty())
@@ -701,6 +800,15 @@ void run(int argc, char** argv) {
             throw std::runtime_error("the proof does not verify");
 
         print("ok");
+    }
+    else if(command == "--hash-to-curve") {
+        print(hash_to_curve(value));
+    }
+    else if(command == "--hash-to-scalar") {
+        print(hash_to_scalar(value));
+    }
+    else if(command == "--vectors") {
+        vectors();
     }
     else {
         check(value);

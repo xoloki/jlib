@@ -618,6 +618,66 @@ static void arguments() {
        stray.status == 2 && stray.err.find(ONE) == std::string::npos);
 }
 
+// What --vectors prints, on any build.  The hashes were also worked out apart
+// from libsodium, from the maps in RFC 9496.
+static const std::string VECTORS = R"(one-times-G point:e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2d76
+H point:c6d77f893b5a01a5e995be5a568e55bb22f3931ee686f24e5d211bee967ec66d
+commitment-of-1-blind-1 commitment:344ed0d5e91246c2dd4ed05ef71196a183835a4f00cfe92c6622b39020e7ae5b
+hash-to-curve: point:1205abbc4f7c7bd9b682453698c8b021d490230d30dfa7b8a02891aa0f7fc96f
+hash-to-scalar: scalar:4d31ff252ec727ffb194a0557482c659e4376e76e8148134678460cb24223e06
+hash-to-curve:00 point:ae4c418cd72f083896dae98789e3076a4f9153aa0a84d13c2e90953e2513bf40
+hash-to-scalar:00 scalar:3188cfa1ac467fb4b3e7b52fc8559474148ac1c4363a812b96697bdf22010d0d
+hash-to-curve:6a6c6962 point:b06e598128128d247fcc131207532775bee712140c15fc21a77a23d7b73b4b7f
+hash-to-scalar:6a6c6962 scalar:fcbc95342c592e557580dad465da469b88d35452db8824034e9be909c7f84804
+hash-to-curve:e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2d76 point:c6d77f893b5a01a5e995be5a568e55bb22f3931ee686f24e5d211bee967ec66d
+hash-to-scalar:e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2d76 scalar:522cb8fa54db5bb5464ab3a04894679b50a40ec77257249e3cc1e63fb7759202
+scalar:0000000000000000000000000000000000000000000000000000000000000000 accept
+point:0000000000000000000000000000000000000000000000000000000000000000 accept
+scalar:0100000000000000000000000000000000000000000000000000000000000000 accept
+point:0100000000000000000000000000000000000000000000000000000000000000 reject
+scalar:ecd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010 accept
+point:ecd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010 reject
+scalar:edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010 reject
+point:edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010 reject
+scalar:edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f reject
+point:edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f reject
+scalar:edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff reject
+point:edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff reject
+scalar:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff reject
+point:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff reject
+scalar:e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2df6 reject
+point:e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2df6 reject
+)";
+
+static void hashes() {
+    std::cout << "\nhashes and vectors\n";
+
+    const result all = run({ "--vectors" });
+    ok("--vectors gives the known answers", all.status == 0 && all.out == VECTORS,
+       all.out + all.err);
+
+    const result point = run({ "--hash-to-curve", G });
+    ok("--hash-to-curve of G is H",
+       point.status == 0 &&
+       point.out == "point:c6d77f893b5a01a5e995be5a568e55bb22f3931ee686f24e5d211bee967ec66d\n",
+       point.out + point.err);
+
+    const result scalar = run({ "--hash-to-scalar", "6a6c6962" });
+    ok("--hash-to-scalar hashes the bytes and not the digits",
+       scalar.status == 0 &&
+       scalar.out == "scalar:fcbc95342c592e557580dad465da469b88d35452db8824034e9be909c7f84804\n",
+       scalar.out + scalar.err);
+
+    for(const char* bad : { "0", "000", "0g", "AB", "0x00", "00 " }) {
+        const result r = run({ "--hash-to-curve", bad });
+        ok(std::string("not hex: '") + bad + "'",
+           r.status == 1 && r.out.empty() &&
+           r.err.find("lower case hex") != std::string::npos, r.out + r.err);
+    }
+
+    ok("nothing to hash is a usage error", run({ "--hash-to-scalar", "" }).status == 2);
+}
+
 int main() {
     for(const char* path : { "../jlib/apps/jcurve", "./jlib/apps/jcurve" }) {
         if(access(path, X_OK) == 0) {
@@ -639,6 +699,7 @@ int main() {
     bits();
     one_of();
     arguments();
+    hashes();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << "\n";
 
