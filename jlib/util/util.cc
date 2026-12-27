@@ -187,18 +187,6 @@ namespace jlib {
             return ret;
         }
 
-        bool contains(const std::string& s, const std::string& t) {
-            return (s.size() >= t.size() && (int)s.find(t) != -1);
-        }
-        
-        bool begins(const std::string& s, const std::string& t) {
-            return (s.size() >= t.size() && s.find(t) == 0);
-        }
-        
-        bool ends(const std::string& s, const std::string& t) {
-            return ( s.size() >= t.size() && s.rfind(t) == (s.size()-t.size()) );
-        }
-        
         bool icontains(const std::string& s, const std::string& t) {
             // Compared against npos, not cast to int.  This used to read
             // `(int)upper(s).find(...) != -1`, which truncates npos on a
@@ -206,10 +194,6 @@ namespace jlib {
             return (s.size() >= t.size() && upper(s).find(upper(t)) != std::string::npos);
         }
         
-        bool ibegins(const std::string& s, const std::string& t) {
-            return (s.size() >= t.size() && upper(s).find(upper(t)) == 0);
-        }
-
         
         bool iequals(const std::string& s, const std::string& t) {
             return ( upper(s) == upper(t) );

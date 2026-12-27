@@ -103,6 +103,7 @@ TESTS = \
 	net_imap_test \
 	net_imap_async_test \
 	net_imap_sasl_test \
+	net_imap_replies_test \
 	net_http_test \
 	net_web_test \
 	net_cookies_test \
@@ -358,6 +359,9 @@ net_http_test_LDADD             = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LI
 
 net_imap_sasl_test_SOURCES      = net_imap_sasl_test.cc
 net_imap_sasl_test_LDADD        = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+net_imap_replies_test_SOURCES   = net_imap_replies_test.cc
+net_imap_replies_test_LDADD     = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_protocol_test_SOURCES       = net_protocol_test.cc
 net_protocol_test_LDADD         = $(JNET_LA) $(JUTIL_LA)

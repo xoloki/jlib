@@ -132,34 +132,7 @@ namespace jlib {
          * @return s between d1 and d2, or unchanged if s doesn't contain d1 and d2
          */
         std::string slice(const std::string& s, const std::string& d1, const std::string& d2);
-        
-        /**
-         * Tell if t is a substd::string of s
-         *
-         * @param s haystack
-         * @param t needle
-         * @return true if s contains t, ow false
-         */
-        bool contains(const std::string& s, const std::string& t);
-        
-        /**
-         * Tell if s begins with t.
-         *
-         * @param s haystack
-         * @param t needle
-         * @return true if s begins with t, ow false
-         */
-        bool begins(const std::string& s, const std::string& t);
-        
-        /**
-         * Tell if s ends with t.
-         *
-         * @param s haystack
-         * @param t needle
-         * @return true if s ends with t, ow false
-         */
-        bool ends(const std::string& s, const std::string& t);
-        
+                                
         /**
          * Tell if t is a substd::string of s
          *
@@ -168,16 +141,7 @@ namespace jlib {
          * @return true if s contains t, ow false
          */
         bool icontains(const std::string& s, const std::string& t);
-        
-        /**
-         * Tell if s begins with t.
-         *
-         * @param s haystack
-         * @param t needle
-         * @return true if s begins with t, ow false
-         */
-        bool ibegins(const std::string& s, const std::string& t);
-        
+                
         /**
          * Tell if s equals t, case insensitive.
          *

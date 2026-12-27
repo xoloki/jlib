@@ -41,7 +41,6 @@ const int SSL_PORT = 993;
 // write; "simap" is the older convention this library was written with and is
 // in config files that predate the other.
 const std::string SSL_PROTOCOLS[] = { "imaps", "simap" };
-const std::string OK = "* OK";
 const int TAG_WIDTH = 5;
 const std::string ENDL = "\r\n";
 
@@ -352,11 +351,14 @@ namespace jlib {
             // handshake inside a constructor. The two direct paths pass it in.
             if(m_timeout > 0) sock->set_timeout(m_timeout);
 
-            std::string buf;
-            sys::getline(*sock, buf);
-            if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << "read first line: " << buf << std::endl;
-            if(!util::begins(buf, OK)) {
-                throw exception("error connecting: expected '"+OK+"', received "+buf);
+            // And not PREAUTH, which says that there is nobody to log in: from
+            // whoever is in the middle, before STARTTLS, that would do away
+            // with the encryption.
+            const reply hello = next(*sock);
+
+            if(!hello.is || hello.is->type() != imap::response::kind::untagged ||
+               hello.is->status() != imap::response::condition::ok) {
+                throw exception("error connecting: expected '* OK', received " + hello.raw);
             }
 
             m_state = NonAuthenticated;
@@ -378,10 +380,8 @@ namespace jlib {
         
 
         std::vector<std::string> Imap4::handshake(sys::socketstream& sock, const std::string& data) {
-            std::string buf;
             std::string com = tag(1)+" "+data;
-            std::vector<std::string> ret;
-            bool idle = (data == "IDLE");
+            const bool idle = (data == "IDLE");
 
             if(getenv("JLIB_NET_IMAP4_DEBUG")) {
                 // Two commands carry a credential in an argument, and the
@@ -411,57 +411,78 @@ namespace jlib {
             }
             sock << com << ENDL << std::flush;
 
-            const std::string end = (idle ? "+" : tag());
+            std::vector<std::string> ret;
 
-            // One *response* at a time, not one line.  RFC 3501 4.3 lets a
-            // response carry a literal -- "{32}" CRLF and then that many
-            // octets of message content -- and those octets may contain a line
-            // that looks exactly like the tagged completion this loop is
-            // waiting for.  Reading lines therefore stopped in the middle of a
-            // message, and every command after it read the rest of that
-            // message as its own response.
-            while(!util::begins(buf, end)) {
-                buf = imap::read(sock);
-
-                // The trailing CRLF comes off, as sys::getline used to take
-                // it, so that what a caller sees is unchanged for every
-                // response that has no literal in it.
-                while(!buf.empty() && (buf.back() == '\n' || buf.back() == '\r')) {
-                    buf.pop_back();
-                }
-
-                if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << buf << std::endl;
-                ret.push_back(buf);
-            }
-            if(util::ibegins(buf, tag()+" NO") || util::ibegins(buf, tag()+" BAD")) {
-                std::string err = buf.substr(tag().length()+1);
-                throw exception(err);
-            }
+            for(const reply& r : replies(sock, idle)) ret.push_back(r.raw);
 
             if(idle) {
-                if(getenv("JLIB_NET_IMAP4_DEBUG")) 
+                if(getenv("JLIB_NET_IMAP4_DEBUG"))
                     std::cout << "DONE" << std::endl;
                 sock << "DONE" << ENDL << std::flush;
 
-                while(!util::begins(buf, tag())) {
-                    buf = imap::read(sock);
-
-                    while(!buf.empty() && (buf.back() == '\n' || buf.back() == '\r')) {
-                        buf.pop_back();
-                    }
-
-                    if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << buf << std::endl;
-                    ret.push_back(buf);
-                }
-                if(util::ibegins(buf, tag()+" NO") || util::ibegins(buf, tag()+" BAD")) {
-                    std::string err = buf.substr(tag().length()+1);
-                    throw exception(err);
-                }
+                for(const reply& r : replies(sock)) ret.push_back(r.raw);
             }
 
             return ret;
         }
 
+        Imap4::reply Imap4::next(sys::socketstream& sock) {
+            reply r;
+
+            // One *response* at a time, not one line.  RFC 3501 4.3 lets a
+            // response carry a literal -- "{32}" CRLF and then that many
+            // octets of message content -- and those octets may contain a line
+            // that looks exactly like the tagged completion somebody is
+            // waiting for.
+            r.raw = imap::read(sock);
+
+            if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << r.raw << std::flush;
+
+            try { r.is = imap::response::parse(r.raw); }
+            catch(imap::error& e) {
+                // 7: a server may say anything at any time, and there are more
+                // extensions than are known here.  All of theirs begin alike,
+                // and where one ends is known whatever it says.  What does not
+                // is no reply at all, and nor is what would come after it.
+                if(r.raw.compare(0, 2, "* ") != 0) throw exception(std::string("not a reply: ") + e.what());
+            }
+
+            while(!r.raw.empty() && (r.raw.back() == '\n' || r.raw.back() == '\r')) r.raw.pop_back();
+
+            return r;
+        }
+
+        std::vector<Imap4::reply> Imap4::replies(sys::socketstream& sock, bool go_ahead) {
+            typedef imap::response::kind kind;
+
+            std::vector<reply> all;
+            std::string bye;
+
+            for(;;) {
+                try { all.push_back(next(sock)); }
+                catch(std::exception&) {
+                    if(bye.empty()) throw;
+
+                    throw exception("the server hung up: " + bye);
+                }
+
+                const std::optional<imap::response>& r = all.back().is;
+
+                if(!r) continue;
+
+                if(r->status() == imap::response::condition::bye) bye = r->text().empty() ? "BYE" : r->text();
+
+                if(r->type() == kind::continuation && go_ahead) return all;
+
+                // Whichever it was waiting for: a command that is refused is
+                // answered with its tag, and there is no going ahead after.
+                if(r->type() != kind::tagged || r->tag() != tag()) continue;
+
+                if(!r->ok() || go_ahead) throw exception(all.back().raw.substr(r->tag().size() + 1));
+
+                return all;
+            }
+        }
 
         std::string Imap4::tag(int i) {
             num(num()+i);
@@ -495,7 +516,7 @@ namespace jlib {
                 // The grammar reads the number out of the code; this used
                 // to be substr(7), an offset that had to agree with the
                 // literal above it and said so nowhere.
-                if(util::ibegins(r.code(), "UNSEEN ")) {
+                if(r.code_name() == "UNSEEN") {
                     unseen(r.code_number());
                 }
             }
@@ -516,53 +537,25 @@ namespace jlib {
         }
 
         std::vector<std::string> Imap4::idle_send(sys::socketstream& sock) {
-            std::string buf;
-            std::string data = "IDLE";
-            std::string com = tag(1)+" "+data;
+            const std::string com = tag(1)+" IDLE";
             std::vector<std::string> ret;
 
-            m_idle = true;
-            
-            if(getenv("JLIB_NET_IMAP4_DEBUG")) {
-                std::cout << com << std::endl;
-            }
+            if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << com << std::endl;
             sock << com << ENDL << std::flush;
 
-            std::string end = "+";
-
-            while(!util::begins(buf, end)) {
-                sys::getline(sock, buf);
-                if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << buf << std::endl;
-                ret.push_back(buf);
-            }
-            if(util::ibegins(buf, tag()+" NO") || util::ibegins(buf, tag()+" BAD")) {
-                std::string err = buf.substr(tag().length()+1);
-                throw exception(err);
-            }
+            for(const reply& r : replies(sock, true)) ret.push_back(r.raw);
 
             parse(ret);
             return ret;
         }
 
         std::vector<std::string> Imap4::idle_done(sys::socketstream& sock) {
-            std::string buf;
             std::vector<std::string> ret;
 
-            if(getenv("JLIB_NET_IMAP4_DEBUG")) 
-                std::cout << "DONE" << std::endl;
+            if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << "DONE" << std::endl;
             sock << "DONE" << ENDL << std::flush;
 
-            m_idle = false;
-            
-            while(!util::begins(buf, tag())) {
-                sys::getline(sock, buf);
-                if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << buf << std::endl;
-                ret.push_back(buf);
-            }
-            if(util::ibegins(buf, tag()+" NO") || util::ibegins(buf, tag()+" BAD")) {
-                std::string err = buf.substr(tag().length()+1);
-                throw exception(err);
-            }
+            for(const reply& r : replies(sock)) ret.push_back(r.raw);
 
             parse(ret);
             return ret;
@@ -832,11 +825,6 @@ namespace jlib {
         }
 
         void Imap4::append(sys::socketstream& sock, const std::string& path, const std::string& data, const std::string& flag, const std::string& date) {
-            std::string buf;
-
-            // On a local; this overwrote its own parameter.
-            const std::string box =
-                (path == "INBOX" ? path : (m_url.get_path_no_slash() + path));
             tag(1);
             if(getenv("JLIB_NET_IMAP4_DEBUG")) {
                 std::cout << tag() << " APPEND " << imap::quote(path)
@@ -844,38 +832,18 @@ namespace jlib {
             }
             sock << tag() << " APPEND " << imap::quote(path)
                  << " (" << flag << ") {" << data.length() << "}" << ENDL << std::flush;
-            sys::getline(sock,buf);
-            if(getenv("JLIB_NET_IMAP4_DEBUG")) {
-                std::cout <<buf<<std::endl;
-            }
-            // The server must answer APPEND with a "+" continuation before we
-            // send the message body.  This read "!buf.find(...) == buf.npos",
-            // where the ! binds to find() alone: the bool result then widens
-            // to 0 or 1 and is compared against npos, so it was always false
-            // and the throw never fired.  On an error reply we would go on to
-            // send the body, which the server then reads as commands.
-            //
-            // TODO: figure out why the hell I'm getting an 'm' character
-            // before the '+' -- which is why this looks for "+" anywhere in
-            // the reply rather than requiring it at position 0.
-            if(buf.find("+") == buf.npos) {
-                throw exception(buf);
-            }
-            
+
+            // Not a byte of the message before the server says to go ahead, and
+            // nothing else it says is that.  One that has refused is reading
+            // commands, and would take the message for some.
+            replies(sock, true);
+
             sock << data << ENDL << std::flush;
             if(getenv("JLIB_NET_IMAP4_DEBUG")) {
                 std::cout << data << std::endl;
             }
 
-            sys::getline(sock,buf);
-            if(getenv("JLIB_NET_IMAP4_DEBUG")) {
-                std::cout << buf << std::endl;
-            }
-
-            if(util::ibegins(buf, tag()+" NO") || util::ibegins(buf, tag()+" BAD")) {
-                std::string err = buf.substr(tag().length()+1);
-                throw exception(err);
-            }
+            replies(sock);
         }
 
         //6.4.    Client Commands - Selected State
@@ -901,21 +869,10 @@ namespace jlib {
 
             std::vector<imap::response> ret;
 
-            for(;;) {
-                const std::string raw = imap::read(sock);
+            for(reply& r : replies(sock))
+                if(r.is && r.is->type() == imap::response::kind::untagged) ret.push_back(std::move(*r.is));
 
-                if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << raw;
-
-                const imap::response r = imap::response::parse(raw);
-
-                if(r.type() == imap::response::kind::tagged) {
-                    if(!r.ok()) throw exception(r.text());
-
-                    return ret;
-                }
-
-                if(r.type() == imap::response::kind::untagged) ret.push_back(r);
-            }
+            return ret;
         }
 
         std::vector<unsigned long> Imap4::search(sys::socketstream& sock,
@@ -965,9 +922,7 @@ namespace jlib {
                 // length -- "BODY[]<0>" for a request of "<0.1024>" -- so the
                 // key is not the string that was sent, and it comes back as
                 // BODY rather than BODY.PEEK.
-                for(const auto& a : r.attributes()) {
-                    if(util::ibegins(a.first, "BODY[")) return a.second;
-                }
+                if(r.section()) return *r.section();
             }
 
             throw exception("no BODY in the response to " + cmd.str());

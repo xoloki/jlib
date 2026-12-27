@@ -147,7 +147,7 @@ std::size_t account::enter(const std::string& folder) {
 
     for(const imap::response& r : m_imap.command(*m_sock, "EXAMINE " + imap::quote(folder))) {
         if(r.name() == "EXISTS") m_there = r.number();
-        if(util::ibegins(r.code(), "UIDVALIDITY ")) m_validity = r.code_number();
+        if(r.code_name() == "UIDVALIDITY") m_validity = r.code_number();
     }
 
     return m_there;
@@ -164,8 +164,9 @@ std::vector<entry> account::entries(const std::vector<imap::response>& said) con
         for(const auto& [name, value] : r.attributes()) {
             if(util::upper(name) == "UID") e.uid = std::stoul(value);
             else if(util::upper(name) == "INTERNALDATE") e.date = sorted_date(value);
-            else if(util::ibegins(name, "BODY[")) e.head = value;
         }
+
+        e.head = r.section().value_or("");
 
         for(const std::string& f : r.flags()) if(util::upper(f) == "\\SEEN") e.seen = true;
 

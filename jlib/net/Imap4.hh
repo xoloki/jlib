@@ -31,6 +31,7 @@
 #include <functional>
 #include <vector>
 #include <mutex>
+#include <optional>
 #include <map>
 
 namespace jlib {
@@ -636,6 +637,23 @@ namespace jlib {
                                         unsigned int& size);
             
             std::vector<std::string> handshake(jlib::sys::socketstream& sock, const std::string& data);
+
+            /** Something the server said. */
+            struct reply {
+                std::string raw;                    ///< without the line's end
+                std::optional<imap::response> is;   ///< or nothing, if it is of an extension not known here
+            };
+
+            /** The next, whatever it is. @throws exception if it is no reply */
+            reply next(jlib::sys::socketstream& sock);
+
+            /**
+             * All there are, up to the one that ends the command last sent.
+             * @param go_ahead for a command with more to it: up to the server
+             *                 asking for that, and that it is over is an error
+             * @throws exception if the command was refused, saying why
+             */
+            std::vector<reply> replies(jlib::sys::socketstream& sock, bool go_ahead = false);
             
             /**
              * parse the handshake output for exists, recent
@@ -713,7 +731,6 @@ namespace jlib {
 
             /** Seconds a read or write may block; 0 is forever. */
             double m_timeout = 0;
-            bool m_idle = false;
         };
         
     }
