@@ -2976,6 +2976,51 @@ int main() {
                 quit(*p);
             }
 
+            // Tab (#541).
+            {
+                tr.put("docs/tabs.md", "x\n");
+                ::mkdir((tr.path + "/tabbed").c_str(), 0755);
+                tr.put("tabbed/one.cc", "x\n");
+                tr.put("tabbed/two.cc", "x\n");
+                ::mkdir((tr.path + "/tabbed/zdeep").c_str(), 0755);
+                tr.put("tabbed/zdeep/three.cc", "x\n");
+                tr.put("tabbed/four.log", "x\n");
+                tr.put(".gitignore", "*.log\n");
+                ::system(("cd " + tr.path + " && rm -rf .git && GIT_CONFIG_GLOBAL=/dev/null git init -q . >/dev/null 2>&1").c_str());
+
+                std::unique_ptr<tests::pty> p = start({ "--monitor", "ci true" });
+
+                const auto tab = [&](const std::string& typed) {
+                    p->send("\x15" + typed + "\t");
+                    p->settle(0.4);
+
+                    return shown(*p).row(PROMPT_ROW);
+                };
+
+                until(*p, [](const tests::vt& v) { return v.shows("-- offered: "); }, 5.0);
+
+                ok("Tab finishes a command", tab("/sess") == "> /sessions", shown(*p).row(PROMPT_ROW));
+                ok("  as far as is certain, and lists the rest", tab("/mo") == "> /mo" && shown(*p).shows("-- /mode  /model  /monitors"), shown(*p).dump());
+
+                const auto lists = [&] { int n = 0; for(int r = 0; r < ROWS; r++) if(shown(*p).row(r).find("/mode  /model") != std::string::npos) n++; return n; };
+
+                p->send("\t\t");
+                p->settle(0.4);
+                ok("  once", lists() == 1, shown(*p).dump());
+                ok("a model that is offered", tab("/model ") == "> /model m", shown(*p).row(PROMPT_ROW));
+                ok("a mode, and what it can be", tab("/mode bu") == "> /mode build" && tab("/mode build of") == "> /mode build off", shown(*p).row(PROMPT_ROW));
+                ok("a file, a directory at a time", tab("/add tab") == "> /add tabbed/" && tab("/add tabbed/") == "> /add tabbed/" && (shown(*p).shows("-- tabbed/one.cc  tabbed/two.cc  tabbed/zdeep/") && !shown(*p).shows("four.log") && !shown(*p).shows("three.cc")) &&
+                   tab("/add tabbed/o") == "> /add tabbed/one.cc", shown(*p).dump());
+                p->send("\r");
+                ok("  which /add then takes", until(*p, [](const tests::vt& v) { return v.shows("-- added tabbed/one.cc"); }, 5.0), shown(*p).dump());
+                ok("  and /drop", tab("/drop t") == "> /drop tabbed/one.cc", shown(*p).row(PROMPT_ROW));
+                ok("what is watched", tab("/monitors st") == "> /monitors st" && tab("/monitors stop ") == "> /monitors stop ci", shown(*p).row(PROMPT_ROW));
+                ok("nothing in what is no command", tab("/usr/bi") == "> /usr/bi" && tab("tabb") == "> tabb", shown(*p).row(PROMPT_ROW));
+
+                p->send("\x15");
+                quit(*p);
+            }
+
             // What is watched (#591). Each says what is put in a file.
             {
                 tr.put("watch.sh", "n=0; while :; do if [ -s \"$1\" ]; then m=$(wc -l < \"$1\"); while [ $n -lt $m ]; do n=$((n+1)); sed -n ${n}p \"$1\"; done; fi; "
@@ -3509,6 +3554,7 @@ int main() {
         for(int i = 0; i < 20; i++) tr.put("f" + std::to_string(i), "FILE" + std::to_string(i) + "\n");
 
         tr.put("big", std::string(60000, 'B') + "\n");
+        tr.put("mid", std::string(30000, 'M') + "\n");
 
         const auto start = [&](const std::vector<std::string>& extra) {
             std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--yes", "--instructions", "" };
@@ -3635,8 +3681,8 @@ int main() {
 
             ask(*p, "read the big one");
 
-            ok("what it reads is held to `context`", sc.last_body.find("BBBBBB") == std::string::npos &&
-               sc.last_body.find("error: that is about 21429 tokens, and there is room for about ") != std::string::npos,
+            ok("what it reads is held to `context`", sc.last_body.size() < 45000 &&
+               sc.last_body.find("[It was run, and what it answered is too long for what is left of this conversation: about 21429 tokens, with room for about ") != std::string::npos,
                sc.last_body.substr(sc.last_body.size() > 600 ? sc.last_body.size() - 600 : 0));
 
             quit(*p);
@@ -3645,8 +3691,72 @@ int main() {
 
             ask(*p, "read the big one");
 
-            ok("  and with more of it, is read", sc.last_body.find("BBBBBB") != std::string::npos);
+            ok("  and with more of it, is read", sc.last_body.find("BBBBBB") != std::string::npos && sc.last_body.size() > 60000);
 
+            quit(*p);
+
+            // A long session (#600): each prompt is read into the next one.
+            sc.asks = nullptr;
+            sc.calls.clear();
+            sc.content = std::string(12000, 'e');
+
+            p = start({ "--context", "16384" });
+
+            for(int i = 0; i < 4; i++) ask(*p, "prompt " + std::to_string(i) + ".");
+
+            ok("a long session leaves half for the prompt", sc.last_body.find("prompt 0.") == std::string::npos && sc.last_body.find("prompt 2.") != std::string::npos, sc.last_body.substr(0, 300));
+
+            sc.content = "Read.";
+            sc.asks = [&](int round, const std::string&) {
+                return round == 0 ? read("mid") : std::vector<jlib::ai::openai::call>();
+            };
+
+            ask(*p, "read the other");
+
+            ok("  and more, when that is not enough", sc.last_body.find("MMMMMM") != std::string::npos && sc.last_body.find("[It was run") == std::string::npos &&
+               shown(*p).shows("-- left out the 1 oldest earlier prompt(s) on the way, to make room for this one") &&
+               shown(*p).shows("-- left out the 3 oldest earlier prompt(s): together they have at most half of the context"), shown(*p).dump());
+
+            sc.asks = nullptr;
+            ask(*p, "and after it");
+            ok("  which is itself kept from its beginning", sc.last_body.find("read the other") != std::string::npos, sc.last_body.substr(0, 300));
+
+            quit(*p);
+
+            // Fitted by what the server counts, where that is twice what we do.
+            sc.asks = nullptr;
+            sc.content = std::string(6000, 'd');
+            p = start({ "--context", "16384" });
+            ask(*p, "dense 0.");
+            ask(*p, "dense 1.");
+            sc.counted = 11000;
+            ask(*p, "dense 2.");
+            sc.counted = 0;
+            ask(*p, "dense 3.");
+            ok("earlier prompts are fitted by the server's count", sc.last_body.find("dense 0.") == std::string::npos && sc.last_body.find("dense 2.") != std::string::npos,
+               sc.last_body.substr(0, 200));
+            quit(*p);
+
+            // By the server's own count, which is what is full.
+            sc.asks = nullptr;
+            sc.content = "Said.";
+            sc.counted = 3300;
+
+            p = start({ "--context", "4000" });
+            ask(*p, "a prompt");
+
+            ok("one that is nearly full says so, against what runs out", shown(*p).shows("-- this conversation has come to 3,320 of the 4,000 tokens that `context` allows. ") &&
+               shown(*p).row(STATUS_ROW).find("ctx 3320/4000") != std::string::npos, shown(*p).dump());
+
+            ask(*p, "another");
+
+            int told = 0;
+
+            for(int r = 0; r < ROWS; r++) if(shown(*p).row(r).find("this conversation has come to") != std::string::npos) told++;
+
+            ok("  once", told == 1, shown(*p).dump());
+
+            sc.counted = 0;
             quit(*p);
         }
 
@@ -5929,6 +6039,17 @@ int main() {
         tr.put("hello.cc", "int main() { return 1; }\n");
 
         sc.content = tests::listing("hello.cc", "int main() { return 0; }\n");
+
+        // A long list is one line, with the one that is asked (#541).
+        sc.models = { oa::listing{ "m", 4096 }, oa::listing{ "m2", 1 }, oa::listing{ "m3", 1 }, oa::listing{ "m4", 1 } };
+
+        {
+            tests::pty many({ prog, "--url", url, "--root", tr.path, "--model", "m" }, ROWS, COLS);
+
+            ok("a long list of models is one line", until(many, [](const tests::vt& v) { return v.shows("-- offered: 4 models; m takes 4,096 tokens. /model lists them"); }, 5.0), shown(many).dump());
+            many.send("/quit\r");
+            many.wait_for_exit(5.0);
+        }
 
         sc.models = { oa::listing{ "m", 4096 }, oa::listing{ "other", 2048 } };
 

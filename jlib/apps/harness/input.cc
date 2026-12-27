@@ -94,6 +94,60 @@ std::size_t rubout_left(const std::string& text, std::size_t at) {
     return at;
 }
 
+completion complete(const std::string& text, std::size_t caret, const chooser& what) {
+    completion out;
+
+    out.text = text;
+    out.caret = caret;
+
+    if(caret > text.size() || (caret < text.size() && text[caret] != ' ')) return out;
+
+    std::vector<std::string> before;
+    std::string word;
+
+    for(std::size_t i = 0; i < caret; i++) {
+        if(text[i] != ' ') { word += text[i]; continue; }
+        if(!word.empty()) before.push_back(word);
+
+        word.clear();
+    }
+
+    std::vector<std::string> fit;
+
+    for(const std::string& w : what(before, word))
+        if(w.size() >= word.size() && w.compare(0, word.size(), word) == 0) fit.push_back(w);
+
+    std::sort(fit.begin(), fit.end());
+    fit.erase(std::unique(fit.begin(), fit.end()), fit.end());
+
+    if(fit.empty()) return out;
+
+    // As far as the first and the last agree all between them do.
+    const std::string& a = fit.front();
+    const std::string& b = fit.back();
+    std::size_t n = 0;
+
+    while(n < a.size() && n < b.size() && a[n] == b[n]) n++;
+
+    // Not a part of a character.
+    while(n > word.size() && n < a.size() && (a[n] & 0xc0) == 0x80) n--;
+
+    std::string more = a.substr(word.size(), n - word.size());
+
+    // There may be a space there already.
+    if(fit.size() == 1 && a.back() != '/') {
+        if(caret == text.size()) more += ' ';
+        else if(more.empty()) { out.caret++; return out; }
+    }
+
+    if(more.empty()) { out.choices = fit; return out; }
+
+    out.text.insert(caret, more);
+    out.caret += more.size();
+
+    return out;
+}
+
 }
 }
 }

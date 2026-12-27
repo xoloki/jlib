@@ -970,11 +970,19 @@ attempts until_built(std::vector<ai::message> turns,
     // Whether any attempt has put something there, which is then to be built.
     bool wrote = false;
 
+    // What was let go of in one attempt is not there in the next.
+    bounds room = within;
+
     while(out.made < max_attempts) {
         out.made++;
 
         const conversation talk =
-            converse(turns, tools, send, within, seen);
+            converse(turns, tools, send, room, seen);
+
+        room.earlier.erase(room.earlier.begin(), room.earlier.begin() + std::ptrdiff_t(talk.let_go));
+
+        out.let_go += talk.let_go;
+        out.turns_gone += talk.turns_gone;
 
         out.calls.insert(out.calls.end(), talk.calls.begin(), talk.calls.end());
 
@@ -1116,6 +1124,27 @@ std::string permitted(const guard& may, rules::act what, const std::string& targ
                       const rules::ruling& r, const std::string& brief)
 {
     return refused(may, what, target, r, brief);
+}
+
+std::vector<std::string> files_of(const std::string& root) {
+    std::vector<std::string> out;
+
+    const std::string top = under(root, ".");
+
+    if(!kept_by_git(top)) return listing::walk(top, 20000);
+
+    std::string got, err;
+
+    try {
+        if(sys::run(git_in(top, { "ls-files", "-coz", "--exclude-standard" }), got, err) != 0) return out;
+    }
+    catch(std::exception&) { return out; }
+
+    std::istringstream names(got);
+
+    for(std::string f; std::getline(names, f, '\0'); ) out.push_back(f);
+
+    return out;
 }
 
 void has_seen(const guard& may, const std::string& root, const std::string& name) {
@@ -2065,6 +2094,8 @@ std::size_t cost_of(const ai::message& m) {
     return c;
 }
 
+std::string both_ends(const std::string& text, std::size_t cap);
+
 /** How the line begins that tells a model that there are no more tools. */
 const char* const NO_MORE = "\n\n[No more tools will be run for this request: ";
 
@@ -2087,6 +2118,33 @@ conversation converse(std::vector<ai::message> turns,
     // answer. What the server counted, where it counts.
     std::size_t used = 0;
     const std::size_t answer = within.context / 8;
+
+    // The least that a result is worth having in. With less a call is not run.
+    const std::size_t least = within.context / 64;
+
+    std::vector<std::size_t> earlier = within.earlier;
+
+    // **Before a call is refused** (#600). A quarter at once, since each time
+    // is one that the server has the conversation to read again from its start.
+    const auto make_room = [&](std::size_t need) {
+        if(!within.context || used + need + answer <= within.context) return;
+
+        while(!earlier.empty() && used + need + answer > within.context - within.context / 4) {
+            const std::size_t n = std::min(earlier.front(), turns.size() - 1);
+            std::size_t freed = 0;
+
+            for(std::size_t i = 1; i <= n; i++) freed += cost_of(turns[i]);
+
+            turns.erase(turns.begin() + 1, turns.begin() + 1 + std::ptrdiff_t(n));
+            earlier.erase(earlier.begin());
+
+            used -= std::min(used, freed);
+            out.let_go++;
+            out.turns_gone += n;
+        }
+    };
+
+    const auto left = [&]() { return within.context > used + answer ? within.context - used - answer : 0; };
 
     // Rounds in a row in which nothing that was asked for fitted.
     unsigned int starved = 0;
@@ -2197,6 +2255,36 @@ conversation converse(std::vector<ai::message> turns,
 
             std::string result;
 
+            make_room(least);
+
+            // **Not run, and it is told so.** It was run and then told of an
+            // error, and went on as if it had not been: a model whose build had
+            // passed said that nothing was written.
+            if(within.context && left() < least) {
+                result = "error: this was not run. There is no room left in this conversation for what it would "
+                         "answer. Say what you have, and what is still to be done.";
+                round += c.name + '\0' + c.arguments + '\0' + "no room" + '\0';
+
+                did.known = true;
+                did.failed = "not run, there being no room left for what it would answer";
+
+                if(seen) seen(did);
+
+                out.calls.push_back(did);
+
+                ai::message back;
+
+                back.role = "tool";
+                back.content = result;
+                back.tool_call_id = c.id;
+
+                turns.push_back(back);
+
+                used += estimate_tokens(result);
+
+                continue;
+            }
+
             const tool* found = 0;
 
             for(std::size_t j = 0; j < tools.size(); j++)
@@ -2227,12 +2315,15 @@ conversation converse(std::vector<ai::message> turns,
             // its length: one prompt of 32,768 sent 83,071 bytes of them.
             const std::size_t takes = estimate_tokens(result);
 
-            if(within.context && used + takes + answer > within.context) {
-                const std::size_t room = within.context > used + answer ? within.context - used - answer : 0;
+            make_room(takes);
 
-                result = "error: that is about " + std::to_string(takes) + " tokens, and there is room "
-                         "for about " + std::to_string(room) + " more in this conversation. Ask for "
-                         "less, such as some of the lines, or answer with what you have.";
+            if(within.context && takes > left()) {
+                // It ran, so it says that, and how it ended. Half of what there
+                // is, or the next one would have none.
+                result = "[It was run, and what it answered is too long for what is left of this conversation: about " +
+                         std::to_string(takes) + " tokens, with room for about " + std::to_string(left()) +
+                         ". This is some of it, from both ends. Ask for less, such as some of the lines, or answer with "
+                         "what you have.]\n" + both_ends(result, std::size_t(double(left()) / 2 * BYTES_PER_TOKEN));
 
                 // Not the number, which is less each time it asks.
                 round += c.name + '\0' + c.arguments + '\0' + "too long" + '\0';

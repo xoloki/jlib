@@ -164,6 +164,8 @@ struct job {
     unsigned int tokens = 0;
     double timeout = 600;
 
+    double density = 1;             ///< see state::density
+
     unsigned int rounds = 0;        ///< 0 for no limit; see state::rounds
     unsigned int attempts = 3;
 

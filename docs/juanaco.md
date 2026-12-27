@@ -135,7 +135,7 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 - **The earlier turns go between the system prompt and that request**, in order, so a follow-up knows what it was asked and what it answered.
 - **What would be a stale copy is not replayed.** An earlier request goes without the files that were in front of it. An edit block in an earlier reply becomes a line that says there was one and whether it was written, which on a whole-file reply is also most of its size. An earlier tool result becomes a line saying how long it was: a file read two prompts ago is not the file now, and reading it again is a call away. A refusal stays as it was.
 - **And the model is told that it was there** (#550): `[the result was here, 39728 bytes, and you had read it when you wrote what follows; ...]`, and once in the system turn what such lines mean. They said "not repeated: call again" at first, and that was all a model had to go by. Resumed the day after, one concluded that it had never seen the files, and took back two answers that were right. One that came after the last thing the model said, because the prompt was stopped there, says that instead. A session saved with the old words is given the new ones when it is opened. The prose is all kept.
-- **Files get the budget first**, then the newest earlier prompts, each whole or not at all; the oldest go first, and the transcript and `/files` say how many. A model answering from a stale memory of a file is worse than one that has forgotten the conversation.
+- **Files get the budget first**, then the newest earlier prompts, up to half of it, each whole or not at all; the oldest go first, and the transcript and `/files` say how many. A model answering from a stale memory of a file is worse than one that has forgotten the conversation.
 
 `/new` starts a fresh conversation. A prompt the model never answered — cancelled before its first round finished — is not kept, because it would sit in front of the next one as a second question; the transcript already shows it. The pieces are `jcode::remember()` and `jcode::fit()`, and `until_built()` now hands back the conversation as it ended; jcode's own CLI is one prompt and does not use them.
 
@@ -147,7 +147,14 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 
 **A model that goes round in a circle is stopped**: the same calls with the same results, for the third time, whatever was between them. It learns nothing from the third that it did not from the second. The same call with another result is not that, since asking again is how one waits.
 
-**`context` is what a prompt may come to**, all of it (#501): the files, the instructions, the conversation, and what the model reads, with an eighth kept for the answer. What a tool returned was once not held to it, and a prompt of 32,768 sent 83,071 bytes of results. One that does not fit is not sent; the model is told how long it was and how much room there is, and can ask for some of the lines. It goes by the server's own count where there is one.
+**`context` is what a prompt may come to**, all of it (#501): the files, the instructions, the conversation, and what the model reads, with an eighth kept for the answer. It goes by the server's own count where there is one. **What is being worked on comes before what was** (#600):
+
+- **Earlier prompts have at most half of it**, the newest of them. The rest is for the prompt itself: given all that there was, a long session began each one with no room to read a file.
+- **When there is not enough, more of the oldest go, on the way**, before a call is refused.
+- **Of a result that is too long still, the model gets both ends**, and that it ran, how long it was and how much room there is. It can ask for some of the lines.
+- **With next to no room a call is not run, and the model is told that.** It was once run and then said to have failed, and a model whose build had passed wrote that nothing had been done.
+
+The bottom line has `ctx` against `context`, or against what the model takes where that is less, and juanaco says so when three quarters of it are used. `/new` begins a fresh conversation.
 
 **However it is stopped, it answers.** The last results go to it with a line that says why there will be no more tools, and to answer with what it has. A note here says the same. If it asks for a tool all the same, that is the end.
 
@@ -163,6 +170,7 @@ It used to compare an estimate with the first round alone, so nine rounds looked
 | --- | --- |
 | Enter | sends — or, while a request is in flight, is refused and the line kept |
 | Shift-Enter, or Ctrl-J | a newline in the prompt rather than a send |
+| Tab | finishes a command, or a model, file or mode after one, and then lists what it can be |
 | Shift-Tab | goes from asking, to edits unasked, to `auto`; see [below](#asking-less) |
 | Ctrl-U | clears the prompt |
 | Ctrl-W | deletes the word before the caret, back to a space |
@@ -191,6 +199,8 @@ It used to compare an estimate with the first round alone, so nine rounds looked
 What Apple's Terminal sends was recorded for this. Option with an arrow arrives as Escape and a letter. Option with Backspace arrives as a plain Backspace, so it deletes a character; where a terminal does say so, it deletes a word. Control with an arrow does not arrive there, macOS having taken it, and is the usual one on Linux; both are taken everywhere.
 
 **Escape acts at once.** curses waits to see whether one is the start of another key, a whole second unless told, and that is how long stopping a reply took: 1005ms, and 65 now. A key that starts with an Escape comes in one piece, so 50ms is long enough to tell. `ESCDELAY` in the environment is left as it is, for a connection slow enough to need it.
+
+**Tab fills in as much as is certain** (#541): `/model claude-fa` becomes `/model claude-fable-5` where all that begin so agree that far, and Tab again lists them. `/add` goes a directory at a time, by what git has or would take, and `/drop` has the files that are offered. The only one that fits gets a space after it. In a prompt that is not a command it does nothing.
 
 **Up brings back the prompt sent before**, and again the one before that (#514), to send again or change first. Down comes forward, and past the newest is whatever was being typed, as it was left. Commands are there too, and the same line twice running is there once. In a prompt of several rows, whether typed as lines or wrapped, Up and Down move a row at a time first, and only from the first or the last go to what was sent. Changing a line brought back does not change what was sent: the change lasts until something is. Clearing one with Ctrl-U keeps the place, as a shell does. A resumed session starts with its own prompts, though not its commands, which it does not keep.
 

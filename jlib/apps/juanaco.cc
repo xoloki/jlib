@@ -155,6 +155,7 @@ void absorb(const event& e, state& s, transcript& t) {
     case news::tally:
         s.rounds_used = e.rounds;
         s.drift = e.text;
+        if(e.density) s.density = e.density;
         s.attempts_used = e.attempts;
 
         return;
@@ -171,6 +172,16 @@ void absorb(const event& e, state& s, transcript& t) {
                 names += (names.empty() ? "" : ", ") + l.id +
                          (l.context ? " (" + std::to_string(l.context) + ")"
                                     : std::string());
+
+            // A long list is for /model: it was three lines at every start.
+            if(e.offered.size() > 3) {
+                names = std::to_string(e.offered.size()) + " models";
+
+                for(const oa::listing& l : e.offered)
+                    if(l.id == s.model && l.context) names += "; " + l.id + " takes " + grouped(l.context) + " tokens";
+
+                names += ". /model lists them";
+            }
 
             t.add(kind::note, "offered: " + (names.empty() ? std::string("nothing")
                                                            : names));
@@ -763,6 +774,10 @@ int main(int argc, char** argv) {
     std::string deleted;
     bool deleting = false;
 
+    // What Tab last said there was to choose from for, so that it is not said
+    // again.
+    std::string offered_for;
+
     // A resumed session's prompts are what was sent in it.
     input_history history;
 
@@ -867,6 +882,16 @@ int main(int argc, char** argv) {
                 confirm.reset();
 
                 keep(store.get(), o, s, t);
+
+                // Well before it is in the way (#600).
+                if(s.context_used >= s.budget - s.budget / 4) {
+                    if(!s.full_said)
+                        t.add(kind::note, "this conversation has come to " + jlib::apps::juanaco::grouped(s.context_used) + " of the " + jlib::apps::juanaco::grouped(s.budget) +
+                                          " tokens that `context` allows. The oldest prompts are left out as room is needed; /new begins a fresh one");
+
+                    s.full_said = true;
+                }
+                else s.full_said = false;
 
                 moved = true;
             }
@@ -1091,6 +1116,39 @@ int main(int argc, char** argv) {
 
         // Ctrl-D on an empty prompt leaves, which is what a shell does.
         if(c == 4 && prompt.empty()) break;
+
+        // **Tab** (#541): as much of a command as is certain, and then what there
+        // is to choose from, once. In anything else it is no key.
+        if(c == '\t') {
+            if(prompt.empty() || !is_command(prompt)) continue;
+
+            const completion made = complete(prompt, caret, choices(o, s));
+
+            if(made.text != prompt || made.caret != caret) {
+                prompt = made.text;
+                caret = made.caret;
+            }
+            else if(prompt + '\n' + std::to_string(caret) != offered_for) {
+                std::string all;
+
+                for(std::size_t i = 0; i < made.choices.size() && i < 60; i++) all += (i ? "  " : "") + made.choices[i];
+
+                if(made.choices.size() > 60) all += "  and " + std::to_string(made.choices.size() - 60) + " more";
+
+                if(all.empty() && prompt.compare(0, 7, "/model ") == 0 && !s.listed) all = "the list of models has not come yet";
+
+                if(!all.empty()) {
+                    t.add(kind::note, all);
+                    sc.follow();
+                }
+
+                offered_for = prompt + '\n' + std::to_string(caret);
+            }
+
+            sc.draw(t, s, prompt, caret);
+
+            continue;
+        }
 
         // Return only. '\n' is Ctrl-J and is handled below; see nonl() above
         // for why they are now different keys.

@@ -126,6 +126,9 @@ struct script {
     std::vector<ai::openai::listing> models =
         std::vector<ai::openai::listing>(1, ai::openai::listing{ "m", 4096 });
 
+    /** What it says a prompt came to, or 0 for about what it did. */
+    unsigned int counted = 0;
+
     /** Whether the last chat request asked for `include_usage`. */
     bool include_usage = false;
 
@@ -463,7 +466,7 @@ inline void serve(sys::socketstream& s, script& sc) {
             // counts are the same plausible ones the whole reply carries.
             if(sc.include_usage)
                 events.push_back(ai::openai::event(ai::openai::usage(
-                    "id", "m", 1, unsigned(double(body.size()) / 3.8), 20)));
+                    "id", "m", 1, sc.counted ? sc.counted : unsigned(double(body.size()) / 3.8), 20)));
 
             events.push_back(ai::openai::done());
 

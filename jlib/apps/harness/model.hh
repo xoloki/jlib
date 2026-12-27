@@ -244,6 +244,13 @@ struct state {
     /** What the estimate of the last prompt was worth, for /stats. */
     std::string drift;
 
+    /** Tokens that the server counted for each that was estimated, and at least
+     *  1: what earlier prompts are fitted by (#600). */
+    double density = 1;
+
+    /** Whether it has been said that the conversation is nearly full. */
+    bool full_said = false;
+
     /** What the last exchange occupied: its prompt and its reply. */
     unsigned int context_used = 0;
 
@@ -575,6 +582,8 @@ struct event {
     std::size_t carried = 0;
     std::size_t forgotten = 0;
     std::size_t carried_cost = 0;
+
+    double density = 0;             ///< news::tally: see state::density, or 0
 
     // news::remember
     std::vector<ai::message> turns;

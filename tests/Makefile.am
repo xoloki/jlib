@@ -179,6 +179,7 @@ TESTS = \
 	app_fetch_test \
 	app_lend_test \
 	app_monitor_test \
+	app_input_test \
 	app_jcode_test \
 	app_markup_test \
 	app_rules_test \
@@ -615,6 +616,10 @@ app_lend_test_SOURCES  = app_lend_test.cc $(top_srcdir)/jlib/apps/harness/jcode.
                          $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
 app_lend_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_lend_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
+
+# What Tab makes of a line (#541).
+app_input_test_SOURCES  = app_input_test.cc $(top_srcdir)/jlib/apps/harness/input.cc
+app_input_test_CPPFLAGS = $(AM_CPPFLAGS)
 
 # What is watched while juanaco runs (#591).
 app_monitor_test_SOURCES  = app_monitor_test.cc $(top_srcdir)/jlib/apps/harness/monitor.cc \
