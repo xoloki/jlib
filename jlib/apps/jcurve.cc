@@ -55,8 +55,9 @@ void usage(std::ostream& out) {
         << "       jcurve --public-key --secret-in FILE\n"
         << "       jcurve --commit --value-in FILE --blind-out FILE\n"
         << "       jcurve --open --commitment C --value-in FILE --blind-in FILE\n"
-        << "       jcurve --prove --secret-in FILE [--message M]\n"
-        << "       jcurve --verify --public K --proof FILE [--message M]\n"
+        << "       jcurve --prove --secret-in FILE [--message M | --message-in FILE]\n"
+        << "       jcurve --verify --public K --proof FILE\n"
+        << "                       [--message M | --message-in FILE]\n"
         << "       jcurve --prove-bit --value-in FILE --blind-in FILE\n"
         << "       jcurve --verify-bit --commitment C --proof FILE\n"
         << "       jcurve --prove-one-of --commitments FILE --blind-in FILE\n"
@@ -73,7 +74,7 @@ void usage(std::ostream& out) {
         << "                     the blinding factor goes to --blind-out\n"
         << "  --open             check that C commits to that value and blind\n"
         << "  --prove            print a Schnorr proof that you know the secret.\n"
-        << "                     With --message it is a signature on M.  Without,\n"
+        << "                     With a message it is a signature on it.  Without,\n"
         << "                     it is NOT a signature: it shows that somebody\n"
         << "                     knows the secret, agrees to nothing, and can be\n"
         << "                     replayed by anyone who has seen it\n"
@@ -107,10 +108,13 @@ void usage(std::ostream& out) {
         << "  --commitment C     commitment:HEX\n"
         << "  --commitments FILE at least two commitment:HEX, one to a line\n"
         << "  --proof FILE       what one of the --prove commands printed\n"
-        << "  --message M\n"
+        << "  --message M        M as it stands; - is not stdin, and is refused\n"
+        << "  --message-in FILE  the message is every byte of FILE, a last newline\n"
+        << "                     too; at most 16 MiB\n"
         << "  --help\n"
         << "\n"
-        << "A FILE that is read may be -, for stdin.\n";
+        << "A FILE that is read may be -, for stdin.  For a secret, a value or a\n"
+        << "blind, 64 hex digits are not taken for a file name: say ./NAME.\n";
 }
 
 struct usage_error : std::runtime_error {
@@ -639,8 +643,8 @@ const std::map<std::string, Command> COMMANDS = {
     { "--public-key", { { "--secret-in" }, {} } },
     { "--commit",     { { "--value-in", "--blind-out" }, {} } },
     { "--open",       { { "--commitment", "--value-in", "--blind-in" }, {} } },
-    { "--prove",      { { "--secret-in" }, { "--message" } } },
-    { "--verify",     { { "--public", "--proof" }, { "--message" } } },
+    { "--prove",      { { "--secret-in" }, { "--message", "--message-in" } } },
+    { "--verify",     { { "--public", "--proof" }, { "--message", "--message-in" } } },
     { "--prove-bit",     { { "--value-in", "--blind-in" }, {} } },
     { "--verify-bit",    { { "--commitment", "--proof" }, {} } },
     { "--prove-one-of",  { { "--commitments", "--blind-in" }, {} } },
@@ -681,7 +685,7 @@ void run(int argc, char** argv) {
         else if(a == "--secret-in" || a == "--secret-out" || a == "--value-in" ||
                 a == "--blind-in" || a == "--blind-out" || a == "--commitment" ||
                 a == "--public" || a == "--proof" || a == "--message" ||
-                a == "--commitments") {
+                a == "--commitments" || a == "--message-in") {
             const std::string v = next();
 
             // An empty message is a message; an empty anything else is a slip.
@@ -710,12 +714,17 @@ void run(int argc, char** argv) {
         const bool secret = flag == "--secret-in" || flag == "--secret-out" ||
             flag == "--value-in" || flag == "--blind-in" || flag == "--blind-out";
 
-        if(secret && given.rfind("scalar:", 0) == 0)
+        // With its type or without: 64 hex digits are a secret far more often
+        // than a file's name.
+        const bool hex = given.size() == 64 &&
+            given.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
+
+        if(secret && (hex || given.rfind("scalar:", 0) == 0))
             throw usage_error(flag + " takes a file, not a secret");
 
         if(given == "-" && (flag == "--secret-in" || flag == "--value-in" ||
                             flag == "--blind-in" || flag == "--proof" ||
-                            flag == "--commitments"))
+                            flag == "--commitments" || flag == "--message-in"))
             from_stdin++;
     }
 
@@ -735,8 +744,21 @@ void run(int argc, char** argv) {
             throw usage_error(command + " does not take " + flag);
     }
 
-    const std::optional<std::string> message =
-        flags.count("--message") ? std::optional<std::string>(flags["--message"]) : std::nullopt;
+    std::optional<std::string> message;
+
+    if(flags.count("--message")) {
+        if(flags.count("--message-in"))
+            throw usage_error("--message or --message-in, not both");
+        if(flags["--message"] == "-")
+            throw usage_error("for a message from stdin, --message-in -");
+
+        message = flags["--message"];
+    }
+    else if(flags.count("--message-in")) {
+        const std::size_t MOST = 16 * 1024 * 1024;
+
+        message = read_public(flags["--message-in"], MOST + 1, "a message");
+    }
 
     if(command == "--gen-key") {
         const curve::Scalar x = curve::Scalar::random();
