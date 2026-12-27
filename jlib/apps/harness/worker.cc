@@ -23,6 +23,7 @@
 #include <jlib/net/http.hh>
 #include <jlib/util/URL.hh>
 
+#include <algorithm>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -82,6 +83,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.undo = s.undo;
 
     j.context = o.context;
+    j.density = s.density;
     j.tokens = o.tokens;
     j.timeout = o.timeout;
 
@@ -252,13 +254,13 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     const std::size_t spent = plan.estimate + jcode::estimate_tokens(aside);
 
     const std::vector<ai::message> earlier =
-        jcode::fit(j.earlier, j.context > spent ? j.context - spent : 0,
+        jcode::fit(j.earlier, std::size_t(double(std::min(j.context > spent ? j.context - spent : 0, j.context / 2)) / j.density),
                    forgotten, carried_cost);
 
     if(forgotten)
         say(kind::note, "left out the " + std::to_string(forgotten) +
-                        " oldest earlier prompt(s): no room for them after "
-                        "the files");
+                        " oldest earlier prompt(s): together they have at most "
+                        "half of the context, and what the files leave");
 
     // **What the model will actually see, for /files.** lay_out() decides it
     // and records why, and none of that was visible after the one line
@@ -583,18 +585,27 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     for(std::size_t k = 1; k < plan.turns.size(); k++)
         opening.push_back({ plan.turns[k].first, plan.turns[k].second });
 
+    jcode::bounds within(j.rounds, j.context);
+
+    for(std::size_t k = forgotten; k < j.earlier.size(); k++) within.earlier.push_back(j.earlier[k].size());
+
     const jcode::attempts done =
         jcode::until_built(opening, tools, once, put, check, plan.sent,
-                           j.attempts, jcode::bounds(j.rounds, j.context),
+                           j.attempts, within,
                            [&](const jcode::ran& c) { say(kind::tool, jcode::say_call(c)); });
 
     // **This prompt, for the next one** (#461): from its own user turn on,
     // the earlier ones being already kept. Only when the model answered at
     // least once -- a question with no reply would sit in front of the next
     // one as a second question, and the transcript already shows it.
-    if(done.turns.size() >= opening.size()) {
+    const std::size_t before = opening.size() - done.turns_gone;
+
+    if(done.let_go)
+        say(kind::note, "left out the " + std::to_string(done.let_go) + " oldest earlier prompt(s) on the way, to make room for this one");
+
+    if(done.turns.size() >= before) {
         const std::vector<ai::message> mine(
-            done.turns.begin() + std::ptrdiff_t(opening.size() - 1),
+            done.turns.begin() + std::ptrdiff_t(before - 1),
             done.turns.end());
 
         bool answered = false;
@@ -621,9 +632,13 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         // Against all that was sent and not only what was laid out: it left
         // the conversation out of the estimate and had it in the count, so
         // that it was wrong by the more, the longer one went on.
-        e.text = jcode::estimate_drift(
-            plan.estimate + (earlier.empty() ? 0 : jcode::estimate_tokens(aside)) + carried_cost,
-            prompt_tokens);
+        const std::size_t guess = plan.estimate + (earlier.empty() ? 0 : jcode::estimate_tokens(aside)) + carried_cost;
+
+        e.text = jcode::estimate_drift(guess, prompt_tokens);
+
+        // Of a short one it says little, and a count that is far off is of
+        // something else.
+        if(prompt_tokens && guess > 1000) e.density = std::min(2.0, std::max(1.0, double(prompt_tokens) / double(guess)));
         e.attempts = done.made;
 
         r.emit(e);

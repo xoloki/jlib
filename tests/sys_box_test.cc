@@ -305,6 +305,19 @@ static void answers() {
     }
     for(std::thread& t : all) t.join();
     ok("each its own, of eight at once", right == 8, std::to_string(right));
+
+    // One in some five hundred slept until its time was up (#604), so there have
+    // to be a good many.
+    std::atomic<int> wrong{0};
+    all.clear();
+    for(int i = 0; i < 8; i++) {
+        all.emplace_back([&, i] {
+            const std::string mine(100000 + i, static_cast<char>('a' + i));
+            for(int k = 0; k < 200; k++) if(outcome("echo", mine) != mine) wrong++;
+        });
+    }
+    for(std::thread& t : all) t.join();
+    ok("  and of sixteen hundred", wrong == 0, std::to_string(wrong) + " not");
 }
 
 static void has_nothing(const std::string& path, int port) {

@@ -4598,9 +4598,10 @@ static void where_it_stops() {
 
         for(const ai::message& t : c.turns) if(t.role == "tool") got.push_back(t.content);
 
-        ok("a result that does not fit is not sent, and it is told how much would",
+        ok("of a result that does not fit it is told that it ran, how much would, and some of it",
            got.size() == 3 && got[0].size() == 12000 &&
-               got[1].find("error: that is about 3215 tokens, and there is room for about 28") == 0 &&
+               got[1].find("[It was run, and what it answered is too long for what is left of this conversation: about 3215 tokens, with room for about 28") == 0 &&
+               got[1].find("bytes left out of 9000]") != std::string::npos && got[1].size() > 3500 && got[1].size() < 4600 &&
                got[2].size() == 2000, got.size() == 3 ? got[1].substr(0, 200) : "");
 
         ok("  and it goes on", c.why == jcode::ending::answered && c.cut.empty(), c.cut);
@@ -4630,7 +4631,7 @@ static void where_it_stops() {
             }, jcode::bounds(0, 8192));
 
         ok("what is read in one round is added up", last.size() == 6 && last[2].content.size() == 9000 &&
-           last[3].content.size() == 9001 && last[4].content.find("error: that is about 3216 tokens") == 0 &&
+           last[3].content.size() == 9001 && last[4].content.find("[It was run, and what it answered is too long for what is left of this conversation: about 3216 tokens") == 0 &&
            last[5].content.size() == 100, last.size() == 6 ? last[4].content.substr(0, 120) : std::to_string(last.size()));
     }
 
@@ -4643,7 +4644,7 @@ static void where_it_stops() {
         const jcode::conversation c = run(m, jcode::bounds(0, 8192));
 
         ok("by the server's own count, when it has one",
-           c.turns[3].content.find("error: that is about 358 tokens, and there is room for about 268") == 0,
+           c.turns[3].content.find("about 358 tokens, with room for about 268. ") != std::string::npos,
            c.turns[3].content);
     }
 
@@ -4663,7 +4664,81 @@ static void where_it_stops() {
 
         const jcode::conversation c = run(m, jcode::bounds(0, 8192));
 
-        ok("  and at once when there is no room left at all", ran == 1 && !c.cut.empty(), std::to_string(ran));
+        ok("  and at once when there is no room left at all", !c.cut.empty(), std::to_string(ran));
+        ok("  with what it asked for not run, and told so", ran == 0 && c.turns[3].content.find("error: this was not run. ") == 0 &&
+           c.calls.size() == 1 && !c.calls[0].failed.empty(), c.turns[3].content);
+    }
+
+    {
+        // Earlier prompts go before a call is refused (#600), and the oldest first.
+        std::vector<ai::message> turns{ { "system", "the rules" } };
+
+        for(int i = 0; i < 6; i++) {
+            turns.push_back({ "user", "earlier " + std::to_string(i) });
+            turns.push_back({ "assistant", std::string(2800, 'e') });
+        }
+
+        turns.push_back({ "user", "go" });
+
+        jcode::bounds within(0, 8192);
+
+        within.earlier = std::vector<std::size_t>(6, 2);
+
+        model m{ { "1000", "5000", "6000" } };
+
+        std::string sizes;
+
+        const jcode::conversation c = jcode::converse(turns, { give }, std::ref(m), within);
+
+        for(const ai::message& t : c.turns) if(t.role == "tool") sizes += std::to_string(t.content.size()) + " ";
+
+        ok("earlier prompts make room, and all that it asked for is whole", sizes == "1000 5000 6000 " && c.cut.empty(), sizes);
+        ok("  the oldest, and as they are needed", c.let_go >= 2 && c.let_go < 6 && c.turns_gone == 2 * c.let_go &&
+           c.turns[0].content == "the rules" && c.turns[1].content == "earlier " + std::to_string(c.let_go), std::to_string(c.let_go) + " " + c.turns[1].content);
+        ok("  and not the one that is asked", std::count_if(c.turns.begin(), c.turns.end(), [](const ai::message& t) { return t.role == "user" && t.content == "go"; }) == 1);
+
+        std::size_t all = 0;
+
+        for(const ai::message& t : m.last) all += jcode::estimate_tokens(t.content);
+
+        ok("  within what it may come to", all < 8192 - 1024, std::to_string(all));
+
+        model small{ { "10" } };
+
+        ok("  none when there is room", jcode::converse(turns, { give }, std::ref(small), within).let_go == 0);
+
+        // And in the next attempt they are not looked for again.
+        model twice{ { "5000", "6000" } };
+        int builds = 0;
+
+        const jcode::attempts a = jcode::until_built(turns, { give }, [&](const std::vector<ai::message>& t, const std::string& d) {
+                oa::answer r = twice(t, d);
+                if(r.calls.empty()) r.content = "a.cc\n```\n" + std::to_string(builds) + "\n```\n";
+                return r;
+            }, [](const jcode::reply&) { jcode::delivered d; d.wrote = true; return d; },
+            [&]() { jcode::built b; b.ran = true; b.passed = ++builds == 2; b.output = std::string(9000, 'b'); return b; }, {}, 3, within);
+
+        // And in each of them, when the second needs more of it.
+        std::vector<ai::message> of_second;
+        int sent = 0;
+
+        const jcode::attempts b = jcode::until_built(turns, { give }, [&](const std::vector<ai::message>& t, const std::string&) {
+                oa::answer r;
+                sent++;
+                if(sent == 1 || sent == 3) { oa::call c; c.name = "give"; c.arguments = "6000"; r.calls.push_back(c); }
+                else r.content = "a.cc\n```\n" + std::to_string(sent) + "\n```\n";
+                if(sent == 4) of_second = t;
+                return r;
+            }, [](const jcode::reply&) { jcode::delivered d; d.wrote = true; return d; },
+            [&]() { jcode::built r; r.ran = true; r.passed = sent == 4; r.output = "no"; return r; }, {}, 3, within);
+
+        ok("  and what goes in the second is what is oldest then", sent == 4 && b.let_go > 2 && b.let_go < 6 && b.turns_gone == 2 * b.let_go &&
+           of_second.size() > 2 && of_second[0].content == "the rules" && of_second[1].content == "earlier " + std::to_string(b.let_go) &&
+           std::count_if(of_second.begin(), of_second.end(), [](const ai::message& t) { return t.content == "go"; }) == 1,
+           std::to_string(sent) + " " + std::to_string(b.let_go) + " " + (of_second.size() > 1 ? of_second[1].content.substr(0, 30) : ""));
+
+        ok("  over all the attempts of a prompt", a.why == jcode::settled::built && a.let_go >= 2 && a.turns_gone == 2 * a.let_go &&
+           a.turns[1].content == (a.let_go < 6 ? "earlier " + std::to_string(a.let_go) : "go"), std::to_string(a.let_go) + " " + a.turns[1].content.substr(0, 40) + " " + a.detail);
     }
 
     {

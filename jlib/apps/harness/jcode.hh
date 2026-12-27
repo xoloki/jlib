@@ -379,6 +379,10 @@ struct conversation {
 
     /** Why it was told to answer with what it had, when it was (#552). */
     std::string cut;
+
+    /** How many earlier prompts were let go of to make room (#600), and how many
+     *  turns those were. */
+    std::size_t let_go = 0, turns_gone = 0;
 };
 
 /**
@@ -399,6 +403,13 @@ struct bounds {
     /** How many tokens it may come to, all that is sent and the answer; 0 for
      *  as many as there are (#501). */
     std::size_t context = 0;
+
+    /**
+     * The earlier prompts in it, how many turns each is, oldest first, after
+     * the system's (#600). **They go before a call is refused**, the oldest
+     * first: what is being worked on is worth more than what was.
+     */
+    std::vector<std::size_t> earlier;
 };
 
 /**
@@ -520,6 +531,12 @@ struct guard {
  */
 std::string permitted(const guard& may, rules::act what, const std::string& target,
                       const rules::ruling& r, const std::string& brief = std::string());
+
+/**
+ * The files of a project, from its root: those that git has or would take, and
+ * where there is no git all that there are. Some of them may be gone.
+ */
+std::vector<std::string> files_of(const std::string& root);
 
 /**
  * That the model has been shown `name`: by a tool, or by being offered it. One
@@ -697,6 +714,9 @@ struct attempts {
 
     /** conversation::cut, of the last of them. */
     std::string cut;
+
+    /** conversation::let_go and turns_gone, of all of them. */
+    std::size_t let_go = 0, turns_gone = 0;
 };
 
 /**
@@ -946,6 +966,8 @@ void reword(std::vector<ai::message>& turns);
  * comes back is those that fit, flattened, still oldest first. **A prompt
  * goes whole or not at all**: half an exchange is a question with no answer,
  * or a tool result for a call the model cannot see itself making (#336).
+ * What asks for this keeps a half for the prompt itself (#600): given all that
+ * there was, a long session began each one with no room to read a file.
  * The files come first and get the budget first -- lay_out() has spent its
  * share before this is asked -- because a model answering from a stale
  * memory of a file is worse than one that has forgotten the conversation.

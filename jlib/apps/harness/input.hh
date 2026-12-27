@@ -27,6 +27,7 @@
  */
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -66,6 +67,29 @@ std::size_t word_right(const std::string& text, std::size_t at);
 /** What Ctrl-W deletes back to: a word there is anything between spaces, as
  *  it is in a shell, so that a path goes in one. */
 std::size_t rubout_left(const std::string& text, std::size_t at);
+
+/** What Tab makes of a line (#541). */
+struct completion {
+    std::string text;                   ///< the line, with what is certain filled in
+    std::size_t caret = 0;
+    std::vector<std::string> choices;   ///< when there is nothing more to fill in
+};
+
+/**
+ * What a word can be: given the ones before it, and it as far as it goes. All
+ * of them, with those that do not begin like it left in; a directory ends in
+ * `/`, and goes on.
+ */
+typedef std::function<std::vector<std::string>(const std::vector<std::string>& before,
+                                               const std::string& word)> chooser;
+
+/**
+ * Finish the word that the caret is at the end of, as far as all that it can be
+ * agree. The only one there is gets a space after it, unless it is a directory.
+ *
+ * Nothing at all in the middle of a word.
+ */
+completion complete(const std::string& text, std::size_t caret, const chooser& what);
 
 /**
  * What has been sent, for Up and Down to bring back to the prompt (#514).

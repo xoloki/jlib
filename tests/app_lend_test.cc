@@ -273,7 +273,9 @@ int main() {
     ok("    that has a call in it", !fs::exists(base + "/trap/status") && !fs::exists(base + "/trap/out"));
     r = run(CALLS + "printf 'gh\\0" + base + "\\0where\\0' > $c/x/call" + WAIT);
     ok("from outside of the project it is run in it", has(r, "\n" + root + "\n") || has(r, "0" + root + "\n"), r);
-    r = run(CALLS + "head -c 3000000 /dev/zero > $c/x/call" + WAIT);
+    // All at once, as the stand-in does it: half of it is refused as well, but
+    // for what it says.
+    r = run(CALLS + "head -c 3000000 /dev/zero > $c/x/new; mv $c/x/new $c/x/call" + WAIT);
     ok("nor what is far too long", has(r, "could not be read"), r);
     r = run(CALLS + "printf 'gh\\0/\\0issue\\0view\\0a\\033[2Jb\\0' > $c/x/call" + WAIT);
     ok("nor what would not be seen as it is", has(r, "control character"), r);

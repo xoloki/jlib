@@ -25,6 +25,7 @@
  * The slash commands, and a session kept on disk and brought back.
  */
 
+#include <jlib/apps/harness/input.hh>
 #include <jlib/apps/harness/model.hh>
 #include <jlib/apps/harness/session.hh>
 
@@ -86,6 +87,12 @@ void replay(const std::vector<std::vector<ai::message> >& conversation, transcri
  * was started with -- "build on" with no `--build` is a thing a user needs
  * told at the moment they type it, not one request later when nothing ran.
  */
+/**
+ * What a word of a command can be, for Tab (#541): the commands, the models that
+ * are offered, the files. Nothing for a prompt that is not one.
+ */
+chooser choices(const options& o, const state& s);
+
 /** What /undo or /redo was agreed to: `n` prompts, or -1 for the last undo. */
 void go_back(state& s, transcript& t, int n);
 

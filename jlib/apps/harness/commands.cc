@@ -94,6 +94,7 @@ const char* HELP[] = {
     "Ctrl-W deletes a word, Ctrl-K to the end of the line, and Ctrl-Y puts it back.",
     "Ctrl-A and Ctrl-E go to the ends of the line, Ctrl or Option (Alt) and an arrow by a word.",
     "Up and Down bring back what was sent, to send again or change first.",
+    "Tab finishes a command, a model's name or a file's, and then lists what it can be.",
     "Shift-Tab goes from asking, to edits unasked, to auto: commands and builds too, in the sandbox.",
     "Ctrl-B and Ctrl-F, Page Up and Page Down, or the wheel read back; End returns.",
     "To select text, hold fn while dragging (or Shift, or Option: it is the terminal's).",
@@ -104,6 +105,62 @@ const char* HELP[] = {
     0
 };
 
+}
+
+chooser choices(const options& o, const state& s) {
+    return [&o, &s](const std::vector<std::string>& before, const std::string& word) {
+        std::vector<std::string> out;
+
+        if(before.empty()) {
+            // What /help says there is, each once.
+            for(const char** p = HELP; *p && **p; p++) {
+                const std::string l = *p;
+
+                out.push_back(l.substr(0, l.find_first_of(" ,")));
+            }
+
+            out.push_back("/redo");
+
+            return out;
+        }
+
+        const std::string& c = before[0];
+
+        if(c == "/model" && before.size() == 1)
+            for(const oa::listing& l : s.offered) out.push_back(l.id);
+
+        else if(c == "/mode") {
+            if(before.size() == 1) out = { "whole", "hunks", "build", "rounds", "attempts" };
+            else if(before.size() == 2 && before[1] == "build") out = { "on", "off" };
+            else if(before.size() == 2 && before[1] == "rounds") out = { "none" };
+        }
+
+        else if(c == "/monitors") {
+            if(before.size() == 1) out = { "start", "stop" };
+            else if(before.size() == 2) for(const monitor::spec& m : o.monitors) out.push_back(m.name);
+        }
+
+        else if(c == "/drop") out = s.names;
+
+        else if(c == "/add") {
+            struct stat st;
+
+            // One directory at a time, as a shell does. A name with a space in
+            // it is not to be typed here in any case.
+            for(const std::string& f : jcode::files_of(o.root)) {
+                if(f.compare(0, word.size(), word) != 0 || f.find_first_of(" \t\n") != std::string::npos) continue;
+
+                const std::size_t slash = f.find('/', word.size());
+
+                if(slash != std::string::npos) {
+                    if(out.empty() || out.back() != f.substr(0, slash + 1)) out.push_back(f.substr(0, slash + 1));
+                }
+                else if(::stat((o.root + "/" + f).c_str(), &st) == 0 && S_ISREG(st.st_mode)) out.push_back(f);
+            }
+        }
+
+        return out;
+    };
 }
 
 bool is_command(const std::string& line) {

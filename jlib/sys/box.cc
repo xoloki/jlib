@@ -234,26 +234,36 @@ void confine() {
 
 #endif
 
-std::string read_all() {
+/**
+ * What it was given, which is `size` bytes.
+ *
+ * **It is not told by the other end being closed.** macOS now and then does not
+ * wake one that is waiting for that, when it is closed just as it begins to
+ * wait: with eight boxes at once some one in five hundred had read all that
+ * there was and slept until its time was up.
+ */
+std::string read_all(std::size_t size) {
     std::string s;
     char some[65536];
 
-    while(true) {
-        const ssize_t n = ::read(STDIN_FILENO, some, sizeof some);
+    while(s.size() < size) {
+        const ssize_t n = ::read(STDIN_FILENO, some, std::min(sizeof some, size - s.size()));
 
         if(n < 0 && errno == EINTR) continue;
         if(n < 0) throw std::runtime_error(because("reading what it was given"));
-        if(n == 0) return s;
+        if(n == 0) throw std::runtime_error("it was not given all that it was to have");
 
         s.append(some, n);
     }
+
+    return s;
 }
 
 [[noreturn]] void inside(int argc, char** argv, const std::map<std::string, work>& works) {
     const work* what = nullptr;
 
     try {
-        if(argc != 5) throw std::runtime_error("started with something other than run()");
+        if(argc != 6) throw std::runtime_error("started with something other than run()");
 
         const auto found = works.find(argv[2]);
 
@@ -275,7 +285,7 @@ std::string read_all() {
     catch(const std::exception& e) { say(NO_BOX, plain(e.what())); }
 
     // And only now is there anything of a stranger's in here.
-    try { say(ANSWER, (*what)(read_all())); }
+    try { say(ANSWER, (*what)(read_all(std::strtoull(argv[5], nullptr, 10)))); }
     catch(const std::bad_alloc&) { say(FAILED, "it needed more memory than it may have"); }
     catch(const std::exception& e) { say(FAILED, plain(e.what())); }
     catch(...) { say(FAILED, "it threw something that is no exception"); }
@@ -367,12 +377,12 @@ void need(int failed, const char* what) {
     if(failed) throw unavailable(std::string(what) + ": " + std::strerror(failed));
 }
 
-pid_t start(const std::string& name, const limits& most, int theirs) {
+pid_t start(const std::string& name, const limits& most, std::size_t size, int theirs) {
     const std::string path = this_program();
     const auto seconds = std::chrono::ceil<std::chrono::seconds>(most.time).count() + 1;
 
     std::vector<std::string> words = { path, IN_A_BOX, name, std::to_string(most.memory),
-                                       std::to_string(seconds) };
+                                       std::to_string(seconds), std::to_string(size) };
     std::vector<std::string> settings;
 
     // Nothing of the environment, where people keep keys, but for where the
@@ -552,7 +562,7 @@ std::string run(const std::string& name, const std::string& input, const limits&
 
     if(stopped()) throw error("it was stopped");
 
-    child process(start(name, most, theirs.get()));
+    child process(start(name, most, input.size(), theirs.get()));
 
     theirs.close();
 

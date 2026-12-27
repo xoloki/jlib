@@ -580,7 +580,11 @@ void ui::status(const state& s) {
     // read against** -- not the budget lay_out() fits files into, which
     // is this program's own choice and says nothing about memory. A
     // ceiling nobody reported is "?", not a number from somewhere else.
-    const unsigned int top = s.ceiling();
+    //
+    // But for one that is over what a prompt may come to, `context`: that is
+    // the one that runs out (#600).
+    const unsigned int most = s.ceiling();
+    const unsigned int top = most ? std::min(most, s.budget) : 0;
 
     // With a plus where some of it was by a model that has no price.
     const std::string spent =
