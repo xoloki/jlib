@@ -6,7 +6,7 @@ A map. Every type named here is documented at its declaration, and where the two
 
 - `jlib/media/stream.hh`, `datastream.hh`, `notestream.hh` — the stream chain
 - `jlib/media/voice.hh`, `wavetable.hh`, `instrument.hh`, `sampler.hh`
-- `jlib/media/mixer.hh`, `Dsp.hh`, `AudioSink.hh`, `PortAudioSink.hh`
+- `jlib/media/mixer.hh`, `AudioSink.hh`, `PortAudioSink.hh`
 - `jlib/media/WavFile.hh`, `wavstream.hh`, `PlayList.hh`, `Player.hh`
 
 ## Two layers, and they meet at "a source"
@@ -73,10 +73,7 @@ And it reports: `peak()`, `rms()` and `reduction()` exist so a meter can be buil
 
 ## The output contract
 
-`AudioSink` is the interface an output device satisfies, and it exists because `Dsp` grew organically against OSS `/dev/dsp`. Restating it changed two things, both worth knowing:
-
-- **Buffering is counted in frames, not bytes.** A frame is one sample across every channel. Dsp's fragments were a byte count with no relation to frame size, so a fragment boundary could fall in the middle of one.
-- A backend other than `/dev/dsp` can satisfy it — which is `PortAudioSink`, and why this builds on a machine that has never heard of OSS.
+`AudioSink` is the interface an output device satisfies, and `PortAudioSink` is the one that does. **Buffering is counted in frames, not bytes.** A frame is one sample across every channel, and a count of bytes could end in the middle of one.
 
 ## Where it meets the rest of the library
 

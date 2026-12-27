@@ -12,7 +12,7 @@ This is a map. Every type named here is documented at its declaration, and where
 
 ## Why there is one at all
 
-Everything in jlib that talks to the outside world is a `std::streambuf`: a socket, a TLS connection, a subprocess, a serial port. That composes beautifully and blocks completely. `ASServent` says so in as many words — its responses travel down a pipe rather than a queue purely so that somebody else's event loop can select on the read end.
+Everything in jlib that talks to the outside world is a `std::streambuf`: a socket, a TLS connection, one through a proxy. That composes beautifully and blocks completely.
 
 Nothing in the library was that event loop. A program could wait for a request or wait for a socket, and not both. The reactor is that loop, written down.
 

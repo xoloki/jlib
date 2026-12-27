@@ -52,8 +52,6 @@ namespace jlib {
         };
         
         
-        void parse_divide(std::istream& is, std::vector<long>& divide, const std::string& div);
-
         /**
          * Make a body safe to send inside a dot-terminated stream.
          *
@@ -110,47 +108,7 @@ namespace jlib {
          */
         void build_mime(std::string& data, Email& email, bool is_recurse=false);
 
-        /**
-         * Do a lookup on the passed name/addr
-         */
-        std::pair< std::string, std::vector<std::string> > get_host(const std::string& s);
-
-        bool is_addr(const std::string& s);
-
-        std::string get_ip_string(long addr);
-        long get_ip_val(const std::string& addr);
-
         bool is_reserved(const std::string& ip);
-
-        std::string pathstr(std::list<std::string> path, 
-                            const std::string& delim="/", 
-                            bool begin_delim = true, 
-                            bool end_delim = false,
-                            bool only_delim = false);
-
-
-        namespace mbox {
-            std::string make_path(const std::string& maildir, std::list<std::string> path);
-
-            void create(const std::string& maildir, std::list<std::string> path);
-            void create(const std::string& path);
-
-            void deleet(const std::string& maildir, std::list<std::string> path);
-            void deleet(const std::string& path);
-
-            void rename(const std::string& maildir, std::list<std::string> src, std::list<std::string> dst);
-            void rename(const std::string& src, const std::string& dst);
-
-            void remove(const std::string& maildir, std::list<std::string> path, std::list<int> which, std::vector<long> divide);
-            void remove(const std::string& path, std::list<int> which, std::vector<long> divide);
-
-            Email get(const std::string& maildir, std::list<std::string> path, int i, std::vector<long> divide, bool oheader=false);
-            Email get(const std::string& path, int i, std::vector<long> divide, bool oheader=false);
-            Email get(std::istream& is, int i, std::vector<long> divide, bool oheader=false);
-
-            void append(const std::string& maildir, std::list<std::string> path, Email e);
-            void append(const std::string& path, Email e);
-        }
 
         /**
          * The host and port of a URL's "?proxy=" parameter.
@@ -198,16 +156,6 @@ namespace jlib {
              * outside without an SMTP server to answer.
              */
             bool has_auth_mechanism(const std::list<std::string>& lines, const std::string& want);
-        }
-
-        // namespace http was here.  Request, Response and request() were
-        // declared and never defined, in any file in the tree; get() was
-        // HTTP/1.0, plaintext-only, and treated any status but 200 as an
-        // error, so it could neither follow a redirect nor read the body of a
-        // 400.  Nothing called it.  jlib/net/http.hh is what replaced it.
-
-        namespace html {
-            std::string render(const std::string& s);
         }
 
     }

@@ -9,7 +9,7 @@ A map. Every type named here is documented at its declaration, and where the two
 - `jlib/net/Pop3.hh`, `net.hh` — POP3 and SMTP
 - `jlib/net/address.hh`, `rfc5322.hh` — addresses
 - `jlib/net/oauth.hh` — OAuth2 and XOAUTH2
-- `jlib/net/MailBox.hh`, `MailFolder.hh`, `Email.hh` — the mailbox abstraction
+- `jlib/net/Email.hh`, `jlib/util/Headers.hh` — one mail, and its headers
 - `docs/abnf.md` — the grammars; `docs/jhttpd.md` — the server
 
 ## Three habits, and you can date the code by which one it uses
@@ -17,7 +17,7 @@ A map. Every type named here is documented at its declaration, and where the two
 ```mermaid
 flowchart TB
     subgraph old["oldest: model an STL container"]
-        mb["MailBox: begin, end, size_type"]
+        mb["Email: begin, end, size_type"]
     end
     subgraph mid["older: everything is a streambuf"]
         ss["socketstream, proxystream, tlsstream"]
@@ -33,7 +33,7 @@ flowchart TB
     hp --> ss
 ```
 
-**A mailbox is a container.** `MailBox` has `begin()`, `end()`, `iterator`, `size_type`, `reference` — the whole STL vocabulary — because a mailbox is a sequence of messages and the library's first habit was to say so in the type system.
+**A mail is a container.** `Email` has `begin()`, `end()`, `iterator`, `size_type`, `reference` — the whole STL vocabulary — because a mail is a sequence of parts, and the library's first habit was to say so in the type system.
 
 **A connection is a stream.** Every protocol client here talks over a `sys::socketstream`, and TLS and a CONNECT proxy are the same thing with a different buffer underneath. That is why an IMAP client works through a proxy without knowing it does.
 
@@ -110,15 +110,11 @@ Gmail has wanted it since 2022 and Outlook.com has required it for personal acco
 
 It carries a scar. The old version did nothing for a line like `.signature` that is not a *lone* dot, which is the case the mechanism exists for: such a line ended the DATA command early and fed the rest of the message to the server as SMTP commands.
 
-## Two generations, said out loud
+## One generation left
 
 The protocol layer is 51–65% comment and carries its reasoning: `http`, `Imap4`, `imap_response`, `address`, `oauth`, `Pop3`, `net`.
 
-The mailbox abstraction is not. `MailBox.hh` is 18%, `Email.hh` 37%, and `MailFolder`, `MBox`, `MFolder`, `Imap4Box` and `Imap4Folder` are from 1999 with the conventions of the time. They work; they are undocumented, which is a different thing and the larger risk. **This document is thinnest exactly there**, and that is a statement about the code rather than about the document.
-
-`net_mbox_crlf_test` is what that risk looks like when it lands. `MFolderBuffer::scan_headers` looked for `"\n\n"` to find where a message's headers stopped -- and an mbox with CRLF line endings has `"\r\n\r\n"` there and no `"\n\n"` anywhere, so the search always failed. The guard that should have caught it was written against an `unsigned int`, which truncates `npos` to `0xFFFFFFFF` and is therefore never equal to the real one, so the guard could not fire. Two bugs, one of them a type, in code nobody had reason to re-read.
-
-The `AS*` files — `ASMailBox`, `ASImapBox`, `ASMBox` — are the asynchronous variants, built on `sys::ASServent`. That is one of the four ways to wait that `sys::reactor` was written to replace, and it is still what the mail stack uses. So there are two async mechanisms in the tree: the reactor and coroutines under HTTP (`docs/async.md`), and a condition variable under mail.
+There was a second generation until 2.0: `MailBox`, `MailFolder`, `MBox` and what was made of them, from 1999, with asynchronous ones on top. They went when nothing used them any more. They named a mail by its number, which moves when another program deletes one, and one mail in a mailbox file could be made to look like two. What `jmail` does it does by UID, in `jlib/apps/mail/account`.
 
 ## What it is not
 
@@ -126,4 +122,3 @@ No SMTP *server*, no IMAP server, no NNTP, no FTP. No mail queue or retry — se
 
 No S/MIME or PGP in this layer; `jlib/crypt` exists and nothing here calls it.
 
-The mailbox abstraction is thinly tested: `net_mbox_crlf_test` and whatever the IMAP and POP3 live tests reach through it.

@@ -225,8 +225,7 @@ token refresh(const client& c, const std::string& refresh_token,
  * with rejected() and the next access() fetches another, whatever the expiry
  * said.  Clocks disagree and tokens get revoked mid-session.
  *
- * Not thread-safe.  Run it on the thread that owns the connection, which is the
- * house pattern -- ASMailBox and ASImapBox do their work on a sys::ASServent.
+ * Not thread-safe.  Run it on the thread that owns the connection.
  */
 class session {
 public:
@@ -406,8 +405,7 @@ token exchange(const client& c,
 /**
  * The whole flow: open a browser, wait, exchange.
  *
- * Blocking, on purpose.  The application runs it on a thread; sys::ASServent is
- * the house pattern and ASMailBox and ASImapBox are the precedent.
+ * Blocking, on purpose.  The application runs it on a thread of its own.
  *
  * It used to say here that it could not be anything else without inventing an
  * event loop jlib does not have.  jlib has one now -- sys::reactor, and the

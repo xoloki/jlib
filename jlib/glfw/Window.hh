@@ -46,8 +46,7 @@ namespace glfw {
  * knowing:
  *
  *  - GLFW hands back the main loop rather than never returning, so run() is a
- *    real loop and iterate() can be driven externally, the way jpoisoned
- *    drives x::Window.  glutMainLoop() could do neither, which is why
+ *    real loop and iterate() can be driven externally, as x::Window's can.  glutMainLoop() could do neither, which is why
  *    glut::Main had to publish process-global static signals and jglfwhyper
  *    had to bind to them instead of to its own object.
  *

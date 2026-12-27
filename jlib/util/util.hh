@@ -34,8 +34,6 @@
 #include <iostream>
 #include <map>
 
-const int BUF_SIZE=1024;
-
 namespace jlib {
     /**
      * Namespace jlib::util is a collection of static std::string utility functions, 
@@ -45,19 +43,6 @@ namespace jlib {
      */
 	namespace util {
 
-        const std::string ALL_WHITE = "\r\n\t ";
-        
-        class util_exception : public std::exception {
-        public:
-            util_exception(const std::string& p_msg = "") {
-                m_msg = "util exception: "+p_msg;
-            }
-            virtual ~util_exception() {}
-            virtual const char* what() const noexcept { return m_msg.c_str(); }
-        protected:
-            std::string m_msg;
-        };
-      
         /**
          * Convert to upper case.
          *
@@ -67,30 +52,21 @@ namespace jlib {
         std::string upper(const std::string& s);
 
         /**
-         * make the first character and every char following a '-' caps
-         */
-        std::string studly_caps(const std::string& s);
-        
-        /**
          * Convert to lower case.
          *
          * @param s std::string to convert
          * @return s with all characters in upper case
          */
         std::string lower(const std::string& s);
-        
-        /**
-         * Tokenize this std::string with the given delimiter.
-         *
-         * @param s std::string to tokenize
-         * @param d delimiter for tokenization
-         * @return vector of strings
-         */
 
+        /**
+         * The pieces of a string between one delimiter and the next.
+         *
+         * @param split_delim whether two delimiters have an empty piece between
+         *        them, and are not taken for one
+         */
         std::vector<std::string> tokenize(const std::string& s, const std::string& d = " ", bool split_delim = true);
 
-        std::list<std::string> tokenize_list(const std::string& s, const std::string& d = "/", bool split_delim = false);
-        
         /**
          * Get a std::string from an int.
          *
@@ -138,22 +114,6 @@ namespace jlib {
         std::string hex_value(unsigned char c, bool upper=false);
         std::string hex_value(const std::string& s, bool upper=false);
         std::string hex_value(const unsigned char* data, std::size_t size, bool upper=false, bool space=false);
-        
-        /**
-         * Remove whitespace from beginning of passed string.
-         *
-         * @param s std::string to chip
-         * @return s without leading whitespace
-         */
-        std::string chip(const std::string& s);
-        
-        /**
-         * Remove whitespace from end of passed string.
-         *
-         * @param s std::string to chop
-         * @return s without trailing whitespace
-         */
-        std::string chop(const std::string& s);
         
         /**
          * Remove whitespace from beginning and end of passed string.
@@ -217,15 +177,6 @@ namespace jlib {
          * @return true if s begins with t, ow false
          */
         bool ibegins(const std::string& s, const std::string& t);
-        
-        /**
-         * Tell if s ends with t.
-         *
-         * @param s haystack
-         * @param t needle
-         * @return true if s ends with t, ow false
-         */
-        bool iends(const std::string& s, const std::string& t);
         
         /**
          * Tell if s equals t, case insensitive.
@@ -401,40 +352,6 @@ namespace jlib {
 
         }
 
-
-        namespace xml {
-            std::string encode(const std::string& s);
-            std::string decode(const std::string& s);
-            std::string recode(const std::string& s, const std::map<std::string,std::string>& codec);
-        }
-       
-        namespace file {
-
-            struct stat getstat(const std::string& path);
-            long size(const std::string& path);
-            long mtime(const std::string& path);
-            
-            /**
-             * slice out from the file at path the regions marked in pts
-             * the even indicies are start points, the odds are end points
-             * if we have an uneven number, slice out from the last point 
-             * to the end
-             *
-             * the idea here is to kget rid of these regions, and keep the rest
-             */
-            void kill(const std::string& path, std::vector<long>& pts);
-
-            /**
-             * slice out from the file at path the regions marked in pts
-             * the even indicies are start points, the odds are end points
-             * if we have an uneven number, slice out from the last point 
-             * to the end
-             *
-             * the idea here is to keep these regions, and get rid of the rest
-             */
-            void keep(const std::string& path, std::vector<long>& pts);
-
-        }
     }
 }
 #endif

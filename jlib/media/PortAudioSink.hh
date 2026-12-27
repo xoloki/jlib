@@ -37,14 +37,11 @@ namespace media {
 /**
  * An AudioSink over PortAudio's callback API.
  *
- * This replaces Dsp, which drove OSS through /dev/dsp -- an interface that no
- * longer exists on modern Linux and never existed on macOS.
- *
  *      write()   ->  a ring buffer
  *      the ring  ->  a callback the device runs when it wants samples
  *
- * It used the blocking interface first, which mapped more directly onto what
- * Dsp did, and was abandoned for a reason worth recording: that interface
+ * It used the blocking interface first, which is simpler to
+ * write, and was abandoned for a reason worth recording: that interface
  * exposes nothing waitable.  Pa_WriteStream blocks until the device has taken
  * everything, Pa_GetStreamWriteAvailable says what could be written without
  * blocking, and there is no way to wait until that becomes true -- no

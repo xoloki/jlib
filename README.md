@@ -21,7 +21,7 @@ Errors are thrown rather than returned, and each class nests its own exception t
 | **sys** | iostream wrappers over OS facilities — sockets, TLS, subprocesses, serial ports, a listener and a server, a job queue, a lock-free ring buffer. And an async half: an I/O reactor over kqueue, epoll or poll, C++20 coroutine tasks and awaitables on top of it, cancellation with deadlines, and a server whose connections are coroutines rather than threads |
 | **util** | an ABNF parser-combinator core with an RFC 5234 front end, and the RFC grammars read through it: 5322, 2045/2047, 3986, 9110/9112. Plus JSON, MIME headers, a Jinja2 subset, an XML parser, and a web page as something to read: HTML in any encoding, as much CSS as says what is shown, and the text of it in lines or as Markdown |
 | **crypt** | OpenPGP through GPGME, and ristretto255 curve/Schnorr/Groth proofs |
-| **net** | an email client stack — Email, MBox, POP3, IMAP4 — with OAuth2, and an HTTP client and server: the client deliberately narrow, the server less so than it was — keep-alive, chunked output, route patterns, HEAD, conditional requests, byte ranges and static files, in a blocking flavour and a suspending one that runs the same handlers |
+| **net** | mail — messages, POP3, IMAP4, SMTP — with OAuth2, and an HTTP client and server: the client deliberately narrow, the server less so than it was — keep-alive, chunked output, route patterns, HEAD, conditional requests, byte ranges and static files, in a blocking flavour and a suspending one that runs the same handlers |
 | **ai** | a quantized transformer that runs GGUF files: llama, qwen2 and gemma2, with Metal compute where there is one |
 | **media** | audio through PortAudio, driven from its callback |
 | **math** | matrices, tensors, polynomials, and N-dimensional objects |
@@ -96,9 +96,8 @@ Optional, each gating its own module:
 | portaudio | `media` |
 | glfw | the GLFW window and its 4-D apps |
 | ncurses | `jalpaca` |
-| ImageMagick++ | `jneural-alpha` |
+| ImageMagick++ | `jneural` |
 | X11, OpenGL, GLU, GLX | the X11 and GLX rendering |
-| CUDA | `--with-cuda` |
 | Metal | the GPU compute backend, on macOS |
 
 configure prints a summary of what it found and what it skipped.
@@ -136,7 +135,6 @@ For a list of options, `../configure --help`. Two worth knowing:
 | option | what it does |
 | --- | --- |
 | `--enable-perf` | build `tools/perf`, the measurement programs. They need a model file and take minutes, so they are never run by `make check`. Read [tools/perf/README.md](tools/perf/README.md) first |
-| `--with-cuda` | build `jlib/cuda` |
 
 Tests are plain `main()` programs registered in `TESTS` — no framework. Exit 77 means SKIP, which is how a test needing a display, an audio device, or a GGUF model file reports a machine without one. See [DOCKER](DOCKER) for building and testing on Linux.
 

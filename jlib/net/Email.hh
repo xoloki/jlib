@@ -51,15 +51,6 @@ namespace jlib {
             };
 
 
-            enum flag_type { answered_flag, deleted_flag, seen_flag };
-            /*
-            typedef unsigned int flag_type;
-
-            static const flag_type answered_flag = 0;
-            static const flag_type deleted_flag = 1;
-            static const unsigned int seen_flag = 2;
-            */
-
             typedef std::vector<Email> rep_type;
 
             typedef rep_type::pointer pointer;
@@ -87,7 +78,7 @@ namespace jlib {
             /**
              * Default constructor.
              */
-            Email();
+            Email() = default;
 
             /**
              * create email from passed data string
@@ -96,9 +87,6 @@ namespace jlib {
             
             void create(const std::string& is);
 
-            /**
-             * Destructor.
-             */
             /**
              * No destructor.
              *
@@ -157,30 +145,6 @@ namespace jlib {
             std::vector<Email>& attach();
             
             /**
-             * Tell is this email is an internal folder data email
-             *
-             * @return true if email is internal data, ow false
-             */ 
-            bool internal() const;
-            
-            /**
-             * Inequality operator, used for sorting
-             *
-             * @param j1 first Email 
-             * @param j2 next Email 
-             * @return true if j1 should come before j2, ow false
-             */ 
-            friend bool operator<(const Email& j1, const Email& j2);
-            
-            /**
-             * Set the field to sort by
-             *
-             * @param field field to sort by
-             *
-             */
-            void sort(const std::string& field);
-            
-            /**
              * Get the headers for this email.
              *
              * @return headers
@@ -203,19 +167,6 @@ namespace jlib {
              */
             void build();
 
-            /**
-             * set the flags to the passed set
-             */
-            std::set<flag_type> get_flags() { return m_flags; }
-
-            void set_flags(std::set<flag_type> flags);
-            void unset_flags(std::set<flag_type> flags);
-
-            void set_flag(flag_type flag);
-            void unset_flag(flag_type flag);
-
-            void clear_flags();
-
             iterator begin() { return m_attach.begin(); }
             const_iterator begin() const { return m_attach.begin(); }
             iterator end() { return m_attach.end(); }
@@ -227,20 +178,9 @@ namespace jlib {
             bool empty() const { return m_attach.empty(); }
             size_type size() const { return m_attach.size(); }
 
-            unsigned int get_data_size() const { return m_data_size; }
-            void set_data_size(unsigned int size) { m_data_size = size; }
-
             std::vector<std::string> get_received() const { return m_received; }
             std::string get_received_ip() const;
 
-            std::string get_primary_text() const;
-            std::string get_primary_text_html() const;
-            std::string get_primary_text_html_render() const;
-
-            std::string get_globbed_text() const;
-            std::string get_globbed_text_html() const;
-            std::string get_globbed_text_html_render() const;
-            
             std::string get_name() const;
             std::string get_filename() const;
 
@@ -248,35 +188,17 @@ namespace jlib {
 
             void parse_received();
 
-            bool is_loaded() const;
-            void set_loaded(bool b);
-
-            void set_indx(int indx);
-            int get_indx() const;
-
-            reference grep(const std::string& s, bool recursive = true);
-
         protected:
-            std::string get_text(bool html, bool render, bool globbed, bool recurse) const;
-            bool check(const std::string& buf);
             void create(const std::string& is, unsigned int depth);
             
-            std::string m_sort;
             std::string m_raw;
             
-            std::vector<std::string> m_bounds;
             std::vector<Email> m_attach;
 
             jlib::util::Headers m_headers;
             std::string m_data;
-            std::set<flag_type> m_flags;
-
-            unsigned int m_data_size;
 
             std::vector<std::string> m_received;
-            bool m_is_loaded;
-
-            int m_indx;
         };
         
     }

@@ -59,11 +59,11 @@ METAL_CPPFLAGS =
 METAL_LA       =
 endif
 
-# jneural-alpha is built only where ImageMagick++ is, so the test that drives
+# jneural is built only where ImageMagick++ is, so the test that drives
 # it is gated the same way.  app_jchat_test needs no such guard because jchat
 # is unconditional.
 if HAVE_MAGICK
-APP_TESTS = app_jneural_alpha_test
+APP_TESTS = app_jneural_test
 endif
 
 # sys_pty_test is both halves of itself: run with --child it is the curses
@@ -99,7 +99,6 @@ TESTS = \
 	net_email_received_test \
 	net_email_multipart_test \
 	net_email_depth_test \
-	net_mbox_crlf_test \
 	net_protocol_test \
 	net_imap_test \
 	net_imap_async_test \
@@ -135,7 +134,6 @@ TESTS = \
 	net_same_address_test \
  \
 	sys_sync_test \
-	sys_asservent_test \
 	sys_servent_test \
 	sys_run_test \
 	sys_stream_test \
@@ -151,8 +149,6 @@ TESTS = \
 	sys_task_test \
  \
 	util_test \
-	util_file_test \
-	util_regex_test \
 	util_codec_test \
 	util_url_test \
 	util_date_test \
@@ -353,8 +349,6 @@ net_imap_sasl_test_LDADD        = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LI
 net_protocol_test_SOURCES       = net_protocol_test.cc
 net_protocol_test_LDADD         = $(JNET_LA) $(JUTIL_LA)
 
-net_mbox_crlf_test_SOURCES      = net_mbox_crlf_test.cc
-net_mbox_crlf_test_LDADD        = $(JNET_LA)
 
 net_same_address_test_SOURCES   = net_same_address_test.cc
 net_same_address_test_LDADD     = $(JNET_LA)
@@ -379,8 +373,6 @@ sys_stream_test_LDADD           = $(JSYS_LA)
 sys_sync_test_SOURCES = sys_sync_test.cc
 sys_sync_test_LDADD   = $(JSYS_LA)
 
-sys_asservent_test_SOURCES = sys_asservent_test.cc
-sys_asservent_test_LDADD   = $(JSYS_LA)
 
 sys_servent_test_SOURCES = sys_servent_test.cc
 sys_servent_test_LDADD   = $(JSYS_LA)
@@ -425,8 +417,6 @@ util_http_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 util_test_SOURCES = util_test.cc
 util_test_LDADD   = $(JUTIL_LA)
 
-util_file_test_SOURCES = util_file_test.cc
-util_file_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 
 util_rfc2047_test_SOURCES       = util_rfc2047_test.cc
 util_rfc2047_test_LDADD         = $(JUTIL_LA)
@@ -437,8 +427,6 @@ util_date_test_LDADD            = $(JUTIL_LA)
 util_url_test_SOURCES           = util_url_test.cc
 util_url_test_LDADD             = $(JUTIL_LA)
 
-util_regex_test_SOURCES = util_regex_test.cc
-util_regex_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 
 util_codec_test_SOURCES         = util_codec_test.cc
 util_codec_test_LDADD           = $(JUTIL_LA)
@@ -527,8 +515,8 @@ math_dump_test_LDADD   = $(JUTIL_LA)
 ai_neural_test_SOURCES = ai_neural_test.cc
 ai_neural_test_LDADD   = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
-app_jneural_alpha_test_SOURCES = app_jneural_alpha_test.cc
-app_jneural_alpha_test_LDADD   = $(JSYS_LA)
+app_jneural_test_SOURCES = app_jneural_test.cc
+app_jneural_test_LDADD   = $(JSYS_LA)
 
 math_object_test_SOURCES = math_object_test.cc
 math_object_test_LDADD   = $(JUTIL_LA)

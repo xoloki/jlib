@@ -20,7 +20,7 @@
 // A CSV that is not as wide as the network.
 //
 // This drives the program rather than a library, the way app_jchat_test does,
-// because the check it covers is in the app: jneural-alpha's MNIST loader
+// because the check it covers is in the app: jneural's MNIST loader
 // takes the input width from the file and its training loop took it from -r
 // and -c, whose defaults belong to the image mode.  Nothing compared them, so
 // an MNIST row was read 10016 doubles past its end, once per sample (#243).
@@ -60,14 +60,14 @@ static bool exists(const std::string& p) {
  * The app itself, beside this test in the build tree.
  *
  * The same three candidates app_jchat_test uses, and not $PATH for the same
- * reason: an installed jneural-alpha from an older build would be tested
+ * reason: an installed jneural from an older build would be tested
  * instead of the one just compiled, and it would pass.
  */
 static std::string find_jneural_alpha() {
     const char* names[] = {
-        "../jlib/apps/jneural-alpha",
-        "./jlib/apps/jneural-alpha",
-        "../../build/jlib/apps/jneural-alpha"
+        "../jlib/apps/jneural",
+        "./jlib/apps/jneural",
+        "../../build/jlib/apps/jneural"
     };
 
     for(const char* n : names)
@@ -109,7 +109,7 @@ int main() {
     const std::string alpha = find_jneural_alpha();
 
     if(alpha.empty()) {
-        std::cerr << "no jneural-alpha built here, so nothing to drive\n";
+        std::cerr << "no jneural built here, so nothing to drive\n";
 
         return 77;
     }

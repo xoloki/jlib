@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
     }
 
     // **What a pipe gives instead**, which is the justification for the whole
-    // file. `sys::pstream` would drive the same child this way, so this is
+    // file. `popen` would drive the same child this way, so this is
     // not a straw man: it is what the harness exists to replace.
     {
         std::string got;

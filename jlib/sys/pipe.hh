@@ -102,8 +102,8 @@ namespace jlib {
         private:
             // An array of two, not a new int[2].  Nothing was ever gained by
             // the allocation and the destructor deleted it without closing
-            // either descriptor -- so every Servent and every ASServent, both
-            // of which hold one for their lifetime, leaked two.
+            // either descriptor -- so every Servent, which holds one for
+            // its lifetime, leaked two.
             int m_pipe[2] = { -1, -1 };
             bool m_block_read;
             bool m_block_write;

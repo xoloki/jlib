@@ -19,7 +19,6 @@
  */
 
 #include <jlib/sys/sys.hh>
-#include <jlib/sys/pstream.hh>
 
 #include <cstdio>
 #include <cstdlib>
@@ -194,10 +193,8 @@ static void it_remembers_the_conversation(const std::string& jchat,
 {
     std::cout << "\nit remembers the conversation:\n";
 
-    // Through a file rather than down a pipe: sys::pstream is popen, so it
-    // runs one direction at a time and has no way to say "that is all the
-    // input" -- and without an end of input the conversation loop never
-    // returns.  A redirect gives the child a stdin that ends.
+    // Through a file: without an end of input the conversation loop never
+    // returns, and a redirect gives the child a stdin that ends.
     const std::string in = "jchat-turns.txt";
 
     {
@@ -207,18 +204,8 @@ static void it_remembers_the_conversation(const std::string& jchat,
           << "And Italy?\n";
     }
 
-    // The shell is involved here, which library code would avoid -- sys::run
-    // exists for exactly that reason.  In a test, with strings this file
-    // wrote, a redirect is worth more than the principle.
-    jlib::sys::pstream p(jchat + " --temp 0 --tokens 40 " + model +
-                         " < " + in + " 2>&1", std::ios::in);
-
-    std::string all;
-    std::string line;
-
-    while(std::getline(p, line)) all += line + "\n";
-
-    p.close();
+    std::string all, err;
+    jlib::sys::run({ "/bin/sh", "-c", "exec \"$0\" --temp 0 --tokens 40 \"$1\" < \"$2\" 2>&1", jchat, model, in }, all, err);
 
     std::remove(in.c_str());
 

@@ -243,8 +243,7 @@ static void much() {
         ok(std::string(t.first) + " are read", s < 10, std::to_string(s) + " s");
     }
 
-    ok("a name of dashes, and no delimiter, come to an end", jlib::util::studly_caps("a--b-") == "A--B-" && jlib::util::tokenize("a b", "").size() == 1 && jlib::util::tokenize_list("a b", "").size() == 1,
-       jlib::util::studly_caps("a--b-"));
+    ok("no delimiter comes to an end", jlib::util::tokenize("a b", "").size() == 1);
 }
 
 int main() {

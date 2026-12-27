@@ -115,12 +115,12 @@ activation activation_from_name(const std::string& s);
  *
  * ## Why this exists
  *
- * `jlib/cuda/neural.hh` is a 399-line copy of the network with the multiplies
- * routed through cuBLAS.  It carries three bugs that have since been fixed in
- * the original -- fan-out initialisation, backpropagation through
- * already-updated weights, and a gradient that is not a mean -- and nobody
- * noticed, because it does not build without CUDA (#138).  A second fork for
- * Metal would have made a third copy and a second wrong one.
+ * There was a copy of the network with its multiplies routed through cuBLAS,
+ * `jlib/cuda/neural.hh`, and it kept three bugs that had been fixed in the
+ * original -- fan-out initialisation, backpropagation through already-updated
+ * weights, and a gradient that is not a mean.  Nobody noticed, because it did
+ * not build without CUDA (#138).  A second fork for Metal would have made a
+ * third copy and a second wrong one.
  *
  * So the training step exists once and the *device* is the parameter.  A
  * backend supplies opaque tensors and the eight operations a step performs;

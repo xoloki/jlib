@@ -32,26 +32,9 @@
 #include <sys/stat.h>
 
 const std::string WHITESPACE = "\n\r\f\t ";
-const int SZ = 64;
 
 namespace jlib {
 	namespace util {
-
-        std::string studly_caps(const std::string& s) {
-            std::string ret = lower(s);
-            if(s.length() > 0) {
-                ret[0] = toupper(ret[0]);
-
-                std::string::size_type i=0, j;
-
-                while( (j=ret.find("-",i)) != ret.npos && j+1 < ret.length()) {
-                    ret[j+1] = toupper(ret[j+1]);
-                    i = j+1;
-                }
-            }
-            return ret;
-        }
-
 
         std::vector<std::string> tokenize(const std::string& s, const std::string& d, bool split_delim) {
             // Nothing is between every two characters, and there was no end to
@@ -80,32 +63,6 @@ namespace jlib {
             return ret;
         }
 
-        std::list<std::string> tokenize_list(const std::string& s, const std::string& d, bool split_delim) {
-            // Nothing is between every two characters, and there was no end to
-            // looking for it.  IMAP says NIL for a delimiter where folders have
-            // none in them.
-            if(d.empty()) return { s };
-
-            std::list<std::string> ret;
-            
-            std::string::size_type i=0, j;
-            if(!split_delim) {
-                while(s.find(d,i) == i) i += d.length();
-            }
-            while( (j=s.find(d,i)) != s.npos ) {
-                ret.push_back(s.substr(i, j-i));
-                i=j+d.length();
-                if(!split_delim) {
-                    while(s.find(d,i) == i) i += d.length();
-                }
-            }
-            
-            if(split_delim || s.substr(i) != "")
-                ret.push_back(s.substr(i));
-
-            return ret;
-        }
-
         std::string slice(const std::string& s, const std::string& d1, const std::string& d2) {
             std::string::size_type i, j;
             
@@ -116,29 +73,12 @@ namespace jlib {
                 return s;
             }
         }
-        
-        std::string chip(const std::string& s) {
-            std::string::size_type i = s.find_first_not_of(WHITESPACE);
-            if(i != s.npos) {
-                return s.substr(i);
-            }
-            else {
-                return "";
-            }
-        }
-        
-        std::string chop(const std::string& s) {
-            std::string::size_type i = s.find_last_not_of(WHITESPACE);
-            if(i != s.npos) {
-                return s.substr(0,i+1);
-            }
-            else {
-                return "";
-            }
-        }
+
         
         std::string trim(const std::string& s) {
-            return chip(chop(s));
+            const std::string::size_type i = s.find_first_not_of(WHITESPACE);
+
+            return i == s.npos ? "" : s.substr(i, s.find_last_not_of(WHITESPACE) + 1 - i);
         }
         
         std::string upper(const std::string& s) {
@@ -269,10 +209,7 @@ namespace jlib {
         bool ibegins(const std::string& s, const std::string& t) {
             return (s.size() >= t.size() && upper(s).find(upper(t)) == 0);
         }
-        
-        bool iends(const std::string& s, const std::string& t) {
-            return ( s.size() >= t.size() && upper(s).rfind(upper(t)) == (s.size()-t.size()) );
-        }
+
         
         bool iequals(const std::string& s, const std::string& t) {
             return ( upper(s) == upper(t) );
@@ -679,235 +616,6 @@ namespace jlib {
 
         }
 
-        namespace xml {
-
-            std::string encode(const std::string& s) {
-                //static jlib::sys::sync< std::map< std::string, std::string> > encmap;
-                static jlib::sys::sync< std::map< std::string, std::string> > encmap;
-
-                encmap.lock();
-                std::map< std::string, std::string >& encref = encmap.ref();
-                if(encref.size() == 0) {
-                    encref["&"] = "&amp;";
-                    encref["<"] = "&lt;";
-                    encref[">"] = "&gt;";
-                }
-                encmap.unlock();
-                
-                return recode(s,encref);
-            }
-
-            std::string decode(const std::string& s) {
-                static jlib::sys::sync< std::map< std::string, std::string> > decmap;
-
-                decmap.lock();
-                std::map< std::string, std::string >& decref = decmap.ref();
-                if(decref.size() == 0) {
-                    decref["&amp;"] = "&";
-                    decref["&lt;"] = "<";
-                    decref["&gt;"] = ">";
-                }
-                decmap.unlock();
-                
-                return recode(s,decref);
-            }
-
-            std::string recode(const std::string& s, const std::map<std::string,std::string>& codec) {
-                std::string ret = s;
-                /*
-                if(ret.length() > 1) {
-                    if( (ret[0] == '"' && ret[ret.length()-1] == '"') ||
-                        (ret[0] == '\'' && ret[ret.length()-1] == '\'') ) {
-                        ret = ret.substr(1,ret.length()-2);
-                    }
-                }
-                */
-
-                std::map<std::string,std::string>::const_iterator j = codec.begin();
-                std::string::size_type i;
-
-                while(j != codec.end()) {
-                    // Resume after what was just written, not from the start.
-                    //
-                    // This searched from position 0 every time, so encoding
-                    // anything containing "&" never terminated: "&" became
-                    // "&amp;", whose own "&" was then found at the same
-                    // position and replaced again, and again, until the
-                    // process ran out of memory.  xml::encode() was therefore
-                    // unusable on any text with an ampersand in it -- which is
-                    // to say, on exactly the text it exists for.
-                    std::string::size_type at = 0;
-
-                    while( (i=ret.find(j->first, at)) != std::string::npos ) {
-                        ret.replace(i,j->first.length(),j->second);
-                        at = i + j->second.length();
-                    }
-
-                    j++;
-                }
-                
-                return ret;
-                
-            }
-
-        }
-        
-        namespace file {
-
-            struct stat getstat(const std::string& path) {
-                struct stat mystat;
-                if(::stat(path.c_str(), &mystat) == -1)
-                    throw util_exception("error running stat(2) on "+path);
-                return mystat;
-            }
-
-            long size(const std::string& path) {
-                return getstat(path).st_size;
-            }
-            
-            long mtime(const std::string& path) {
-                return getstat(path).st_mtime;
-            }
-            
-            /**
-             * Replace the contents of path with the contents of from.
-             *
-             * This was `system("cat " + from + " > " + path)`, and the ignored
-             * return value gcc warns about was the least of what was wrong
-             * with it.  The paths went to /bin/sh unquoted, so a mail folder
-             * whose path contains a space -- ordinary on macOS -- redirected to
-             * the first word, wrote the rebuilt mbox somewhere else and left
-             * the real one untouched; the folder name reaching the net.cc
-             * caller comes from a server or the user, so a `;` or a backtick in
-             * one ran as a command; and with nothing looking at the result, a
-             * failure to write the very file these functions exist to rewrite
-             * was silent, so a deleted message stayed deleted only in memory.
-             *
-             * No shell is involved now and every failure throws.
-             */
-            static void replace_contents(const std::string& path,
-                                         const std::string& from) {
-                std::ifstream in(from.c_str(), std::ios::binary);
-
-                if(!in)
-                    throw util_exception("could not read "+from);
-
-                std::ofstream out(path.c_str(),
-                                  std::ios::binary | std::ios::trunc);
-
-                if(!out)
-                    throw util_exception("could not open "+path+" for writing");
-
-                // Deliberately not `out << in.rdbuf()`, which sets failbit when
-                // it inserts no characters -- and an empty result is legitimate
-                // here, since every region of a file can be killed.
-                char buf[65536];
-
-                while(in.read(buf, sizeof buf) || in.gcount() > 0) {
-                    out.write(buf, in.gcount());
-
-                    if(!out)
-                        throw util_exception("short write to "+path);
-                }
-
-                if(!in.eof())
-                    throw util_exception("error reading "+from);
-
-                // Closed here rather than by the destructor, because a write
-                // can fail at the flush and that is the last chance to say so.
-                out.close();
-
-                if(!out)
-                    throw util_exception("error closing "+path);
-            }
-
-            void kill(const std::string& path, std::vector<long>& pts) {
-                if(pts.size() == 0) return;
-                std::sort(pts.begin(), pts.end());
-                
-                jlib::sys::tfstream tfs;
-                std::ifstream pstream(path.c_str());
-                
-                std::vector<long>::iterator i = pts.begin();
-                long start = 0;
-                long stop = 0;
-                bool bunny = true;
-                while(bunny) {
-                    if(i == pts.end()) {
-                        stop = size(path);
-                        bunny = false;
-                    }
-                    else {
-                        stop = *i;
-                    }
-
-                    long sz = stop-start;
-                    if(sz < 0) 
-                        throw util_exception("trying to allocate a negative length Blob at jlib::util::file::kill");
-                    //cout << "keeping from "<<start<<" to "<<stop<<", with a size of "<<sz<<std::endl;
-                    std::string buffer;
-
-                    pstream.seekg(start, std::ios_base::beg);
-                    jlib::sys::getstring(pstream,buffer,sz);
-
-                    tfs << buffer;
-                    if(i != pts.end()) {
-                        i++;
-                        if(i != pts.end()) {
-                            start = *i;
-                            i++;
-                        }
-                        else {
-                            bunny = false;
-                        }
-                    }
-                    else {
-                        bunny = false;
-                    }
-                }
-                
-                pstream.close();
-                tfs.close();
-                replace_contents(path, tfs.get_path());
-            }
-
-            void keep(const std::string& path, std::vector<long>& pts) {
-                if(pts.size() == 0) return;
-                std::sort(pts.begin(), pts.end());
-                
-                jlib::sys::tfstream tfs;
-                std::ifstream pstream(path.c_str());
-                
-                std::vector<long>::iterator i = pts.begin();
-                while(i != pts.end()) {
-                    long start = *i;
-                    long stop;
-                    
-                    if((i+1) == pts.end()) {
-                        stop = size(path);
-                        i++;
-                    }
-                    else {
-                        stop = *(i+1);
-                        i+=2;
-                    }
-                    
-                    long sz = stop-start;
-                    std::string buffer;
-
-                    pstream.seekg(start, std::ios_base::beg);
-                    jlib::sys::getstring(pstream,buffer,sz);
-
-                    tfs << buffer;
-                }
-                
-                pstream.close();
-                tfs.close();
-                replace_contents(path, tfs.get_path());
-            }
-
-        }
-        
     }    
 }
 

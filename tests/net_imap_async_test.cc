@@ -221,7 +221,7 @@ int main() {
 
     // What a green run does not establish.
     //
-    // That anything awaits it.  Imap4 and ASImapBox both still call the
+    // That anything awaits it.  Imap4 still calls the
     // blocking imap::read, and both remain.
     //
     // That a real server sends any of these.  Every input here was written by

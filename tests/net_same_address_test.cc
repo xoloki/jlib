@@ -18,7 +18,7 @@
  *
  */
 
-// same_address and is_addr: two predicates that used to say yes too readily.
+// same_address: a predicate that used to say yes too readily.
 //
 // same_address extracted both addresses, uppercased, and compared.
 // extract_address returns "" for anything with no @ in it, so two unparseable
@@ -26,10 +26,6 @@
 // "Bob Smith") was true.  A function whose whole job is "is this the same
 // person" answered yes for two different people whenever it could not read
 // either one of them.
-//
-// is_addr looped over the string returning false for anything that was not a
-// digit or a dot -- so it could only ever reject, never accept by mistake, and
-// "" and "...." were both addresses.
 
 #include <jlib/net/net.hh>
 
@@ -72,32 +68,10 @@ static void an_address_it_cannot_read_matches_nothing() {
        jlib::net::same_address("JOEY@DBZERO.COM", "joey@dbzero.com"));
 }
 
-static void only_a_dotted_quad_is_an_address() {
-    std::cout << "\nis_addr:\n";
-
-    // The regression: neither of these has any digits in it at all.
-    ok("an empty string is not an address", !jlib::net::is_addr(""));
-    ok("nor is a row of dots",              !jlib::net::is_addr("...."));
-
-    ok("a dotted quad is",                   jlib::net::is_addr("192.168.0.1"));
-    ok("and the edges of one",               jlib::net::is_addr("0.0.0.0"));
-    ok("and the other edge",                 jlib::net::is_addr("255.255.255.255"));
-
-    ok("three octets is not enough",        !jlib::net::is_addr("1.2.3"));
-    ok("five is too many",                  !jlib::net::is_addr("1.2.3.4.5"));
-    ok("an octet over 255 is not one",      !jlib::net::is_addr("1.2.3.256"));
-    ok("nor is a four digit octet",         !jlib::net::is_addr("1.2.3.0001"));
-    ok("a trailing dot is not an address",  !jlib::net::is_addr("1.2.3.4."));
-    ok("nor a leading one",                 !jlib::net::is_addr(".1.2.3.4"));
-    ok("a hostname is not an address",      !jlib::net::is_addr("dbzero.com"));
-    ok("nor is a hostname of digits",       !jlib::net::is_addr("1.2.3.four"));
-}
-
 int main() {
     std::cout << std::unitbuf;
 
     an_address_it_cannot_read_matches_nothing();
-    only_a_dotted_quad_is_an_address();
 
     // What this does not establish.
     //
@@ -108,9 +82,5 @@ int main() {
     // is due to become a policy flag when the RFC 5322 parser lands.  Nothing
     // here tests the quoted local part ("Joe"@x.com vs "joe"@x.com), which is
     // the case where 5321 is unambiguous and folding is simply wrong.
-    //
-    // is_addr only knows IPv4.  is_addr("::1") is false, and get_host will
-    // therefore not attempt a reverse lookup on an IPv6 literal.  That is
-    // unchanged behaviour, not something this fix addresses.
     return failures ? 1 : 0;
 }

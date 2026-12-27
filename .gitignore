@@ -45,7 +45,7 @@ m4/lt~obsolete.m4
 *.libs
 
 # MNIST, for measuring what #131 changes.  Fetched rather than vendored:
-# mnist_train.csv is 110MB, and jneural-alpha takes its path on the command
+# mnist_train.csv is 110MB, and jneural takes its path on the command
 # line, so there is no reason for it to be in the tree.
 #
 #   curl -O https://pjreddie.com/media/files/mnist_train.csv

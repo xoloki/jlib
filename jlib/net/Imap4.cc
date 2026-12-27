@@ -42,7 +42,6 @@ const int SSL_PORT = 993;
 // in config files that predate the other.
 const std::string SSL_PROTOCOLS[] = { "imaps", "simap" };
 const std::string OK = "* OK";
-const std::string INTERNAL = "Subject: DON'T DELETE THIS MESSAGE -- FOLDER INTERNAL DATA";
 const int TAG_WIDTH = 5;
 const std::string ENDL = "\r\n";
 
@@ -189,94 +188,6 @@ namespace jlib {
             return false;
         }
 
-        Email Imap4::get(sys::socketstream& sock, 
-                         int which, 
-                         bool only_headers)
-        {
-            // A hundred and forty lines used to live here.  They tokenized the
-            // response on whitespace, looked for "(FLAGS" and then for
-            // "RFC822.SIZE" -- and, failing that, for "(RFC822.SIZE", because
-            // whether the parenthesis was attached depended on where the
-            // attribute happened to fall.  A FETCH response is not a
-            // whitespace-separated list of tokens, and every one of those
-            // guesses was a way of pretending it is.
-            const std::string s = util::string_value(which + 1);
-            const std::string what = only_headers ? "RFC822.HEADER" : "RFC822";
-
-            tag(1);
-
-            const std::string req = tag() + " FETCH " + s + ":" + s
-                                  + " (FLAGS RFC822.SIZE " + what + ")";
-
-            if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << req << std::endl;
-
-            sock << req << ENDL << std::flush;
-
-            Email ret;
-            std::set<Email::flag_type> flags;
-            std::vector<std::string> flagv;
-            bool got = false;
-
-            for(;;) {
-                const std::string raw = imap::read(sock);
-
-                if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << raw;
-
-                const imap::response r = imap::response::parse(raw);
-
-                if(r.type() == imap::response::kind::tagged) {
-                    if(!r.ok()) throw exception(r.text());
-
-                    break;
-                }
-
-                if(r.name() != "FETCH") continue;
-
-                const std::map<std::string,std::string>& att = r.attributes();
-                std::map<std::string,std::string>::const_iterator a;
-
-                if((a = att.find("RFC822.SIZE")) != att.end()) {
-                    ret.set_data_size(util::int_value(a->second));
-                }
-
-                if((a = att.find(what)) != att.end()) {
-                    got = true;
-
-                    // Email::create throws on a message it cannot make sense
-                    // of, and a mailbox with one bad message in it should
-                    // still open.
-                    try {
-                        ret.create(a->second);
-                    }
-                    catch(std::exception& e) {
-                        if(getenv("JLIB_NET_IMAP4_DEBUG")) {
-                            std::cout << "could not read message " << s << ": "
-                                      << e.what() << std::endl;
-                        }
-                    }
-                }
-
-                flagv = r.flags();
-            }
-
-            if(!got) {
-                throw exception("no " + what + " in the response to " + req);
-            }
-
-            for(const std::string& f : flagv) {
-                if(f == "\\Seen")          flags.insert(Email::seen_flag);
-                else if(f == "\\Answered") flags.insert(Email::answered_flag);
-                else if(f == "\\Deleted")  flags.insert(Email::deleted_flag);
-            }
-
-            // Fetching the body marks it read, whatever the server said.
-            if(!only_headers) flags.insert(Email::seen_flag);
-
-            ret.set_flags(flags);
-
-            return ret;
-        }
-
         std::string Imap4::fetch_attribute(sys::socketstream& sock,
                                            unsigned int which,
                                            const std::string& items,
@@ -329,62 +240,6 @@ namespace jlib {
             return ret;
         }
 
-        std::string Imap4::retrieve_headers(unsigned int which, 
-                                       const std::string& mailbox,
-                                       unsigned int& size)
-        {
-            sys::socketstream* sock;
-            sock = connect();
-            login(*sock);
-            examine(*sock,mailbox);
-
-            std::string ret = retrieve_headers(*sock,which,mailbox,size);
-
-            logout(*sock);
-            disconnect(*sock);
-            delete sock;
-
-            return ret;
-        }
-        std::string Imap4::retrieve_headers(sys::socketstream& sock, 
-                                       unsigned int which, 
-                                       const std::string& mailbox,
-                                       unsigned int& size) {
-            return fetch_attribute(sock, which, "FLAGS RFC822.SIZE RFC822.HEADER",
-                                   "RFC822.HEADER", size);
-        }
-
-        std::string Imap4::retrieve(int which, const std::string& mailbox) {
-            sys::socketstream* sock;
-            sock = connect();
-            login(*sock);
-            select(*sock,mailbox);
-
-            std::string ret = retrieve(*sock,which,mailbox);
-
-            logout(*sock);
-            disconnect(*sock);
-            delete sock;
-
-            return ret;
-        }
-
-        std::string Imap4::retrieve(sys::socketstream& sock, int which, const std::string& mailbox) 
-        {
-            unsigned int size = 0;
-            const std::string ret =
-                fetch_attribute(sock, static_cast<unsigned int>(which),
-                                "FLAGS RFC822", "RFC822", size);
-
-            // Fetching the body marks it read; say so explicitly rather than
-            // relying on the server having done it.
-            const std::pair<unsigned int, unsigned int> p(which + 1, which + 1);
-            const std::vector<std::string> f { "\\Seen" };
-
-            store(sock, p, "+FLAGS.SILENT", f);
-
-            return ret;
-        }
         
         void Imap4::upgrade(sys::socketstream& sock) {
             // RFC 2595 3 and RFC 3501 6.2.1.
@@ -519,37 +374,8 @@ namespace jlib {
             sock.close();
             m_state = UnConnected;
         }
-        
-        void Imap4::remove(int which, const std::string& mailbox) {
-            sys::socketstream* sock;
-            sock = connect();
-            login(*sock);
-            select(*sock,mailbox);
 
-            std::pair<unsigned int, unsigned int> p(which+1,which+1);
-            std::vector<std::string> f; f.push_back("\\Deleted");
-            store(*sock,p,"+FLAGS.SILENT",f);
-
-            logout(*sock);
-            disconnect(*sock);
-            delete sock;
-        }
         
-        /*
-        bool Imap4::internal(const std::string& data) {
-            return util::contains(data, INTERNAL);
-        }
-        */
-        
-        bool Imap4::unseen(sys::socketstream& sock, int i) {
-            std::string s = util::string_value(i);
-            std::vector<std::string> buf = handshake(sock,"FETCH "+s+":"+s+" (FLAGS FLAGS)");
-            for(unsigned int i=0;i<buf.size();i++) {
-                if(util::contains(buf[i], "\\Seen"))
-                    return false;
-            }
-            return true;
-        }
 
         std::vector<std::string> Imap4::handshake(sys::socketstream& sock, const std::string& data) {
             std::string buf;

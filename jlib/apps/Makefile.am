@@ -18,11 +18,7 @@ curve_programs = jcurve
 endif
 
 if HAVE_MAGICK
-neural_programs = jneural-zero jneural-alpha jneural-search
-endif
-
-if HAVE_CUDA
-cuda_programs = jcublas
+neural_programs = jneural
 endif
 
 if HAVE_PORTAUDIO
@@ -34,7 +30,7 @@ endif
 endif
 
 if HAVE_X
-x_programs = jpoisoned jhyper
+x_programs = jhyper
 if HAVE_JOYSTICK
 xjoy_programs = jjoy2xev
 endif
@@ -52,11 +48,10 @@ if HAVE_GLFW
 glfw_programs = jglfwhyper jgltorus jhardhyper
 endif
 
-bin_PROGRAMS = jmail jcrypt jm3u jchat jserve jcode jhttpd jynx \
+bin_PROGRAMS = jmail jcrypt jchat jserve jcode jhttpd jynx \
 	$(alpaca_programs) \
 	$(curve_programs) \
 	$(neural_programs) \
-	$(cuda_programs) \
 	$(media_programs) \
 	$(x_programs) \
 	$(xjoy_programs) \
@@ -89,7 +84,6 @@ JGL_LA     = $(top_builddir)/jlib/gl/libjgl.la
 JGLU_LA    = $(top_builddir)/jlib/glu/libjglu.la
 JGLX_LA    = $(top_builddir)/jlib/glx/libjglx.la
 JMEDIA_LA  = $(top_builddir)/jlib/media/libjmedia.la
-JCUDA_LA   = $(top_builddir)/jlib/cuda/libjcuda.la
 
 # What jmail and jicama are made of is in mail/, as jynx is in browser/.
 jmail_SOURCES = jmail.cc mail/account.cc mail/message.cc
@@ -97,9 +91,6 @@ jmail_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 
 jcrypt_SOURCES = jcrypt.cc
 jcrypt_LDADD   = $(JCRYPT_LA) $(JSYS_LA)
-
-jm3u_SOURCES = jm3u.cc
-jm3u_LDADD   = $(JSYS_LA) $(JUTIL_LA)
 
 # What juanaco and jcode are made of is in harness/, and each program keeps one
 # file here (#513).  That directory cannot be called after either of them: with
@@ -155,11 +146,7 @@ jserve_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
 jcurve_SOURCES = jcurve.cc
 jcurve_LDADD   = $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(SODIUM_LIBS)
 
-jneural_zero_SOURCES   = jneural-zero.cc
-jneural_zero_CPPFLAGS  = $(AM_CPPFLAGS) $(MAGICK_CFLAGS)
-jneural_zero_LDADD     = $(JUTIL_LA) $(JSYS_LA) $(MAGICK_LIBS)
-
-# jneural-alpha can multiply on the GPU where there is one.  Guarded both ways:
+# jneural can multiply on the GPU where there is one.  Guarded both ways:
 # -DHAVE_METAL for the #ifdef in the source, and the library only where it was
 # built.  jlib/ai itself stays free of this -- it takes the multiply as an
 # argument, so the dependency lives here in the app and not in the library.
@@ -171,17 +158,9 @@ METAL_CPPFLAGS =
 METAL_LA       =
 endif
 
-jneural_alpha_SOURCES  = jneural-alpha.cc
-jneural_alpha_CPPFLAGS = $(AM_CPPFLAGS) $(MAGICK_CFLAGS) $(METAL_CPPFLAGS)
-jneural_alpha_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(MAGICK_LIBS) $(METAL_LA)
-
-jneural_search_SOURCES  = jneural-search.cc
-jneural_search_CPPFLAGS = $(AM_CPPFLAGS) $(MAGICK_CFLAGS)
-jneural_search_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(MAGICK_LIBS)
-
-jcublas_SOURCES  = jcublas.cc
-jcublas_CPPFLAGS = $(AM_CPPFLAGS) $(CUDA_CFLAGS) $(MAGICK_CFLAGS)
-jcublas_LDADD    = $(JUTIL_LA) $(JSYS_LA) $(JCUDA_LA) $(CUDA_LIBS) $(MAGICK_LIBS)
+jneural_SOURCES  = jneural.cc
+jneural_CPPFLAGS = $(AM_CPPFLAGS) $(MAGICK_CFLAGS) $(METAL_CPPFLAGS)
+jneural_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(MAGICK_LIBS) $(METAL_LA)
 
 jnote_SOURCES = jnote.cc
 jnote_LDADD   = $(JMEDIA_LA) $(JSYS_LA)
@@ -193,9 +172,6 @@ jhypermusic_SOURCES  = jhypermusic.cc
 jhypermusic_CPPFLAGS = $(AM_CPPFLAGS) $(GLFW_CFLAGS)
 jhypermusic_LDADD    = $(JGLFW_LA) $(JGLU_LA) $(JGL_LA) $(JMEDIA_LA) \
                        $(JUTIL_LA) $(JSYS_LA) $(GLFW_LIBS) $(GLU_LIBS) $(GL_LIBS)
-
-jpoisoned_SOURCES = jpoisoned.cc
-jpoisoned_LDADD   = $(JX_LA) $(JSYS_LA) $(JUTIL_LA)
 
 jhyper_SOURCES = jhyper.cc
 jhyper_LDADD   = $(JX_LA) $(JUTIL_LA)

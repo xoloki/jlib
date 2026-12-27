@@ -19,8 +19,8 @@
 
 // One sequence of operations, every backend, every element type.
 //
-// This is the test the abstraction exists for.  jlib/cuda/neural.hh is a fork
-// of the network that silently missed three fixes because nothing compared it
+// This is the test the abstraction exists for.  jlib/cuda/neural.hh was a
+// fork of the network that silently missed three fixes because nothing compared it
 // against the original (#138); the point of ai::backend is that there is one
 // algorithm and the device is a parameter, and the point of this file is to
 // keep the parameters honest about each other.
