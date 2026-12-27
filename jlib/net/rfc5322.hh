@@ -80,7 +80,7 @@ namespace net {
  * as.
  *
  * Not RFC 2047.  An encoded word in a display name comes back as the literal
- * "=?utf-8?q?...?=" it was written as; decoding it is util::Headers' job.
+ * "=?utf-8?q?...?=" it was written as; mailbox::parse_header() decodes it.
  */
 namespace rfc5322 {
 

@@ -28,6 +28,7 @@
 #include <jlib/util/css.hh>
 #include <jlib/util/encoded_word.hh>
 #include <jlib/util/encoding.hh>
+#include <jlib/util/Headers.hh>
 #include <jlib/util/html.hh>
 #include <jlib/util/page.hh>
 #include <jlib/util/utf8.hh>
@@ -118,163 +119,32 @@ private:
     std::string_view m_s;
 };
 
-bool blank(char c) { return c == ' ' || c == '\t'; }
-
-/** Without a name for it: UTF-8 if that is what it is, and else what most of the rest is. */
+/** What nobody has said the encoding of. */
 std::string guessed(std::string_view s) {
     return util::utf8_valid(s) ? std::string(s) : encoding::to_utf8(s, "windows-1252");
 }
 
-/**
- * A header's words as UTF-8, RFC 2047.
- *
- * util::Headers has them decoded and not converted, and has one character set
- * for a header that may have several.  Two words of the same one are joined
- * before they are converted: there are programs that break a line in the middle
- * of a character.
- */
-std::string words(std::string_view s) {
-    std::string out, held, in;
-
-    const auto let_go = [&] {
-        if(!in.empty()) {
-            const std::string known = encoding::named(in);
-            out += known.empty() ? guessed(held) : encoding::to_utf8(held, known);
-        }
-
-        held.clear();
-        in.clear();
-    };
-
-    for(std::size_t at = 0; at < s.size(); ) {
-        std::size_t word = at;
-        while(word < s.size() && blank(s[word])) word++;
-
-        std::size_t end = word;
-        while(end < s.size() && !blank(s[end])) end++;
-
-        std::vector<std::string> sets;
-        const std::string decoded = util::rfc2047::decode(s.substr(word, end - word), sets);
-
-        if(sets.size() == 1) {
-            // Between two of them a space is not part of the text.
-            if(in.empty()) out += s.substr(at, word - at);
-            if(util::lower(sets[0]) != in) { let_go(); in = util::lower(sets[0]); }
-            held += decoded;
-        }
-        else {
-            let_go();
-            out += guessed(s.substr(at, end - at));
-        }
-
-        at = end;
-    }
-
-    let_go();
-
-    return out;
-}
-
-/** What is before the text, unfolded and otherwise as it came. The first of each, by its name in small letters. */
-std::map<std::string, std::string> fields(std::string_view raw) {
-    std::map<std::string, std::string> all;
-    std::string* last = nullptr;
-    std::string repeated;
-
-    while(!raw.empty()) {
-        const std::size_t end = std::min(raw.find('\n'), raw.size());
-        std::string_view line = raw.substr(0, end);
-        raw.remove_prefix(std::min(end + 1, raw.size()));
-
-        if(!line.empty() && line.back() == '\r') line.remove_suffix(1);
-        if(line.empty()) break;
-
-        if(blank(line[0])) {
-            if(last) *last += line;
-            continue;
-        }
-
-        const std::size_t colon = line.find(':');
-        last = nullptr;
-        if(colon == line.npos) continue;
-
-        const auto made = all.emplace(util::lower(util::trim(std::string(line.substr(0, colon)))),
-                                      util::trim(std::string(line.substr(colon + 1))));
-        last = made.second ? &made.first->second : &repeated;
-    }
-
-    return all;
-}
-
-/**
- * Those that a From or a To names, or none if it cannot be read.
- *
- * The addresses are read before the names are decoded, and not after: a name
- * may decode to an address.  And while they are, each encoded word is something
- * else, that is one atom.  Many have a "." in them, which RFC 2047 does not
- * allow there and which is where the parser would take a name apart.
- */
-std::vector<person> people(const std::string& field) {
+std::vector<net::mailbox> people(const std::string& field) {
     if(field.size() > LONGEST_FIELD) return {};
 
-    std::string mark = "=w", rest;
-    while(field.find(mark) != field.npos) mark += 'w';
-
-    std::vector<std::string> hidden;
-
-    for(std::size_t at = 0; at < field.size(); ) {
-        std::size_t end = field.npos;
-
-        if(field.compare(at, 2, "=?") == 0) {
-            const std::size_t set = field.find('?', at + 2), how = set == field.npos ? set : field.find('?', set + 1);
-            end = how == field.npos ? how : field.find("?=", how + 1);
-            if(end != field.npos && field.substr(at, end - at).find_first_of(" \t") != field.npos) end = field.npos;
-        }
-
-        if(end == field.npos) { rest += field[at++]; continue; }
-
-        rest += mark + std::to_string(hidden.size()) + "=";
-        hidden.push_back(field.substr(at, end + 2 - at));
-        at = end + 2;
-    }
-
-    std::vector<person> all;
-
-    try {
-        for(const net::mailbox& m : net::mailbox::parse_list(rest, net::lenient())) {
-            const auto shown = [&](std::string s) {
-                for(std::size_t at = 0; (at = s.find(mark, at)) != s.npos; ) {
-                    const std::size_t from = at + mark.size(), end = s.find('=', from);
-                    if(end == s.npos) break;
-
-                    const std::string& was = hidden.at(std::stoul(s.substr(from, end - from)));
-                    s.replace(at, end + 1 - at, was);
-                    at += was.size();
-                }
-
-                return s;
-            };
-
-            all.push_back({ shown(m.addr().str()), words(shown(m.name())) });
-        }
-    }
+    try { return net::mailbox::parse_header(field, net::lenient()); }
     catch(std::exception&) { return {}; }
-
-    return all;
 }
 
-person who(const std::string& field) {
-    const std::vector<person> all = people(field);
-    return all.empty() ? person{ words(field), "" } : all[0];
+/** The first of them, or all that there is if that is nobody. */
+person who(const util::Headers& h) {
+    const std::vector<net::mailbox> all = people(h["From"]);
+
+    return all.empty() ? person{ h.text("From"), "" } : person{ all[0].addr().str(), all[0].name() };
 }
 
-std::string everybody(const std::string& field) {
-    const std::vector<person> all = people(field);
+std::string everybody(const util::Headers& h, const char* name) {
+    const std::vector<net::mailbox> all = people(h[name]);
     std::string s;
 
-    for(const person& p : all) s += (s.empty() ? "" : ", ") + p.address + (p.name.empty() ? "" : " (" + p.name + ")");
+    for(const net::mailbox& m : all) s += (s.empty() ? "" : ", ") + m.addr().str() + (m.name().empty() ? "" : " (" + m.name() + ")");
 
-    return all.empty() ? words(field) : s;
+    return all.empty() ? h.text(name) : s;
 }
 
 /**
@@ -307,15 +177,14 @@ public:
 
         if(type.is("multipart") || type.is("message", "rfc822")) {
             if(type.is("message") && !e.empty()) {
-                const std::map<std::string, std::string> h = fields(e.begin()->raw());
+                const util::Headers h(e.begin()->raw());
                 const auto say = [&](const char* name, const std::string& s) { if(!s.empty()) out.text += std::string(name) + ": " + clean(s) + "\n"; };
-                const auto of = [&](const char* name) { const auto i = h.find(name); return i == h.end() ? "" : i->second; };
 
                 apart();
                 out.text += "---- a mail in this one ----\n";
-                say("From", everybody(of("from")));
-                say("Date", words(of("date")));
-                say("Subject", words(of("subject")));
+                say("From", everybody(h, "From"));
+                say("Date", h.text("Date"));
+                say("Subject", h.text("Subject"));
             }
 
             for(const net::Email& in : e) part(in);
@@ -330,7 +199,7 @@ public:
         if(!text || how.is("attachment") || !name.empty()) {
             if(out.attachments.size() < MOST_ATTACHMENTS) {
                 const std::string known = encoding::named(set);
-                out.attachments.push_back({ known.empty() ? words(name) : encoding::to_utf8(name, known), type.essence(), e.data().size() });
+                out.attachments.push_back({ known.empty() ? util::rfc2047::text(name) : encoding::to_utf8(name, known), type.essence(), e.data().size() });
             }
             return;
         }
@@ -447,18 +316,17 @@ std::string message_in_a_box(const std::string& asked) {
     o.html = in.number() != 0;
 
     const std::string raw(in.string());
-    const std::map<std::string, std::string> h = fields(raw);
-    const auto of = [&](const char* name) { const auto i = h.find(name); return i == h.end() ? "" : i->second; };
+    const util::Headers h(raw);
 
     taken t(o);
     t.part(net::Email(raw));
 
     const message& m = t.out;
-    const person from = who(of("from"));
+    const person from = who(h);
 
     std::string out;
-    for(const std::string& s : { from.address, from.name, everybody(of("to")), everybody(of("cc")),
-                                 words(of("date")), words(of("subject")), m.text }) put(out, s);
+    for(const std::string& s : { from.address, from.name, everybody(h, "To"), everybody(h, "Cc"),
+                                 h.text("Date"), h.text("Subject"), m.text }) put(out, s);
 
     put(out, m.links.size());
     for(const std::string& s : m.links) put(out, s);
@@ -474,13 +342,12 @@ std::string summaries_in_a_box(const std::string& asked) {
     std::string out;
 
     for(std::size_t n = in.number(); n; n--) {
-        const std::map<std::string, std::string> h = fields(in.string());
-        const auto of = [&](const char* name) { const auto i = h.find(name); return i == h.end() ? "" : i->second; };
-        const person from = who(of("from"));
+        const util::Headers h(in.string());
+        const person from = who(h);
 
         put(out, from.address);
         put(out, from.name);
-        put(out, words(of("subject")));
+        put(out, h.text("Subject"));
     }
 
     return out;

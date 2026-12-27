@@ -20,6 +20,7 @@
 // jmail, run as a shell runs it: on a mail in a file, and, where there is a
 // Dovecot to start, on a real server over TLS.
 
+#include "confined.hh"
 #include "mailserver.hh"
 
 #include <jlib/sys/sys.hh>
@@ -203,7 +204,11 @@ int main() {
         return 77;
     }
 
-    in_a_file();
+    // macOS confines nothing twice, so in a sandbox there is no box to take a
+    // mail apart in, and jmail says so and does not.
+    if(jlib::tests::confined()) std::cout << "this is in a sandbox, so no mail was taken apart\n";
+    else in_a_file();
+
     arguments();
 
     if(!live()) std::cout << "no dovecot to start, so nothing was read from a server\n";

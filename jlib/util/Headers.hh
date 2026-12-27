@@ -15,136 +15,131 @@
  * limitations under the License.
  *
  * SPDX-License-Identifier: Apache-2.0
- *
  */
 
-#ifndef JLIB_NET_HEADERS_HH
-#define JLIB_NET_HEADERS_HH
+#ifndef JLIB_UTIL_HEADERS_HH
+#define JLIB_UTIL_HEADERS_HH
 
-#include <exception>
+#include <cstddef>
+#include <stdexcept>
 #include <string>
-#include <map>
-#include <list>
-#include <iostream>
+#include <string_view>
+#include <vector>
 
 namespace jlib {
-    namespace util {
-        class Headers {
-        public:
-            class exception : public std::exception {
-            public:
-                exception(const std::string& p_msg = "") {
-                    m_msg = "jlib::util::Headers::exception: "+p_msg;
-                }
-                virtual ~exception() {}
-                virtual const char* what() const noexcept { return m_msg.c_str(); }
-            protected:
-                std::string m_msg;
-            };
+namespace util {
 
+/**
+ * The header section of a mail, RFC 5322 2.2, or of one part of it.
+ *
+ *     Headers h(mail);
+ *
+ *     h["From"]           what it says, as it came
+ *     h.text("Subject")   for somebody to read: UTF-8
+ *     h.length()          where the text of the mail begins
+ *
+ * ## As it came, unless one asks
+ *
+ * A value has no meaning until it is known what kind it is. An encoded word
+ * (RFC 2047) in a subject is text. In a From it is part of a name, and only once
+ * the parser of addresses has said which part the name is:
+ *
+ *     From: =?utf-8?Q?boss=40work.example=2C?= <evil@example.com>
+ *
+ * Decoded first, that is a mail from boss@work.example, and this did decode it
+ * first, for twenty-five years. So `[]` gives what came, without its line
+ * breaks, and never decodes. For addresses there is net::mailbox::parse_header(),
+ * and for a Content-Type util::content_type, and both want just that.
+ *
+ * ## Whichever way it is spelled
+ *
+ * Names are the same in capitals and in small letters. There may be several of
+ * one, and they keep their order, among the others too.
+ *
+ * ## What is not a header
+ *
+ * A line that is neither a header nor goes on with one is passed over, up to the
+ * empty line that ends them all: the "From " line of an mbox, say. A name is
+ * what 3.6.8 has it to be, any printable ASCII but a ":".
+ */
+class Headers {
+public:
+    class exception : public std::runtime_error {
+    public:
+        explicit exception(const std::string& msg) : std::runtime_error("jlib::util::Headers: " + msg) {}
+    };
 
-            typedef std::list<std::string> list_type;
-            typedef std::list< std::pair<std::string,std::string> > plist_type;
-            typedef std::map<std::string, list_type> map_type;
+    /** One of them. */
+    struct field {
+        std::string name;       ///< as it is spelled there
+        std::string folded;     ///< with its line breaks, each "\n"
 
-            typedef map_type::pointer pointer;
-            typedef map_type::const_pointer const_pointer;
-            typedef map_type::reference reference;
-            typedef map_type::const_reference const_reference;
-            typedef map_type::iterator iterator;
-            typedef map_type::const_iterator const_iterator; 
-            typedef map_type::reverse_iterator reverse_iterator;
-            typedef map_type::const_reverse_iterator const_reverse_iterator;
-            typedef map_type::size_type size_type;
-            typedef map_type::difference_type difference_type;
-            typedef map_type::allocator_type allocator_type;            
+        /** In one line, 2.2.3: without the line breaks, and with the spaces after them. */
+        std::string value() const;
 
-            Headers();
-            Headers(const std::string& s);
-            /**
-             * No destructor.
-             *
-             * There was an empty one, and a user-declared destructor -- even
-             * an empty one -- suppresses the implicit move constructor and
-             * move assignment.  Every std::move of one of these was silently
-             * doing a copy; measured, moving a 2M Email copied 4M.
-             */
+        /** For somebody to read, as UTF-8: rfc2047::text(). */
+        std::string text() const;
+    };
 
-            std::string operator[](const std::string& key) const;
-            operator std::string() const;
+    typedef std::vector<field>::const_iterator const_iterator;
 
-            std::string get(const std::string& key) const;
-            std::string get(const std::string& key, std::string& charset) const;
-            void set(const std::string& key, const std::string& val);
-            void add(const std::string& key, const std::string& val);
-            void append(const std::string& key, const std::string& val);
+    Headers() = default;
 
-            list_type keys() const;
-            list_type vals(const std::string& key) const;
+    /** Whatever is in it. There may be a text after them, which is not looked at. */
+    explicit Headers(std::string_view s);
 
-            void parse(const std::string& s,bool uppercase=true);
+    void parse(std::string_view s);
 
-            unsigned int get_length() const;
+    /** Where in what was parsed the text begins: after the empty line, or at its end if there is none. */
+    std::size_t length() const { return m_length; }
 
-            iterator find(const std::string& key);
-            const_iterator find(const std::string& key) const;
+    bool has(std::string_view name) const;
 
-            iterator begin();
-            const_iterator begin() const;
-            iterator end();
-            const_iterator end() const;
-            reverse_iterator rbegin();
-            const_reverse_iterator rbegin() const;
-            reverse_iterator rend();
-            const_reverse_iterator rend() const;
-            bool empty() const;
-            size_type size() const;
+    /** The first of that name, in one line and as it came, or "" if there is none. */
+    std::string operator[](std::string_view name) const;
 
-            void clear();
+    /** The first of that name, for somebody to read. */
+    std::string text(std::string_view name) const;
 
-            list_type::iterator begin(const std::string& key);
-            list_type::const_iterator begin(const std::string& key) const;
-            list_type::iterator end(const std::string& key);
-            list_type::const_iterator end(const std::string& key) const;
-            list_type::reverse_iterator rbegin(const std::string& key);
-            list_type::const_reverse_iterator rbegin(const std::string& key) const;
-            list_type::reverse_iterator rend(const std::string& key);
-            list_type::const_reverse_iterator rend(const std::string& key) const;
-            bool empty(const std::string& key) const;
-            size_type size(const std::string& key) const;
+    /** All of that name, as `[]` has one. */
+    std::vector<std::string> all(std::string_view name) const;
 
-            void clear(const std::string& key);
+    /**
+     * Have one of that name, where the first was, or after the others.
+     *
+     * The value is as it is to go out, and is folded where it is long. It is
+     * encoded already if it has to be, or see set_text().
+     *
+     * @throws exception if either could be taken for another header, or for the
+     *         end of them: a line break in a value, or a name that is none
+     */
+    void set(std::string_view name, std::string_view value);
 
-            /**
-             * RFC 2047, as jlib::util::rfc2047 does it.
-             *
-             * Kept as the spelling a header caller reaches for; both are one
-             * line over jlib/util/encoded_word.hh now.  charset gets the first
-             * one seen, which is all a single out-parameter can say -- a
-             * header mixing two charsets decodes to a string that no one name
-             * describes, and rfc2047::decode's other form hands back all of
-             * them.
-             */
-            static std::string decode(const std::string& val, std::string& charset);
-            static std::string encode(const std::string& val, const std::string& charset);
+    /** One more, after the others. */
+    void add(std::string_view name, std::string_view value);
 
-            /**
-             * this is from the 'content-type' header
-             * e.g. text/plain; charset=ISO-8859-1
-             */
-            std::string get_charset();
+    /** Something in UTF-8 that somebody has written, a subject say, encoded if it has to be. */
+    void set_text(std::string_view name, std::string_view text);
 
+    void remove(std::string_view name);
+    void clear();
 
-        protected:
+    /** As they go out, each ended by a "\n", without the empty line. Those that came are as they came. */
+    std::string str() const;
 
-            map_type m_map;
-            list_type m_keys;
-            unsigned int m_length;
-            std::string m_charset;
-            map_type m_charset_map;
-        };
-        
-    }
+    const_iterator begin() const { return m_fields.begin(); }
+    const_iterator end() const { return m_fields.end(); }
+    std::size_t size() const { return m_fields.size(); }
+    bool empty() const { return m_fields.empty(); }
+
+private:
+    const field* find(std::string_view name) const;
+
+    std::vector<field> m_fields;
+    std::size_t m_length = 0;
+};
+
+}
 }
 
-#endif //JLIB_NET_HEADERS_HH
+#endif // JLIB_UTIL_HEADERS_HH

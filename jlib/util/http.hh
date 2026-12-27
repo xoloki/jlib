@@ -106,12 +106,11 @@ protected:
  * A field section: names to values, in the order they arrived.
  *
  * **Not util::Headers**, and that is a decision rather than an oversight.
- * Headers is an RFC 5322 header set: it RFC 2047-decodes every value it is
- * given, unconditionally, folds continuation lines, and compares names with
- * case.  HTTP field names are case-insensitive (RFC 9110 5.1), HTTP has no
- * encoded words at all, and an HTTP field value that happens to contain
- * "=?utf-8?q?..." means those characters and nothing else.  Handing one to the
- * other would decode a value nobody asked to have decoded.
+ * Headers is an RFC 5322 header set: a value may go on over several lines, a
+ * line that is no header is passed over, and what is text may be in encoded
+ * words.  HTTP has none of the three.  A line that is no field is an error in a
+ * message that somebody may be smuggling another in, folding is refused, and a
+ * value with "=?utf-8?q?..." in it means those characters.
  *
  * A field may appear more than once and the repeats are not interchangeable
  * -- two Content-Lengths that disagree is an attack, not a formatting choice

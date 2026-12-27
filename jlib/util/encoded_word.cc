@@ -23,6 +23,9 @@
 
 #include <jlib/util/abnf.hh>
 
+#include <jlib/util/encoding.hh>
+#include <jlib/util/utf8.hh>
+
 #include <algorithm>
 
 namespace jlib {
@@ -210,15 +213,70 @@ bool q_literal(unsigned char c)
            c == '!' || c == '*' || c == '+' || c == '-' || c == '/';
 }
 
-bool ascii(std::string_view s)
+/** Whether a word can go into a header as it is, and come out as it was. */
+bool plain(std::string_view s)
 {
     for(unsigned char c : s) {
-        if(c >= 0x80) return false;
+        if(c >= 0x7F || c < 0x20) return false;
     }
 
-    return true;
+    return s.find("=?") == s.npos;
 }
 
+/** What nobody has said the charset of, or said one that is none. */
+std::string guessed(std::string_view s)
+{
+    return utf8_valid(s) ? std::string(s) : encoding::to_utf8(s, "windows-1252");
+}
+
+}
+
+std::string text(std::string_view s)
+{
+    std::string out;
+    std::string held, in;       // octets waiting to be converted, and their charset
+
+    const auto let_go = [&] {
+        if(!in.empty()) {
+            const std::string known = encoding::named(in);
+            out += known.empty() ? guessed(held) : encoding::to_utf8(held, known);
+        }
+
+        held.clear();
+        in.clear();
+    };
+
+    for(std::size_t at = 0; at < s.size(); ) {
+        std::size_t word = at;
+        while(word < s.size() && is_wsp(s[word])) word++;
+
+        std::size_t end = word;
+        while(end < s.size() && !is_wsp(s[end])) end++;
+
+        // One word or none, as there is no space in it.
+        std::vector<std::string> charsets;
+        const std::string decoded = decode(s.substr(word, end - word), charsets);
+
+        if(charsets.size() == 1) {
+            // 6.2: between two of them a space is not part of the text.
+            if(in.empty()) out += s.substr(at, word - at);
+
+            const std::string charset = lower(charsets[0]);
+            if(charset != in) { let_go(); in = charset; }
+
+            held += decoded;
+        }
+        else {
+            let_go();
+            out += guessed(s.substr(at, end - at));
+        }
+
+        at = end;
+    }
+
+    let_go();
+
+    return out;
 }
 
 std::string encode(std::string_view s, const std::string& charset)
@@ -233,13 +291,21 @@ std::string encode(std::string_view s, const std::string& charset)
     std::string out;
     std::string held;   // source text waiting to go into an encoded word
 
+    const bool utf8 = lower(charset) == "utf-8";
+
     // Chunks of one run, joined with a space that 6.2 takes back out.
     const auto flush = [&] {
-        for(std::size_t k = 0; k < held.size(); k += chunk) {
+        for(std::size_t k = 0; k < held.size(); ) {
+            std::size_t end = std::min(k + chunk, held.size());
+
+            // Back to where a character begins, which is no more than three.
+            if(utf8) while(end < held.size() && end > k + 1 && (held[end] & 0xC0) == 0x80) end--;
+
             if(k) out += " ";
 
             out += "=?" + charset + "?B?" +
-                   base64::encode(held.substr(k, chunk)) + "?=";
+                   base64::encode(held.substr(k, end - k)) + "?=";
+            k = end;
         }
 
         held.clear();
@@ -257,7 +323,7 @@ std::string encode(std::string_view s, const std::string& charset)
 
         const std::string_view word = s.substr(word_at, i - word_at);
 
-        if(ascii(word)) {
+        if(plain(word)) {
             flush();
             out += gap;
             out += word;

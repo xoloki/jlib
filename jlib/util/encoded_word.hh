@@ -40,10 +40,10 @@ namespace util {
  * not part of the text and disappears when they are decoded.  Both are
  * checked here.
  *
- * ## Charsets are named, not converted
+ * ## Charsets are named, not converted, but by text()
  *
  * decode() returns the octets the sender encoded, in whatever charset they
- * named.  Nothing here transcodes, so a header mixing two charsets decodes to
+ * named.  It does not transcode, so a header mixing two charsets decodes to
  * a string that no single charset describes -- which is a property of RFC 2047
  * and not of this implementation.  The two-argument form hands back every
  * charset seen, in order, so a caller that does transcode has what it needs
@@ -71,6 +71,18 @@ std::string decode(std::string_view s);
 std::string decode(std::string_view s, std::vector<std::string>& charsets);
 
 /**
+ * A header field value for somebody to read: decoded, and all of it as UTF-8.
+ *
+ * Two words of one charset are joined before they are converted, as there are
+ * programs that break a line in the middle of a character.  What is not encoded
+ * and should be is UTF-8 if it can be, and Windows-1252 if not.
+ *
+ * **Not for a value that has a structure**, a From say, until that has been
+ * parsed: what is encoded may look like some of it.
+ */
+std::string text(std::string_view s);
+
+/**
  * Encode the words of s that need it, and leave the rest alone.
  *
  * Splits on whitespace and encodes a *whole* word if any part of it is not
@@ -80,7 +92,11 @@ std::string decode(std::string_view s, std::vector<std::string>& charsets);
  * "Jose N=?utf-8?B?...?=", which no conformant reader will decode.
  *
  * Long runs are split across several words so that none exceeds the 75
- * characters section 2 allows.
+ * characters section 2 allows, and never within a character if s is UTF-8,
+ * which section 5 does not allow either.
+ *
+ * A word that has a control character in it needs it, and so does one that
+ * looks like an encoded word, as it would be decoded at the other end.
  */
 std::string encode(std::string_view s, const std::string& charset);
 

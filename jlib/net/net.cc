@@ -204,19 +204,9 @@ namespace jlib {
             if(!is_recurse)
                 data.clear();
 
-            /*
-            std::string key,val;
-            util::Headers& h = email.headers();
-            util::Headers::iterator i = h.begin();
-            for(;i != h.end(); i++) {
-                key = i->first; val = i->second;
-                key = util::studly_caps(key);
-                data += (key+": "+val+"\n");
-            }
-            */
-            data += email.headers();
+            data += email.headers().str();
 
-            if(!is_recurse && email.headers().get("MIME-Version")=="")
+            if(!is_recurse && !email.headers().has("MIME-Version"))
                 data += "MIME-Version: 1.0\n";
 
             if(!util::icontains(content_type,"multipart/mixed")) {

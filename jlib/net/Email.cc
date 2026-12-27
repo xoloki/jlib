@@ -20,6 +20,8 @@
 
 #include <jlib/net/net.hh>
 #include <jlib/util/content_type.hh>
+#include <jlib/util/encoded_word.hh>
+#include <jlib/util/encoding.hh>
 
 #include <jlib/sys/sys.hh>
 
@@ -82,22 +84,16 @@ namespace jlib {
             if(getenv("JLIB_NET_EMAIL_DEBUG")) {
                 std::cerr <<"jlib::net::Email::create(): after m_headers.parse(), "
                           <<"we have the following headers:\n";
-                std::cerr << std::string(m_headers) << std::endl;
+                std::cerr << m_headers.str() << std::endl;
             }
 
-            // TODO: this is fucked up when we're coming from MBoxBuffer
-            std::string::size_type header_end = m_headers.get_length();
+            // Where the text begins, which is the end if there is none.
+            const std::string::size_type header_end = m_headers.length();
 
             if(getenv("JLIB_NET_EMAIL_DEBUG")) {
-                std::cerr <<"jlib::net::Email::create(): header_end="<<header_end;
-                if(header_end == m_raw.npos) {
-                    std::cerr << "; header_end == m_raw.npos";
-                }
-                
-                std::cerr << std::endl;
+                std::cerr <<"jlib::net::Email::create(): header_end="<<header_end
+                          << std::endl;
             }
-            //std::istringstream ireceived(m_raw);
-            //m_received = parse_header(ireceived,"received");
             parse_received();
             
             // sanitize headers
@@ -106,7 +102,7 @@ namespace jlib {
                     std::cerr <<"jlib::net::Email::create(): unknown Content-Type, assuming text/plain"
                               << std::endl;
                 }
-                set("CONTENT-TYPE","text/plain");
+                set("Content-Type","text/plain");
             }
 
             std::string type = find("CONTENT-TYPE");
@@ -183,20 +179,13 @@ namespace jlib {
                 // this is the end of the headers.  it's also possible to
                 // take ihead and grab the rest of it, but this is probaby faster
                 if(encoding == "BASE64") {
-                    if(header_end != m_raw.npos) {
-                        m_data = jlib::util::base64::decode(m_raw.substr(header_end));
-                    }
+                    m_data = jlib::util::base64::decode(m_raw.substr(header_end));
                 }
                 else if(encoding == "QUOTED-PRINTABLE") {
-                    if(header_end != m_raw.npos) {
-                        m_data = jlib::util::qp::decode(m_raw.substr(header_end));
-                    } 
+                    m_data = jlib::util::qp::decode(m_raw.substr(header_end));
                 }
                 else {
-                    if(header_end != m_raw.npos) {
-                        m_data = m_raw.substr(header_end);
-                    }                    
-                    
+                    m_data = m_raw.substr(header_end);
                 }
             }
             if(getenv("JLIB_NET_EMAIL_DEBUG")) {
@@ -205,8 +194,8 @@ namespace jlib {
         }
         
         bool operator<(const Email& j1, const Email& j2) {
-            std::string s1 = j1[j1.m_sort];
-            std::string s2 = j2[j2.m_sort];
+            std::string s1 = j1.text(j1.m_sort);
+            std::string s2 = j2.text(j2.m_sort);
             
             if(j1.m_sort == "DATE" && j2.m_sort == "DATE") {
                 // A message with no Date header, or one nothing can read, is
@@ -253,6 +242,16 @@ namespace jlib {
 
         std::string Email::operator[](const std::string& key) const {
             return m_headers[key];
+        }
+
+        std::string Email::text(const std::string& key) const {
+            return m_headers.text(key);
+        }
+
+        std::vector<mailbox> Email::mailboxes(const std::string& key) const {
+            const std::string field = m_headers[key];
+
+            return field.empty() ? std::vector<mailbox>() : mailbox::parse_header(field, lenient());
         }
 
         void Email::set(const std::string& key,std::string val) {
@@ -472,21 +471,14 @@ namespace jlib {
             if(getenv("JLIB_NET_EMAIL_DEBUG")) 
                 std::cerr <<"jlib::net::parse_received(): entering"<<std::endl;
             m_received.clear();
-            std::string key = "RECEIVED";
-            jlib::util::Headers::list_type keys = m_headers.keys();
-            jlib::util::Headers::list_type vals = m_headers.vals(key);
-            
-            jlib::util::Headers::list_type::iterator i = std::find(keys.begin(),keys.end(),key),
-                j=vals.begin();
+            // Only the first ones, up to where another header comes.  Each
+            // server puts its own at the top, so one that is further down may
+            // have been there when the mail was sent, and is whatever the
+            // sender likes.  For all of them there is headers().all().
+            const auto is = [](const jlib::util::Headers::field& f) { return jlib::util::iequals(f.name, "Received"); };
 
-            while(i != keys.end() && *i == key) {
-                if(getenv("JLIB_NET_EMAIL_DEBUG"))
-                    std::cerr <<"\nadding ip "<<*j << std::endl;
-                m_received.push_back(*j);
-                i++;
-                j++;
-            }
-            
+            for(auto i = std::find_if(m_headers.begin(), m_headers.end(), is); i != m_headers.end() && is(*i); i++)
+                m_received.push_back(i->value());
         }
 
 
@@ -498,6 +490,21 @@ namespace jlib {
             m_is_loaded = b;
         }
 
+        namespace {
+
+            /**
+             * A parameter for somebody to read.  RFC 2231 says which charset it
+             * is in.  RFC 2047 5 says that an encoded word may not be in one,
+             * and there is a great deal of mail that has it there.
+             */
+            std::string shown(const util::content_type& c, const char* name) {
+                const std::string known = util::encoding::named(c.charset_of(name));
+
+                return known.empty() ? util::rfc2047::text(c.get(name)) : util::encoding::to_utf8(c.get(name), known);
+            }
+
+        }
+
         std::string Email::get_name() const {
             // The old version matched a piece that *began* with "name=", so a
             // parameter written with a space before it was invisible, and it
@@ -506,7 +513,7 @@ namespace jlib {
             // -- which is how any name with a non-ASCII character in it
             // arrives -- it did not know about at all.
             try {
-                return util::content_type::parse(find("CONTENT-TYPE")).get("name");
+                return shown(util::content_type::parse(find("CONTENT-TYPE")), "name");
             }
             catch(util::content_type::exception&) {
                 return std::string();
@@ -519,8 +526,7 @@ namespace jlib {
             // RFC 2045 after it.
             try {
                 const std::string name =
-                    util::content_type::parse_disposition(find("CONTENT-DISPOSITION"))
-                        .get("filename");
+                    shown(util::content_type::parse_disposition(find("CONTENT-DISPOSITION")), "filename");
 
                 if(!name.empty()) return name;
             }

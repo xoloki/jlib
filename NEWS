@@ -43,6 +43,10 @@ Mail
     since 2022 and Outlook.com for personal accounts since September 2024, so
     a client with only LOGIN and AUTH PLAIN could reach neither.
 
+    util::Headers is another class by the same name.  A value is as it came,
+    and text() decodes it, where [] used to; Email::mailboxes() has the
+    addresses of a From, whose name can no longer be taken for one.
+
 Servers
     jlib::sys::server accepts a connection and hands it to a handler as a
     stream, plain or TLS, dispatching through a job_queue.  jlib::net::http::
