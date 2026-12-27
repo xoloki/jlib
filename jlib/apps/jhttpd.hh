@@ -1067,6 +1067,9 @@ struct options {
     log_shape      log_format = log_shape::combined;
     std::string    cache_control;
 
+    /** Whether text files go compressed to a client that asks. */
+    bool           gzip = true;
+
     /**
      * What a directory is answered with, in order.
      *
@@ -1412,6 +1415,7 @@ inline void apply_http(const jlib::util::conf::directive& d, options& o) {
                     "combined or vhost_combined", e.line);
         }
         else if(e.name == "cache_control") { plain(e, 1, 1); o.cache_control = e.arg(0); }
+        else if(e.name == "gzip") { plain(e, 0, 1); o.gzip = as_flag(e); }
         else if(e.name == "index") {
             // Zero arguments is legal and means "no index", which is the only
             // way to ask for the old behaviour now that a directory is served.
@@ -1521,6 +1525,7 @@ inline std::vector<std::string> needs_a_restart(const options& was,
     if(was.prefix != now.prefix)               changed.push_back("prefix");
     if(was.index != now.index)                 changed.push_back("index");
     if(was.cache_control != now.cache_control) changed.push_back("cache_control");
+    if(was.gzip != now.gzip)                   changed.push_back("gzip");
 
     // A path change, not a rotation.  Rotation is moving the file out from
     // under the same path, which SIGHUP already handles by reopening it.

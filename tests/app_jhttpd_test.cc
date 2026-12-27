@@ -808,6 +808,7 @@ static void what_a_config_sets() {
         "    access_log /var/log/acc.log;\n"
         "    log_format vhost_combined;\n"
         "    cache_control \"public, max-age=60\";\n"
+        "    gzip off;\n"
         "    ssl_certificate /etc/c.pem;\n"
         "    ssl_certificate_key /etc/k.pem;\n"
         "    request_rate 2.5;\n"
@@ -867,6 +868,7 @@ static void what_a_config_sets() {
            std::to_string(off.index.size()));
     }
 
+    ok("  gzip off", !o.gzip);
     ok("  cache_control keeps its spaces",
        o.cache_control == "public, max-age=60", o.cache_control);
     ok("  the certificate pair",
@@ -1233,6 +1235,7 @@ static void what_a_reload_refuses_to_change() {
         { "prefix",                "the prefix" },
         { "index",                 "the index list" },
         { "cache_control",         "cache_control" },
+        { "gzip",                  "gzip" },
         { "access_log",            "a log path" },
         { "threads",               "the thread count" },
         { "user",                  "the user it drops to" },
@@ -1251,6 +1254,7 @@ static void what_a_reload_refuses_to_change() {
         else if(w == "prefix")             now.prefix = "/pub";
         else if(w == "index")              now.index.push_back("index.htm");
         else if(w == "cache_control")      now.cache_control = "no-store";
+        else if(w == "gzip")               now.gzip = !now.gzip;
         else if(w == "access_log")         now.access_log = "/var/log/a.log";
         else if(w == "threads")            now.threads = 8;
         else if(w == "user")               now.user = "www-data";

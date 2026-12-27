@@ -787,6 +787,7 @@ int main(int argc, char** argv) {
 
         so.max_requests = o.max_requests;
         so.index = o.index;
+        so.gzip = o.gzip;
 
         // The request timeout is policy::io_timeout, not a server option: the
         // async server takes it from the policy at construction and the
