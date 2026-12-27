@@ -366,6 +366,35 @@ static void proofs() {
     ok("not on another message", verify(Y, { "--message", "pay Eve" }).status == 1);
     ok("nor with no message", verify(Y).status == 1);
 
+    const std::string MESSAGE = "jcurve-test.message";
+
+    spill(MESSAGE, "pay Bob");
+    ok("--message-in of the same bytes is the same message",
+       verify(Y, { "--message-in", MESSAGE }).out == "ok\n");
+    spill(MESSAGE, "pay Bob\n");
+    ok("a last newline is part of it", verify(Y, { "--message-in", MESSAGE }).status == 1);
+
+    spill(MESSAGE, std::string("pay\0Bob\n", 8));
+    spill(PROOF, run({ "--prove", "--secret-in", KEY, "--message-in", MESSAGE }).out);
+    ok("a file with a NUL is signed", verify(Y, { "--message-in", MESSAGE }).out == "ok\n");
+
+    result from_stdin;
+    from_stdin.status = jlib::sys::run({ "/bin/sh", "-c",
+        "\"$0\" --verify --public \"$1\" --proof \"$2\" --message-in - < \"$3\"",
+        jcurve, Y, PROOF, MESSAGE }, from_stdin.out, from_stdin.err);
+    ok("a message comes from stdin", from_stdin.out == "ok\n", from_stdin.err);
+
+    spill(MESSAGE, std::string("pay\0Eve\n", 8));
+    ok("all of it is signed, past the NUL",
+       verify(Y, { "--message-in", MESSAGE }).status == 1);
+
+    spill(MESSAGE, std::string(16 * 1024 * 1024 + 1, 'x'));
+    const result huge = run({ "--prove", "--secret-in", KEY, "--message-in", MESSAGE });
+    ok("a message over 16 MiB is refused, not cut",
+       huge.status == 1 && huge.out.empty() &&
+       huge.err.find("too long") != std::string::npos, huge.err);
+    std::remove(MESSAGE.c_str());
+
     const std::string good = bare.out;
     const std::size_t R = good.find("R:"), S = good.find("s:");
     const std::pair<const char*, std::string> bad[] = {
@@ -581,6 +610,7 @@ static void arguments() {
        help.out.find("--value-in") != std::string::npos &&
        help.out.find("--blind-in") != std::string::npos &&
        help.out.find("--blind-out") != std::string::npos &&
+       help.out.find("--message-in") != std::string::npos &&
        help.out.find("NOT a signature") != std::string::npos);
 
     const std::vector<std::vector<std::string>> bad = {
@@ -601,8 +631,18 @@ static void arguments() {
         { "--verify-one-of", "--commitments", KEY, "--proof", KEY, "--message", "x" },
         { "--commit", "--value-in", "scalar:" + ONE, "--blind-out", KEY },
         { "--check", "scalar:" + ONE, "--check", "scalar:" + ONE },
-        { "--gen-key", "--secret-out", KEY, "--secret-out", OTHER }
+        { "--gen-key", "--secret-out", KEY, "--secret-out", OTHER },
+        { "--prove", "--secret-in", KEY, "--message", "-" },
+        { "--prove", "--secret-in", KEY, "--message", "x", "--message-in", KEY },
+        { "--prove", "--secret-in", "-", "--message-in", "-" },
+        { "--gen-key", "--secret-out", KEY, "--message-in", KEY },
+        { "--gen-key", "--secret-out", ONE },
+        { "--public-key", "--secret-in", ONE },
+        { "--commit", "--value-in", KEY, "--blind-out", std::string(64, 'A') }
     };
+
+    // A run that failed may have left it, and it would fail every run after.
+    std::remove(ONE.c_str());
 
     for(const auto& args : bad) {
         std::string line = "jcurve";
@@ -611,7 +651,12 @@ static void arguments() {
         ok(line + " is a usage error", run(args).status == 2);
     }
 
-    ok("and makes no file", access(KEY.c_str(), F_OK) != 0);
+    ok("and makes no file",
+       access(KEY.c_str(), F_OK) != 0 && access(ONE.c_str(), F_OK) != 0);
+
+    const result bare = run({ "--public-key", "--secret-in", ONE });
+    ok("a secret given for its file is not echoed",
+       bare.status == 2 && bare.err.find(ONE) == std::string::npos, bare.err);
 
     const result stray = run({ "scalar:" + ONE });
     ok("an unknown argument is not echoed",
