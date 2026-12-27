@@ -145,6 +145,7 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "commands") return onoff(o.commands);
 
     if(n == "monitors") return onoff(o.watch);
+    if(n == "compact") return onoff(o.compact);
 
     if(n == "monitor") {
         monitor::spec m;

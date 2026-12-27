@@ -2188,7 +2188,7 @@ static void an_edit_in_an_earlier_reply() {
             { { "user", "fix it" } }, { search }, model, keep, fine, KNOWN, 3);
 
         ok("until_built() writes the edit the earlier reply carried",
-           got.why == jcode::settled::built && written.size() == 1 &&
+           got.why == jcode::settled::built && !written.empty() &&
                written[0].edits.size() == 1,
            jcode::spell(got.why));
     }
@@ -4713,10 +4713,59 @@ static void where_it_stops() {
 
         const jcode::attempts a = jcode::until_built(turns, { give }, [&](const std::vector<ai::message>& t, const std::string& d) {
                 oa::answer r = twice(t, d);
-                if(r.calls.empty()) r.content = "a.cc\n```\n" + std::to_string(builds) + "\n```\n";
+                if(r.calls.empty()) r.content = builds >= 2 ? "Done." : "a.cc\n```\n" + std::to_string(builds) + "\n```\n";
                 return r;
             }, [](const jcode::reply&) { jcode::delivered d; d.wrote = true; return d; },
             [&]() { jcode::built b; b.ran = true; b.passed = ++builds == 2; b.output = std::string(9000, 'b'); return b; }, {}, 3, within);
+
+        // An edit is a step to a model that works by its tools (#607).
+        {
+            std::vector<std::string> told;
+            int at = 0, built = 0, wrote = 0;
+            const auto works = [&](const std::vector<std::string>& says) {
+                told.clear(); at = built = wrote = 0;
+                return jcode::until_built({ { "system", "s" }, { "user", "go" } }, { give }, [&, says](const std::vector<ai::message>& t, const std::string&) {
+                        oa::answer r;
+                        told.push_back(t.back().content);
+                        const std::string s = says[std::min(std::size_t(at++), says.size() - 1)];
+                        if(s == "call") { oa::call c; c.name = "give"; c.arguments = std::to_string(at); r.calls.push_back(c); }
+                        else r.content = s;
+                        return r;
+                    }, [&](const jcode::reply& r) { jcode::delivered d; d.wrote = !r.edits.empty(); for(const auto& e : r.edits) { d.written.push_back(e.name); wrote++; } return d; },
+                    [&]() { jcode::built b; built++; b.ran = true; b.passed = true; return b; }, {}, 1, jcode::bounds(6));
+            };
+            const std::string one = "a.cc\n```\n1\n```\n", two = "b.cc\n```\n2\n```\n";
+
+            jcode::attempts w = works({ "call", one, "call", two, "It is done, and tested." });
+            ok("after an edit that builds a model goes on", w.why == jcode::settled::built && wrote == 2 && built == 2 && w.calls.size() == 2 && at == 5 &&
+               w.turns.back().content == "It is done, and tested.", std::string(jcode::spell(w.why)) + " " + std::to_string(at));
+            ok("  told what was written, and that it builds", told.size() == 5 && told[2].find("[From juanaco: what you sent was written, and is there now: a.cc. The build passes.]") == 0 &&
+               told[4].find("is there now: b.cc. ") != std::string::npos, told.size() > 2 ? told[2] : "");
+            ok("  and none of it is an attempt that failed", w.made == 1, std::to_string(w.made));
+
+            w = works({ one, "more" });
+            ok("one that works by no tools is done with it", w.why == jcode::settled::built && at == 1, std::to_string(at));
+
+            w = works({ "call", one, one, "never" });
+            ok("one that sends the same again has no more to do", w.why == jcode::settled::built && at == 3 && built == 1, std::string(jcode::spell(w.why)) + " " + std::to_string(at));
+
+            // One that broke it after that, and then only talks, has not built it.
+            {
+                int n = 0, b = 0;
+                const jcode::attempts x = jcode::until_built({ { "system", "s" }, { "user", "go" } }, { give }, [&](const std::vector<ai::message>&, const std::string&) {
+                        oa::answer r;
+                        n++;
+                        if(n == 1) { oa::call c; c.name = "give"; c.arguments = "1"; r.calls.push_back(c); }
+                        else r.content = n == 2 ? one : n == 3 ? two : "It is all done.";
+                        return r;
+                    }, [&](const jcode::reply& r) { jcode::delivered d; d.wrote = !r.edits.empty(); return d; },
+                    [&]() { jcode::built r; r.ran = true; r.passed = ++b == 1; r.output = "no"; return r; }, {}, 2, jcode::bounds(20));
+                ok("a build that failed since is not forgotten", x.why != jcode::settled::built, std::string(jcode::spell(x.why)) + " " + std::to_string(n));
+            }
+
+            w = works({ "call", one, "call", two, "call", "a.cc\n```\n3\n```\n", "call", "a.cc\n```\n4\n```\n", "call", "a.cc\n```\n5\n```\n" });
+            ok("  and all of it together has no more rounds than there are", at <= 7, std::to_string(at));
+        }
 
         // And in each of them, when the second needs more of it.
         std::vector<ai::message> of_second;
@@ -4726,16 +4775,38 @@ static void where_it_stops() {
                 oa::answer r;
                 sent++;
                 if(sent == 1 || sent == 3) { oa::call c; c.name = "give"; c.arguments = "6000"; r.calls.push_back(c); }
-                else r.content = "a.cc\n```\n" + std::to_string(sent) + "\n```\n";
+                else r.content = sent > 4 ? "Done." : "a.cc\n```\n" + std::to_string(sent) + "\n```\n";
                 if(sent == 4) of_second = t;
                 return r;
             }, [](const jcode::reply&) { jcode::delivered d; d.wrote = true; return d; },
-            [&]() { jcode::built r; r.ran = true; r.passed = sent == 4; r.output = "no"; return r; }, {}, 3, within);
+            [&]() { jcode::built r; r.ran = true; r.passed = sent >= 4; r.output = "no"; return r; }, {}, 3, within);
 
-        ok("  and what goes in the second is what is oldest then", sent == 4 && b.let_go > 2 && b.let_go < 6 && b.turns_gone == 2 * b.let_go &&
+        ok("  and what goes in the second is what is oldest then", sent == 5 && b.let_go > 2 && b.let_go < 6 && b.turns_gone == 2 * b.let_go &&
            of_second.size() > 2 && of_second[0].content == "the rules" && of_second[1].content == "earlier " + std::to_string(b.let_go) &&
            std::count_if(of_second.begin(), of_second.end(), [](const ai::message& t) { return t.content == "go"; }) == 1,
            std::to_string(sent) + " " + std::to_string(b.let_go) + " " + (of_second.size() > 1 ? of_second[1].content.substr(0, 30) : ""));
+
+        // All of them gone in the first, there is nothing more to let go of, and
+        // what was asked is not taken for one.
+        {
+            std::vector<ai::message> few(turns.begin(), turns.begin() + 7);
+            few.push_back({ "user", "go" });
+            jcode::bounds three(0, 8192);
+            three.earlier = std::vector<std::size_t>(3, 2);
+            int n = 0, built = 0;
+
+            const jcode::attempts g = jcode::until_built(few, { give }, [&](const std::vector<ai::message>&, const std::string&) {
+                    oa::answer r;
+                    n++;
+                    if(n == 1 || n == 3) { oa::call c; c.name = "give"; c.arguments = "12000"; r.calls.push_back(c); }
+                    else r.content = built >= 2 ? "Done." : "a.cc\n```\n" + std::to_string(n) + "\n```\n";
+                    return r;
+                }, [](const jcode::reply&) { jcode::delivered d; d.wrote = true; return d; },
+                [&]() { jcode::built r; r.ran = true; r.passed = ++built >= 2; r.output = "no"; return r; }, {}, 3, three);
+
+            ok("  nor what was asked, when they are all gone", g.let_go == 3 && g.turns_gone == 6 && g.turns.size() > 1 && g.turns[1].content == "go",
+               std::to_string(g.let_go) + " " + (g.turns.size() > 1 ? g.turns[1].content.substr(0, 40) : ""));
+        }
 
         ok("  over all the attempts of a prompt", a.why == jcode::settled::built && a.let_go >= 2 && a.turns_gone == 2 * a.let_go &&
            a.turns[1].content == (a.let_go < 6 ? "earlier " + std::to_string(a.let_go) : "go"), std::to_string(a.let_go) + " " + a.turns[1].content.substr(0, 40) + " " + a.detail);

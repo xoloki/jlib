@@ -86,6 +86,7 @@ const char* HELP[] = {
     "/rules           what the model may read, edit and run, and what was agreed to",
     "/undo [N]        put back what the last prompt changed, or the last N; /redo takes that back",
     "/monitors        what is watched while this runs, and /monitors stop NAME or start NAME",
+    "/compact         have the model put the conversation together in a note, and go on from that",
     "/new             start a fresh conversation: earlier prompts are not sent",
     "/sessions        this project's saved sessions, for --resume ID",
     "",
@@ -282,7 +283,9 @@ void replay(const std::vector<std::vector<ai::message> >& conversation, transcri
             // After the first, a user's turn is a failed build, sent back.
             std::vector<std::string> events;
 
-            if(m.role == "user" && first && monitor::made(m.content, events))
+            if(m.role == "user" && first && jcode::is_noted(m.content))
+                t.add(kind::note, "the conversation before this, put together in a note:");
+            else if(m.role == "user" && first && monitor::made(m.content, events))
                 for(const std::string& l : events) t.add(kind::note, l);
             else if(m.role == "user" && first) t.add(kind::you, m.content);
             else if(m.role == "user")
@@ -713,6 +716,14 @@ bool command(const std::string& line, state& s, transcript& t,
         s.question = again ? "bring back what was undone?"
                    : p.prompts == 1 ? "undo what the last prompt changed?"
                                     : "undo what the last " + std::to_string(p.prompts) + " prompts changed?";
+
+        return true;
+    }
+
+    if(c == "compact") {
+        if(s.working) t.add(kind::note, "a reply is still coming -- wait for it, or Escape it, and then /compact");
+        else if(s.conversation.size() < 2) t.add(kind::note, "there is too little of a conversation to put together");
+        else s.compact = true;
 
         return true;
     }

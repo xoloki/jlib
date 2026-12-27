@@ -248,6 +248,15 @@ struct state {
      *  1: what earlier prompts are fitted by (#600). */
     double density = 1;
 
+    /**
+     * The conversation is to be put together in a note, or is being (#600); the
+     * note, once it has come; and what is to be sent then, with whether it was
+     * an event. Not tried twice for the same.
+     */
+    bool compact = false, compacting = false;
+    std::string note, after;
+    bool after_event = false, tried = false;
+
     /** Whether it has been said that the conversation is nearly full. */
     bool full_said = false;
 
@@ -452,6 +461,10 @@ struct options {
     /** What programs are lent of the environment (#580). */
     std::vector<lend::loan> loans;
 
+    /** Whether a long conversation is put together in a note by itself, before
+     *  its oldest prompts would be left out (#600). */
+    bool compact = true;
+
     /** What is run to watch, for as long as this does (#591). */
     std::vector<monitor::spec> monitors;
     bool watch = true;
@@ -556,6 +569,7 @@ enum class news {
     layout,    ///< what lay_out() decided, for /files
     tally,     ///< rounds and attempts consumed, at the end of a request
     models,    ///< what the server lists, or why it would not
+    compacted, ///< the note that a conversation was put together in (#600)
     remember,  ///< this prompt's turns, for the next one (#461)
     reading    ///< how far the server says prefill has got (#451)
 };

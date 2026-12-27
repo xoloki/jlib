@@ -147,6 +147,11 @@ void absorb(const event& e, state& s, transcript& t) {
 
         return;
 
+    case news::compacted:
+        s.note = e.text;
+
+        return;
+
     case news::remember:
         s.conversation.push_back(e.turns);
 
@@ -308,6 +313,9 @@ void usage(std::ostream& o, const char* me) {
       << "                  the model when nothing else is going on\n"
       << "  --monitor-rounds N  how many rounds events may have with nobody\n"
       << "                  typing in between (50); --no-monitors runs none\n"
+      << "  --no-compact    leave out the oldest prompts of a long conversation;\n"
+      << "                  otherwise the model puts it together in a note first,\n"
+      << "                  as /compact has it do\n"
       << "  --no-commands   the model may not run commands. Otherwise it can,\n"
       << "                  and is asked about those that write; --commands\n"
       << "  --no-sandbox    let the build do anything that you can; without it\n"
@@ -395,6 +403,7 @@ int main(int argc, char** argv) {
         { "--sandbox", "sandbox", "on" }, { "--no-sandbox", "sandbox", "off" },
         { "--commands", "commands", "on" }, { "--no-commands", "commands", "off" },
         { "--monitors", "monitors", "on" }, { "--no-monitors", "monitors", "off" },
+        { "--compact", "compact", "on" }, { "--no-compact", "compact", "off" },
         { "--mouse", "mouse", "on" },   { "--no-mouse", "mouse", "off" },
         { 0, 0, 0 }
     };
@@ -722,13 +731,16 @@ int main(int argc, char** argv) {
     std::chrono::steady_clock::time_point began;
 
     // Send `text`: on a thread of its own, and what comes of it by `worker`.
-    const auto go = [&](const std::string& text, bool woken = false) {
+    const auto go = [&](const std::string& text, bool woken = false, bool compact = false) {
         s.of_event = woken;
+        s.compacting = compact;
+        s.note.clear();
 
         // What it is about has been shown.
-        if(!woken) t.add(kind::you, text);
+        if(compact) t.add(kind::note, "putting the conversation together in a note, to go on from:");
+        else if(!woken) t.add(kind::you, text);
 
-        if(!s.titled) s.task = woken ? jlib::apps::monitor::title(text) : text;
+        if(!s.titled && !compact) s.task = woken ? jlib::apps::monitor::title(text) : text;
 
         worker.reset(new sys::relay<event>());
 
@@ -737,6 +749,11 @@ int main(int argc, char** argv) {
         // By value into the thread: see `job`, which is copied for
         // exactly this.
         job j = compose(o, s, text);
+
+        if(compact) {
+            j.compact = true;
+            j.names.clear();
+        }
 
         // What is left of what they may have. Reaching it ends the prompt as
         // reaching `rounds` does, and says so.
@@ -766,6 +783,75 @@ int main(int argc, char** argv) {
         s.prefill_done = s.prefill_total = 0;
     };
 
+    // **A long conversation is put together first** (#600), where its oldest
+    // prompts would be left out for this one.
+    const auto send = [&](const std::string& text, bool woken = false) {
+        std::size_t forgotten = 0, cost = 0;
+
+        if(o.compact && !s.tried && s.conversation.size() > 2)
+            jcode::fit(s.conversation, std::size_t(double(o.context / 2) / s.density), forgotten, cost);
+
+        if(!forgotten) { s.tried = false; go(text, woken); return; }
+
+        s.after = text;
+        s.after_event = woken;
+        s.tried = true;
+
+        go(jcode::ask_for_note(), woken, true);
+    };
+
+    // What came of that: the conversation is the note and the last of it.
+    const auto compacted = [&](std::string& prompt, std::size_t& caret) {
+        s.compacting = false;
+
+        if(!s.note.empty()) {
+            const std::string was = s.session.id;
+
+            std::vector<std::vector<ai::message> > next{ jcode::noted(s.note) };
+            std::size_t forgotten = 0, cost = 0;
+
+            // The last two, word for word, if they are not long.
+            const std::size_t from = s.conversation.size() > 2 ? s.conversation.size() - 2 : 1;
+            const std::vector<std::vector<ai::message> > last(s.conversation.begin() + std::ptrdiff_t(from), s.conversation.end());
+
+            jcode::fit(last, std::size_t(double(o.context / 8) / s.density), forgotten, cost);
+            next.insert(next.end(), last.begin() + std::ptrdiff_t(forgotten), last.end());
+
+            t.add(kind::note, "it goes on from that note" +
+                              (next.size() > 1 ? " and the last " + std::string(next.size() == 2 ? "prompt" : "two prompts") + ", word for word" : std::string()) +
+                              (was.empty() ? std::string() : "; all of it is saved as " + was + ", for --resume"));
+
+            s.conversation = next;
+
+            // A session of its own, so that the one before stays as it was.
+            s.session = session::saved();
+            s.full_said = false;
+        }
+        else t.add(kind::note, "the conversation is as it was");
+
+        s.note.clear();
+
+        const std::string text = s.after;
+        const bool woken = s.after_event, stopped = s.cancelling;
+
+        s.after.clear();
+        s.after_event = false;
+
+        if(text.empty()) { s.tried = false; return; }
+
+        // Escape was for what it was about to do as well, and what somebody
+        // typed is theirs.
+        if(stopped) {
+            s.tried = false;
+
+            if(!woken && prompt.empty()) { prompt = text; caret = prompt.size(); }
+
+            return;
+        }
+
+        send(text, woken);
+    };
+
     std::string prompt;
     std::size_t caret = 0;
 
@@ -782,7 +868,7 @@ int main(int argc, char** argv) {
     input_history history;
 
     for(const std::vector<ai::message>& asked : s.conversation)
-        if(std::vector<std::string> none; !asked.empty() && !jlib::apps::monitor::made(asked[0].content, none)) history.sent(asked[0].content);
+        if(std::vector<std::string> none; !asked.empty() && !jcode::is_noted(asked[0].content) && !jlib::apps::monitor::made(asked[0].content, none)) history.sent(asked[0].content);
 
     sc.draw(t, s, prompt, caret);
 
@@ -865,9 +951,9 @@ int main(int argc, char** argv) {
                 s.total_elapsed += s.last_elapsed;
                 s.requests++;
 
+                if(s.compacting) s.rounds_used = 1;
                 if(s.of_event) s.by_events += std::max(1u, s.rounds_used);
                 s.streaming = false;
-                s.cancelling = false;
 
                 // The last entry is finished whether or not the stream said
                 // so: a cancelled reply has no [DONE] and must not have the
@@ -884,14 +970,23 @@ int main(int argc, char** argv) {
                 keep(store.get(), o, s, t);
 
                 // Well before it is in the way (#600).
-                if(s.context_used >= s.budget - s.budget / 4) {
+                if(s.compacting) {}
+                else if(s.context_used >= s.budget - s.budget / 4) {
                     if(!s.full_said)
                         t.add(kind::note, "this conversation has come to " + jlib::apps::juanaco::grouped(s.context_used) + " of the " + jlib::apps::juanaco::grouped(s.budget) +
-                                          " tokens that `context` allows. The oldest prompts are left out as room is needed; /new begins a fresh one");
+                                          " tokens that `context` allows. " + (o.compact ? "It is put together in a note when room is needed, or by /compact now"
+                                                                                             : "The oldest prompts are left out as room is needed; /compact puts it together in a note") + ", and /new begins afresh");
 
                     s.full_said = true;
                 }
                 else s.full_said = false;
+
+                if(s.compacting) {
+                    compacted(prompt, caret);
+                    keep(store.get(), o, s, t);
+                }
+
+                if(!worker) s.cancelling = false;
 
                 moved = true;
             }
@@ -936,7 +1031,7 @@ int main(int argc, char** argv) {
                     const std::string text = s.monitors->take();
 
                     s.waiting = 0;
-                    go(text, true);
+                    send(text, true);
                     moved = true;
                 }
             }
@@ -1081,7 +1176,7 @@ int main(int argc, char** argv) {
                         t.add(kind::note, "every write is asked about first, then");
                     }
 
-                    go(text);
+                    send(text);
                 }
 
                 ui::flush();
@@ -1208,7 +1303,12 @@ int main(int argc, char** argv) {
 
                     ui::flush();
                 }
-                else go(text);
+                else send(text);
+            }
+
+            if(s.compact) {
+                s.compact = false;
+                go(jcode::ask_for_note(), false, true);
             }
 
             sc.draw(t, s, prompt, caret);

@@ -20,6 +20,7 @@
 
 #include <jlib/apps/harness/session.hh>
 
+#include <jlib/apps/harness/jcode.hh>
 #include <jlib/apps/harness/monitor.hh>
 
 #include <jlib/ai/openai.hh>
@@ -340,7 +341,10 @@ std::vector<listed> store::list() const {
             l.prompts = s.conversation.size();
 
             if(!s.conversation.empty() && !s.conversation[0].empty()) {
-                const std::string text = monitor::title(s.conversation[0][0].content);
+                // One that goes on from a note is called by what came next.
+                const bool from_note = jcode::is_noted(s.conversation[0][0].content);
+                const std::string text = !from_note ? monitor::title(s.conversation[0][0].content) :
+                    "from a note" + (s.conversation.size() > 1 && !s.conversation[1].empty() ? ", " + monitor::title(s.conversation[1][0].content) : "");
 
                 l.first = text.substr(0, text.find('\n'));
             }

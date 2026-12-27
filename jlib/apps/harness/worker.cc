@@ -230,6 +230,9 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         tools.push_back(fetch::make(may, pages));
     }
 
+    // It is to write, and to do nothing.
+    if(j.compact) tools.clear();
+
     // Read again for every request, as the files are, so an edit to them
     // applies to the next prompt (#492).
     jcode::source instructions;
@@ -254,13 +257,15 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     const std::size_t spent = plan.estimate + jcode::estimate_tokens(aside);
 
     const std::vector<ai::message> earlier =
-        jcode::fit(j.earlier, std::size_t(double(std::min(j.context > spent ? j.context - spent : 0, j.context / 2)) / j.density),
+        jcode::fit(j.earlier, std::size_t(double(std::min(j.context > spent ? j.context - spent : 0,
+                                                          j.compact ? j.context - j.context / 8 : j.context / 2)) / j.density),
                    forgotten, carried_cost);
 
     if(forgotten)
         say(kind::note, "left out the " + std::to_string(forgotten) +
-                        " oldest earlier prompt(s): together they have at most "
-                        "half of the context, and what the files leave");
+                        " oldest earlier prompt(s): " +
+                        (j.compact ? "the rest is as much as the model can be sent"
+                                   : "together they have at most half of the context, and what the files leave"));
 
     // **What the model will actually see, for /files.** lay_out() decides it
     // and records why, and none of that was visible after the one line
@@ -584,6 +589,26 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
     for(std::size_t k = 1; k < plan.turns.size(); k++)
         opening.push_back({ plan.turns[k].first, plan.turns[k].second });
+
+    // **Nothing that the note says is done** (#600): a block of code in it is no
+    // file to be written, so it does not go the way of a reply.
+    if(j.compact) {
+        const jcode::conversation talk = jcode::converse(opening, tools, once, jcode::bounds(1));
+
+        event e;
+
+        e.n = news::compacted;
+
+        if(talk.why == jcode::ending::answered && r.wanted()) e.text = talk.text;
+        else if(r.wanted()) say(kind::note, std::string("no note came of it: ") + jcode::spell(talk.why) + (talk.detail.empty() ? "" : ": " + talk.detail));
+
+        r.emit(e);
+
+        if(read || wrote)
+            say(kind::note, grouped(read) + " in, " + grouped(wrote) + " out" + (j.priced ? ", " + dollars(j.costs.of(read, wrote)) : std::string()));
+
+        return;
+    }
 
     jcode::bounds within(j.rounds, j.context);
 
