@@ -398,6 +398,166 @@ static void proofs() {
         std::remove(file.c_str());
 }
 
+static const std::string LIST = "jcurve-test.list";
+
+/** A commitment to the value, its blind left in BLIND. */
+static std::string commit(const std::string& value) {
+    spill(VALUE, "scalar:" + value + "\n");
+    std::remove(BLIND.c_str());
+
+    return run({ "--commit", "--value-in", VALUE, "--blind-out", BLIND }).out;
+}
+
+/** Each way of spoiling a good proof that is in PROOF's format. */
+static void spoiled(const std::string& good, const std::vector<std::string>& verify) {
+    const std::size_t last = good.rfind('\n', good.size() - 2) + 1;
+    const std::size_t first = good.find('\n') + 1;
+    const std::size_t second = good.find('\n', first) + 1;
+    const std::pair<const char*, std::string> bad[] = {
+        { "another version", "schnorr:1\n" + good.substr(first) },
+        { "a missing last field", good.substr(0, last) },
+        { "a missing field and newline", good.substr(0, last - 1) },
+        { "a missing first field", good.substr(0, first) + good.substr(second) },
+        { "a changed response",
+          good.substr(0, last) + good.substr(last, good.find(':', last) - last) +
+          ":scalar:" + ONE + "\n" },
+        { "something after it", good + "x\n" },
+        { "a very long file", good + std::string(20000, 'x') }
+    };
+
+    for(const auto& b : bad) {
+        spill(PROOF, b.second);
+        const result r = run(verify);
+        ok(std::string(b.first) + " is refused",
+           r.status == 1 && r.out.empty() && r.err.find("basic_string") == std::string::npos,
+           r.err);
+    }
+}
+
+static void bits() {
+    std::cout << "\nbit proofs\n";
+
+    const std::string zero(64, '0');
+    const std::string two = "02" + std::string(62, '0');
+    const std::vector<std::string> prove = { "--prove-bit", "--value-in", VALUE, "--blind-in", BLIND };
+
+    for(const std::string& value : { zero, ONE }) {
+        const std::string C = line(commit(value));
+        const result made = run(prove);
+        ok("a bit proof is made",
+           made.status == 0 && made.out.compare(0, 12, "groth-bit:1\n") == 0, made.err);
+        spill(PROOF, made.out);
+
+        const std::vector<std::string> verify = { "--verify-bit", "--commitment", C,
+                                                  "--proof", PROOF };
+        ok("it verifies", run(verify).out == "ok\n");
+
+        const std::string other = line(commit(value));
+        const result r = run({ "--verify-bit", "--commitment", other, "--proof", PROOF });
+        ok("not for another commitment", r.status == 1 && r.out.empty(), r.out);
+
+        spoiled(made.out, verify);
+    }
+
+    commit(two);
+    const result r = run(prove);
+    ok("there is no proof that two is a bit", r.status == 1 && r.out.empty(), r.out);
+}
+
+static void one_of() {
+    std::cout << "\none-of-many proofs\n";
+
+    const std::string zero(64, '0');
+    const std::vector<std::string> prove = { "--prove-one-of", "--commitments", LIST,
+                                             "--blind-in", BLIND };
+    const std::vector<std::string> verify = { "--verify-one-of", "--commitments", LIST,
+                                              "--proof", PROOF };
+
+    // Sizes on and off a power of two, with the zero first, inside and last.
+    for(const std::pair<int, int> size : { std::make_pair(2, 0), std::make_pair(3, 2),
+                                           std::make_pair(5, 1) }) {
+        std::vector<std::string> others;
+
+        for(int i = 0; i < size.first - 1; i++)
+            others.push_back(commit(ONE));
+
+        others.insert(others.begin() + size.second, commit(zero));
+
+        std::string list;
+        for(const std::string& C : others)
+            list += C;
+
+        spill(LIST, list);
+
+        const result made = run(prove);
+        ok("a proof among " + std::to_string(size.first) + " is made",
+           made.status == 0 && made.out.compare(0, 15, "groth-one-of:1\n") == 0, made.err);
+        spill(PROOF, made.out);
+        ok("it verifies", run(verify).out == "ok\n");
+
+        others[size.second] = commit(zero);
+        std::string changed;
+        for(const std::string& C : others)
+            changed += C;
+
+        spill(LIST, changed);
+        const result r = run(verify);
+        ok("not against another list", r.status == 1 && r.out.empty(), r.out);
+
+        spill(LIST, list);
+        spoiled(made.out, verify);
+    }
+
+    {
+        spill(LIST, commit(ONE) + "commitment:" + std::string(64, '0') + "\n");
+
+        for(const std::vector<std::string>& command : { prove, verify }) {
+            const result r = run(command);
+            ok(command[0] + " refuses the identity in a list",
+               r.status == 1 && r.out.empty() && r.err.find("identity") != std::string::npos,
+               r.err);
+        }
+    }
+
+    const std::string a = commit(ONE), b = commit(ONE);
+
+    spill(LIST, a + b);
+    const result none = run(prove);
+    ok("with no zero there is no proof",
+       none.status == 1 && none.out.empty() &&
+       none.err.find("holds zero") != std::string::npos, none.err);
+
+    std::string most;
+    for(int i = 0; i < 65537; i++)
+        most += a;
+
+    spill(LIST, most);
+    const result longer = run(prove);
+    ok("more than 65536 commitments are refused",
+       longer.status == 1 && longer.err.find("too long") != std::string::npos, longer.err);
+
+    spill(LIST, a);
+    const result alone = run(prove);
+    ok("one commitment is too few to hide among",
+       alone.status == 1 && alone.err.find("fewer than two") != std::string::npos, alone.err);
+
+    const std::pair<const char*, std::string> bad[] = {
+        { "an empty list", "" },
+        { "one commitment", a },
+        { "an empty line", a + "\n" + b },
+        { "a public key in the list", a + "public:" + G + "\n" }
+    };
+
+    for(const auto& l : bad) {
+        spill(LIST, l.second);
+        const result r = run(prove);
+        ok(std::string(l.first) + " is refused", r.status == 1 && r.out.empty(), r.out);
+    }
+
+    for(const std::string& file : { LIST, VALUE, BLIND, PROOF })
+        std::remove(file.c_str());
+}
+
 static void arguments() {
     std::cout << "\narguments\n";
 
@@ -413,6 +573,11 @@ static void arguments() {
        help.out.find("--open") != std::string::npos &&
        help.out.find("--prove") != std::string::npos &&
        help.out.find("--verify") != std::string::npos &&
+       help.out.find("--prove-bit") != std::string::npos &&
+       help.out.find("--verify-bit") != std::string::npos &&
+       help.out.find("--prove-one-of") != std::string::npos &&
+       help.out.find("--verify-one-of") != std::string::npos &&
+       help.out.find("--commitments") != std::string::npos &&
        help.out.find("--value-in") != std::string::npos &&
        help.out.find("--blind-in") != std::string::npos &&
        help.out.find("--blind-out") != std::string::npos &&
@@ -431,6 +596,9 @@ static void arguments() {
         { "--commit", "--value-in", KEY, "--blind-out", "-" },
         { "--open", "--commitment", "x", "--value-in", "-", "--blind-in", "-" },
         { "--prove", "--secret-in", KEY, "--public", "x" },
+        { "--prove-bit", "--value-in", KEY },
+        { "--prove-one-of", "--commitments", "-", "--blind-in", "-" },
+        { "--verify-one-of", "--commitments", KEY, "--proof", KEY, "--message", "x" },
         { "--commit", "--value-in", "scalar:" + ONE, "--blind-out", KEY },
         { "--check", "scalar:" + ONE, "--check", "scalar:" + ONE },
         { "--gen-key", "--secret-out", KEY, "--secret-out", OTHER }
@@ -468,6 +636,8 @@ int main() {
     checks();
     commitments();
     proofs();
+    bits();
+    one_of();
     arguments();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << "\n";
