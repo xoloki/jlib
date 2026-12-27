@@ -106,6 +106,10 @@ libsigc++ and glibmm are gone — `sys/signal.hh` and `std::` replaced them.
 is copied in rather than bind-mounted, because a bind mount on macOS crosses the
 VM's filesystem layer and is dramatically slower. See `DOCKER`.
 
+`.github/workflows/linux.yml` does the same for each pull request, on x86-64 and arm64: it builds that image
+and runs `tools/ci/suite.sh` in it, which can be run at home as well. A test that begins to skip is a failure
+there, unless `tools/ci/skips.txt` has it. macOS is not in it, and is for whoever makes the change.
+
 `tools/perf/` holds the measurement programs — decode and prefill timing, a
 per-kernel breakdown, and what the device will actually move. Built only with
 `--enable-perf` and never by `make check`: they need a model file, take

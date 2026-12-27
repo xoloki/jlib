@@ -1,0 +1,52 @@
+# The suite on Linux, on both architectures, for each pull request and for
+# master after a merge. macOS is not here: its tests of the GPU and of a real
+# model want a machine that has them.
+#
+# It is the image of the Dockerfile, so what fails here can be had at home:
+#
+#     docker build -t jlib-ci .
+#     docker run --rm --init jlib-ci sh tools/ci/suite.sh
+name: linux
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+# Anybody can open a pull request, and what it runs here is theirs. It can read
+# what everybody can read, and there are no secrets to be had.
+permissions:
+  contents: read
+
+# Another push to a pull request ends the run of the one before. On master each
+# commit has its own.
+concurrency:
+  group: linux-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    name: suite (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86-64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+
+    steps:
+      # By its commit, since a tag can be moved to another.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build -t jlib-ci .
+
+      # With an end to the memory, so that a test that takes all of it is a
+      # test that failed, and not a machine that went away.
+      - name: Test
+        run: docker run --rm --init --memory 12g --memory-swap 12g jlib-ci sh tools/ci/suite.sh

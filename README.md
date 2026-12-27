@@ -126,6 +126,8 @@ make check
 make install
 ```
 
+Each pull request is built and tested on Linux, on x86-64 and arm64, by `.github/workflows/linux.yml`. To have the same at home: `docker build -t jlib-ci . && docker run --rm --init jlib-ci sh tools/ci/suite.sh`.
+
 `autogen.sh` is a one-line autoreconf and is only needed from a git checkout. It wants autoconf, automake, libtool, pkg-config and autoconf-archive — the last for `AX_CXX_COMPILE_STDCXX` and `AX_PTHREAD`.
 
 Missing either of the last two used to be hard to read. Without pkg-config, `PKG_CHECK_MODULES` goes unexpanded and autoconf complains about an `AC_` macro nested inside one, 180 lines further down — "possibly undefined macro: AC_CHECK_LIB", which names a macro that is obviously defined. Without autoconf-archive it is worse: autoconf's pattern check does not cover `AX_`, so nothing is reported, autoreconf succeeds, and configure fails much later with "AX_PTHREAD: command not found". configure.ac now checks for both and names the package.
