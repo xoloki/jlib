@@ -32,7 +32,7 @@ if ! ls tests/*.trs > /dev/null 2>&1; then
 fi
 
 # With what a test came to first: PASS, SKIP, FAIL and so on.
-came_to() { grep -lE "^:test-global-result: ($1)" tests/*.trs | sed 's|^tests/||; s|\.trs$||' | sort; }
+came_to() { grep -lE "^:global-test-result: ($1)" tests/*.trs | sed 's|^tests/||; s|\.trs$||' | sort; }
 
 for t in $(came_to 'FAIL|ERROR|XPASS'); do
     status=1
