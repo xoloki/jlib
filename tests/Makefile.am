@@ -158,10 +158,6 @@ TESTS = \
 	util_date_test \
 	util_rfc2047_test \
 	util_headers_test \
-	util_headers_set_test \
-	util_headers_manual_test \
-	util_headers_fold_test \
-	util_headers_angie_test \
 	util_xml_test \
 	util_html_test \
 	util_html_tree_test \
@@ -447,17 +443,9 @@ util_regex_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 util_codec_test_SOURCES         = util_codec_test.cc
 util_codec_test_LDADD           = $(JUTIL_LA)
 
-util_headers_set_test_SOURCES = util_headers_set_test.cc
-util_headers_set_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 
 util_headers_test_SOURCES = util_headers_test.cc
-util_headers_test_LDADD   = $(JUTIL_LA)
-util_headers_manual_test_SOURCES = util_headers_manual_test.cc
-util_headers_manual_test_LDADD   = $(JUTIL_LA)
-util_headers_fold_test_SOURCES = util_headers_fold_test.cc
-util_headers_fold_test_LDADD   = $(JUTIL_LA)
-util_headers_angie_test_SOURCES = util_headers_angie_test.cc
-util_headers_angie_test_LDADD   = $(JUTIL_LA)
+util_headers_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 util_jinja_test_SOURCES = util_jinja_test.cc jinja_templates.hh
 util_jinja_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 
@@ -509,7 +497,7 @@ app_mail_test_SOURCES = app_mail_test.cc $(top_srcdir)/jlib/apps/mail/account.cc
                         $(top_srcdir)/jlib/apps/mail/message.cc
 app_mail_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
-app_jmail_test_SOURCES = app_jmail_test.cc certificate.hh mailserver.hh
+app_jmail_test_SOURCES = app_jmail_test.cc certificate.hh confined.hh mailserver.hh
 app_jmail_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jynx_run_test_SOURCES = app_jynx_run_test.cc httpserver.hh pty.hh

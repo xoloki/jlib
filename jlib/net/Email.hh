@@ -28,6 +28,8 @@
 #include <string>
 #include <set>
 
+#include <jlib/net/address.hh>
+
 #include <jlib/util/Headers.hh>
 
 namespace jlib {
@@ -109,8 +111,22 @@ namespace jlib {
             void set(const std::string& key,std::string val);
             void add(const std::string& key,std::string val);
 
+            /**
+             * A header as it came, and "" if there is none.  Not decoded: see
+             * util::Headers, and text() and mailboxes() below.
+             */
             std::string find(const std::string& key) const { return operator[](key); }
             std::string operator[](const std::string& key) const;
+
+            /** A header that is text, a Subject say, for somebody to read, as UTF-8. */
+            std::string text(const std::string& key) const;
+
+            /**
+             * Those that a From, a To or a Cc names, with their names decoded.
+             *
+             * @throws address::exception if it cannot be read as addresses
+             */
+            std::vector<mailbox> mailboxes(const std::string& key) const;
             Email& operator[](unsigned int i) { return m_attach[i]; }
 
             void push_front(const Email& e) { m_attach.insert(m_attach.begin(),e); }

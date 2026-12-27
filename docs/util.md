@@ -46,9 +46,8 @@ Counting references to `abnf` against `find`/`substr` in each implementation, th
 | `content_type` | 7 | 10 |
 | `encoded_word` | 6 | 5 |
 | `xml` | 5 | 3 |
-| **`Headers`** | **0** | **20** |
 
-`Headers` is the one component that never made the move. It is also the best-tested thing here — five dedicated test files — which is the argument for leaving it alone and the reason to be suspicious of that argument.
+`Headers` was at the bottom of that table with 0 and 20, the one component that never made the move, and the five test files that it had were a reason to be suspicious rather than to leave it alone: four of them asserted next to nothing. It was written again for #606. It is by hand still, since what splits a header section is a line break, a space and a colon, and it is in neither column now: what a value *means* is for the parser of that kind of value, and `Headers` no longer has an opinion.
 
 `html`, `css` and `page` are in neither column, because they are written out by hand and that is the right way to do it. [Its own section](#html-which-has-no-grammar-at-all) says why.
 
@@ -138,9 +137,13 @@ The second reason is the more interesting one: jhttpd eventually wants to read r
 
 ## Headers, folding, and encoded-words
 
-A header set is not a map of strings. A field can repeat, a value can fold across lines, and anything non-ASCII arrives as an RFC 2047 encoded-word — `=?UTF-8?Q?...?=` — which `encoded_word.hh` decodes and `Headers` calls through `decode(value, charset)`.
+A header set is not a map of strings. A field can repeat, a value can fold across lines, and anything non-ASCII arrives as an RFC 2047 encoded-word — `=?UTF-8?Q?...?=` — which `encoded_word.hh` decodes.
 
-`studly_caps` lives in `util.hh` and exists for this: field names go out capitalised, `Content-Type` rather than `content-type`, because some receivers still care.
+**A value is kept as it came, and decoding is asked for.** `h["Subject"]` is the raw value on one line, and `h.text("Subject")` is UTF-8 for somebody to read. It matters most for a `From`. `=?utf-8?Q?boss=40work.example=2C?= <evil@example.com>` is one address with a strange name. Decoded before it is parsed, it is two addresses and the first is boss@work.example, which is what this library said until #606. So addresses come from `net::mailbox::parse_header()`, or `Email::mailboxes()`, which parse first and decode the names after.
+
+**What goes in cannot be two headers.** `set()` and `add()` refuse a line break, and `set_text()` encodes what somebody typed.
+
+A field goes out with its name spelled and its lines broken as they came in.
 
 ## What `util.hh` is for now
 

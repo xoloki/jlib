@@ -192,6 +192,23 @@ public:
     static std::vector<mailbox> parse_list(std::string_view s);
     static std::vector<mailbox> parse_list(std::string_view s, const policy& p);
 
+    /**
+     * The mailboxes of a From, a To or a Cc, as a mail has them.
+     *
+     * As parse_list(), and then the names are decoded, RFC 2047, to UTF-8.  In
+     * that order: a name may decode to something that looks like an address,
+     * and is a name all the same.
+     *
+     *     =?utf-8?Q?boss=40work.example=2C?= <evil@example.com>
+     *
+     * is one mailbox, evil@example.com, whose name is "boss@work.example,".
+     *
+     * jlib: an encoded word may have in it what RFC 2047 5 does not allow in
+     * one that is part of a name, a "." say.  Many do.
+     */
+    static std::vector<mailbox> parse_header(std::string_view s);
+    static std::vector<mailbox> parse_header(std::string_view s, const policy& p);
+
     /** The display name, unquoted, or "" when there was none. */
     const std::string& name() const { return m_name; }
 

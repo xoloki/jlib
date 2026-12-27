@@ -44,11 +44,9 @@ namespace jlib {
 
                 std::string::size_type i=0, j;
 
-                while( (j=ret.find("-",i)) != ret.npos) {
-                    if(j+1 < ret.length()) {
-                        ret[j+1] = toupper(ret[j+1]);
-                        i = j+1;
-                    }
+                while( (j=ret.find("-",i)) != ret.npos && j+1 < ret.length()) {
+                    ret[j+1] = toupper(ret[j+1]);
+                    i = j+1;
                 }
             }
             return ret;
@@ -56,6 +54,11 @@ namespace jlib {
 
 
         std::vector<std::string> tokenize(const std::string& s, const std::string& d, bool split_delim) {
+            // Nothing is between every two characters, and there was no end to
+            // looking for it.  IMAP says NIL for a delimiter where folders have
+            // none in them.
+            if(d.empty()) return { s };
+
             std::vector<std::string> ret;
             
             std::string::size_type i=0, j;
@@ -78,6 +81,11 @@ namespace jlib {
         }
 
         std::list<std::string> tokenize_list(const std::string& s, const std::string& d, bool split_delim) {
+            // Nothing is between every two characters, and there was no end to
+            // looking for it.  IMAP says NIL for a delimiter where folders have
+            // none in them.
+            if(d.empty()) return { s };
+
             std::list<std::string> ret;
             
             std::string::size_type i=0, j;

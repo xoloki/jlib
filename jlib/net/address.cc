@@ -22,6 +22,7 @@
 #include <jlib/net/rfc5322.hh>
 
 #include <jlib/util/abnf.hh>
+#include <jlib/util/encoded_word.hh>
 
 #include <set>
 #include <string>
@@ -452,6 +453,70 @@ std::vector<mailbox> mailbox::parse_list(std::string_view s, const policy& p)
     reader::addresses(run(grammar_for(p), "address-list", s), out);
 
     return out;
+}
+
+std::vector<mailbox> mailbox::parse_header(std::string_view s)
+{
+    return parse_header(s, policy());
+}
+
+std::vector<mailbox> mailbox::parse_header(std::string_view s, const policy& p)
+{
+    // Each encoded word is one atom while the addresses are read: a mark that is
+    // nowhere in there, and its number.
+    std::string mark = "=w";
+    while(s.find(mark) != s.npos) mark += 'w';
+
+    std::string rest;
+    std::vector<std::string> hidden;
+
+    for(std::size_t at = 0; at < s.size(); ) {
+        std::size_t end = s.npos;
+
+        if(s.compare(at, 2, "=?") == 0) {
+            // The charset, the encoding, and then the "?=" that ends the text.
+            end = s.find('?', at + 2);
+            if(end != s.npos) end = s.find('?', end + 1);
+            if(end != s.npos) end = s.find("?=", end + 1);
+            if(end != s.npos && s.substr(at, end - at).find_first_of(" \t\r\n") != s.npos) end = s.npos;
+        }
+
+        if(end == s.npos) {
+            rest += s[at++];
+            continue;
+        }
+
+        rest += mark + std::to_string(hidden.size()) + "=";
+        hidden.emplace_back(s.substr(at, end + 2 - at));
+        at = end + 2;
+    }
+
+    const auto shown = [&](std::string t) {
+        for(std::size_t at = 0; (at = t.find(mark, at)) != t.npos; ) {
+            const std::size_t from = at + mark.size(), end = t.find('=', from);
+
+            if(end == t.npos) break;
+
+            const std::string& was = hidden.at(std::stoul(t.substr(from, end - from)));
+
+            t.replace(at, end + 1 - at, was);
+            at += was.size();
+        }
+
+        return t;
+    };
+
+    std::vector<mailbox> all = parse_list(rest, p);
+
+    for(mailbox& m : all) {
+        m.m_name = util::rfc2047::text(shown(m.m_name));
+        m.m_group = util::rfc2047::text(shown(m.m_group));
+        m.m_source = shown(m.m_source);
+        m.m_addr.m_local = shown(m.m_addr.m_local);
+        m.m_addr.m_domain = shown(m.m_addr.m_domain);
+    }
+
+    return all;
 }
 
 std::string mailbox::str() const

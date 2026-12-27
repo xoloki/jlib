@@ -27,7 +27,6 @@
 
 #include <jlib/util/encoded_word.hh>
 #include <jlib/util/rfc2047.hh>
-#include <jlib/util/Headers.hh>
 
 #include <jlib/util/abnf.hh>
 
@@ -35,7 +34,6 @@
 #include <string>
 #include <vector>
 
-using jlib::util::Headers;
 namespace rfc2047 = jlib::util::rfc2047;
 
 static int failures = 0;
@@ -101,14 +99,6 @@ static void the_charsets_come_back() {
     ok("one per word, in order",
        cs.size() == 2 && cs[0] == "iso-8859-1" && cs[1] == "utf-8",
        cs.empty() ? "none" : cs[0] + " " + (cs.size() > 1 ? cs[1] : ""));
-
-    // A single out-parameter cannot describe that string, which is a property
-    // of RFC 2047 rather than of this code: the two halves are in different
-    // encodings and nothing here transcodes.
-    std::string one;
-    Headers::decode("=?iso-8859-1?Q?a?= =?utf-8?B?Yg==?=", one);
-
-    ok("and Headers::decode reports the first", one == "iso-8859-1", one);
 
     rfc2047::decode("nothing encoded", cs);
     ok("none when there were no words", cs.empty());
@@ -246,34 +236,6 @@ static void the_length_limit() {
        wide.find("?B?\?=") == std::string::npos, wide.substr(0, 40));
 }
 
-static void through_headers() {
-    std::cout << "\nthrough Headers:\n";
-
-    Headers h("Subject: =?utf-8?B?U2Now7ZuZW4=?= Tag\r\n"
-              "From: =?utf-8?Q?Jos=C3=A9?= <jose@x.com>\r\n"
-              "\r\n");
-
-    ok("a Subject is decoded",
-       h.get("SUBJECT") == SCHOENEN, h.get("SUBJECT"));
-    ok("and a display name",
-       h.get("FROM") == "Jos\xc3\xa9 <jose@x.com>", h.get("FROM"));
-
-    std::string charset;
-    h.get("SUBJECT", charset);
-
-    ok("with the charset it named", charset == "utf-8", charset);
-
-    // A header folded across two encoded words, which is what a long name
-    // arrives as and what 6.2 exists for.
-    Headers folded("Subject: =?utf-8?B?U2No?=\r\n =?utf-8?B?w7ZuZW4=?=\r\n\r\n");
-
-    ok("a folded pair of words rejoins with no gap",
-       folded.get("SUBJECT") == "Sch\xc3\xb6nen", folded.get("SUBJECT"));
-
-    ok("and encode is the inverse",
-       Headers::decode(Headers::encode(SCHOENEN, "utf-8"), charset) == SCHOENEN);
-}
-
 static void the_grammar_itself() {
     std::cout << "\nthe grammar:\n";
 
@@ -316,7 +278,6 @@ int main() {
     the_whitespace_rule();
     encoding();
     the_length_limit();
-    through_headers();
     the_grammar_itself();
 
     // What a green run does NOT establish.
