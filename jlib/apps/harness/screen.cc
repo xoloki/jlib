@@ -630,6 +630,9 @@ void ui::status(const state& s) {
         line += std::to_string(s.elapsed) + "s";
     }
 
+    // What a monitor has said that no model has been told (#591).
+    if(s.waiting) line += "   " + std::to_string(s.waiting) + " waiting";
+
     // **What it is being asked with, on the right** (#517), where there
     // was nothing, so that the top line is the prompt's. When both do not
     // fit, the bounds go first, being what `/mode` says, then how, and

@@ -28,6 +28,7 @@
 
 #include <jlib/apps/harness/fetch.hh>
 #include <jlib/apps/harness/jcode.hh>
+#include <jlib/apps/harness/monitor.hh>
 #include <jlib/apps/harness/rules.hh>
 #include <jlib/apps/harness/session.hh>
 #include <jlib/apps/harness/undo.hh>
@@ -361,6 +362,24 @@ struct state {
     /** The snapshots of this project (#577), or none where nothing is saved. */
     std::shared_ptr<undo::history> undo;
 
+    /** What is watched while this runs (#591), or none. */
+    std::shared_ptr<monitor::watchers> monitors;
+
+    /** What came of it that is still to be shown, once no reply is coming: a
+     *  line in the middle of one would cut it in two. */
+    std::vector<std::string> overheard;
+
+    /** How many events wait for a model, for the status line. */
+    std::size_t waiting = 0;
+
+    /**
+     * Rounds that events have had since somebody last typed, whether the prompt
+     * in flight is one of theirs, and what was last said of why they wait.
+     */
+    unsigned int by_events = 0;
+    bool of_event = false;
+    std::string held_back;
+
     /** What the question is about, when it is that: so many prompts to undo, or
      *  -1 for the last undo itself. */
     int undoing = 0;
@@ -425,6 +444,18 @@ struct options {
 
     /** What programs are lent of the environment (#580). */
     std::vector<lend::loan> loans;
+
+    /** What is run to watch, for as long as this does (#591). */
+    std::vector<monitor::spec> monitors;
+    bool watch = true;
+
+    /**
+     * How many rounds events may have with nobody typing in between.
+     *
+     * Each is paid for, and nobody may be there to see it: a monitor that says
+     * something every minute would be a bill in the morning.
+     */
+    unsigned int monitor_rounds = 50;
 
     /**
      * Whether to ask for the reply as it is written.

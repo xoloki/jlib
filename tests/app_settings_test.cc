@@ -180,6 +180,12 @@ void headers() {
        set("lend", "hub HUB_TOKEN", o, s).empty() && o.loans.size() == 2 && o.loans[0].names == std::vector<std::string>{ "GH_TOKEN" } &&
        set("lend", "gh", o, s).find("lend is a program and what it is lent") == 0);
 
+    ok("what is watched, the later one instead", set("monitor", "ci sh a.sh", o, s).empty() && set("monitor", "reviews sh  b.sh '*.md'", o, s).empty() &&
+       set("monitor", "ci true", o, s).empty() && o.monitors.size() == 2 && o.monitors[0].name == "reviews" && o.monitors[0].argv.size() == 3 &&
+       o.monitors[1].argv[0] == "true" && set("monitor", "ci", o, s) == "monitor ci has no command");
+    ok("  whether at all, and how far", o.watch && set("monitors", "off", o, s).empty() && !o.watch && o.monitor_rounds == 50 &&
+       set("monitor-rounds", "7", o, s).empty() && o.monitor_rounds == 7 && !set("monitor-rounds", "0", o, s).empty() && !set("monitor-rounds", "x", o, s).empty());
+
     // Where a build runs (#520).
     ok("a sandbox, unless it is turned off", o.box.on && set("sandbox", "off", o, s).empty() && !o.box.on &&
        set("sandbox", "on", o, s).empty() && o.box.on);

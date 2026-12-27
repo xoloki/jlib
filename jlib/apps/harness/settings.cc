@@ -144,6 +144,22 @@ std::string apply(const setting& v, options& o, state& s) {
     if(n == "sandbox") return onoff(o.box.on);
     if(n == "commands") return onoff(o.commands);
 
+    if(n == "monitors") return onoff(o.watch);
+
+    if(n == "monitor") {
+        monitor::spec m;
+
+        const std::string why = monitor::parse(v.value, m);
+
+        if(!why.empty()) return n + " " + why;
+
+        // A later one is instead, as a price is.
+        o.monitors.erase(std::remove_if(o.monitors.begin(), o.monitors.end(), [&](const monitor::spec& x) { return x.name == m.name; }), o.monitors.end());
+        o.monitors.push_back(m);
+
+        return "";
+    }
+
     if(n == "lend") {
         lend::loan l;
 
@@ -242,6 +258,14 @@ std::string apply(const setting& v, options& o, state& s) {
 
     // To have none again, over a config that sets one.
     if(n == "rounds" && v.value == "none") { s.rounds = 0; return ""; }
+
+    if(n == "monitor-rounds") {
+        if(!number(1000000) || !u) return n + " is a whole number and at least 1, not '" + v.value + "'";
+
+        o.monitor_rounds = unsigned(u);
+
+        return "";
+    }
 
     if(n == "tokens" || n == "rounds" || n == "attempts") {
         if(!number(0xffffffffu))

@@ -2976,6 +2976,115 @@ int main() {
                 quit(*p);
             }
 
+            // What is watched (#591). Each says what is put in a file.
+            {
+                tr.put("watch.sh", "n=0; while :; do if [ -s \"$1\" ]; then m=$(wc -l < \"$1\"); while [ $n -lt $m ]; do n=$((n+1)); sed -n ${n}p \"$1\"; done; fi; "
+                                   "[ -e \"$1.end\" ] && exit 4; sleep 0.2; echo; done\n");
+                tr.put("news", "");
+                sc.calls.clear();
+                sc.content = "I see.";
+
+                std::unique_ptr<tests::pty> p = start({ "--monitor", "ci sh watch.sh news", "--monitor-rounds", "2" });
+
+                const int before = sc.requests;
+                const auto asked = [&](int n) { return until(*p, [&](const tests::vt& v) { return sc.requests >= before + n && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0); };
+
+                ok("what is watched is said", shown(*p).shows("-- watching: ci, see /monitors"), shown(*p).dump());
+
+                tr.put("news", "the build is done\nand the tests\n");
+                ok("an event wakes one that is idle", asked(1) && shown(*p).shows("-- ci: the build is done") && shown(*p).shows("-- ci: and the tests") &&
+                   shown(*p).shows("I see."), shown(*p).dump());
+                ok("  with all that came, and as nobody's words", sc.last_body.find("[From juanaco and not from the user: ") != std::string::npos &&
+                   sc.last_body.find("ci: the build is done\\nci: and the tests\\n---") != std::string::npos && !shown(*p).shows("From juanaco and"),
+                   sc.last_body.substr(sc.last_body.size() > 900 ? sc.last_body.size() - 900 : 0));
+
+                // With something in the prompt somebody is there.
+                p->send("half a line");
+                p->settle(0.3);
+                tr.put("news", "the build is done\nand the tests\nanother\n");
+                ok("while somebody types it is shown, and waits", until(*p, [&](const tests::vt& v) { return v.shows("-- ci: another") && v.row(STATUS_ROW).find("1 waiting") != std::string::npos; }, 10.0),
+                   shown(*p).dump());
+                p->settle(3.0);
+                ok("  and what they typed is as it was", sc.requests == before + 1 && shown(*p).row(PROMPT_ROW).find("half a line") != std::string::npos, shown(*p).dump());
+                p->send("\x15");
+                ok("  until the line is empty", asked(2), shown(*p).dump());
+
+                tr.put("news", "the build is done\nand the tests\nanother\nand more\n");
+                ok("so many rounds, and then it waits for somebody", until(*p, [&](const tests::vt& v) { return v.shows("waits until you type something: they have had 2 rounds"); }, 10.0), shown(*p).dump());
+                p->settle(2.5);
+                ok("  who is asked nothing by it", sc.requests == before + 2, std::to_string(sc.requests - before));
+
+                int times = 0;
+
+                for(int r = 0; r < ROWS; r++) if(shown(*p).row(r).find("waits until you type something") != std::string::npos) times++;
+
+                ok("  and told once", times == 1, shown(*p).dump());
+                ok("/monitors says how each does", says(*p, "/monitors", "-- ci: running, 4 lines so far: sh watch.sh news"), shown(*p).dump());
+                ok("  and somebody was there, so it goes on", asked(3) && sc.last_body.find("ci: and more") != std::string::npos, shown(*p).dump());
+
+                tr.put("news.end", "x");
+                ok("one that has ended says so", until(*p, [&](const tests::vt& v) { return v.shows("the monitor ci has ended, with status 4"); }, 10.0), shown(*p).dump());
+                p->settle(2.5);
+                ok("  which wakes nobody", sc.requests == before + 3);
+                quit(*p);
+
+                p = start({ "--resume" });
+                ok("a session shows them as they were", shown(*p).shows("-- ci: and more") && !shown(*p).shows("From juanaco and"), shown(*p).dump());
+                p->send("\x1bOA");
+                p->settle(0.3);
+                ok("  and they are nothing that was typed", !shown(*p).shows("From juanaco") && shown(*p).row(PROMPT_ROW) == ">", shown(*p).dump());
+                ok("  nor what the top line says", shown(*p).row(0).find("ci: and more") == 0, shown(*p).row(0));
+                ok("  and the session is called by the first of them", says(*p, "/sessions", "3 prompt(s): ci: the build is done"), shown(*p).dump());
+                p->send("\x15");
+                quit(*p);
+
+                // One that comes in the middle of a reply.
+                tr.put("news4", "");
+                sc.content = "one two three four five six seven eight nine ten eleven twelve";
+                sc.chunk_delay = 0.3;
+
+                p = start({ "--monitor", "ci sh watch.sh news4" });
+                p->send("count\r");
+                until(*p, [](const tests::vt& v) { return v.shows("one two"); }, 10.0);
+                tr.put("news4", "it is done\n");
+                ok("a reply is not cut in two by one", until(*p, [&](const tests::vt& v) { return v.row(STATUS_ROW).find("1 waiting") != std::string::npos; }, 10.0) &&
+                   !shown(*p).shows("ci: it is done") && until(*p, [](const tests::vt& v) { return v.shows("-- ci: it is done"); }, 20.0) &&
+                   shown(*p).shows("one two three four five six seven eight nine ten eleven twelve"), shown(*p).dump());
+                sc.chunk_delay = 0;
+                until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+                quit(*p);
+                sc.content = "I see.";
+
+                // With auto, before anybody has said yes to it; and what it may read.
+                tr.put("news2", "a line\n");
+                tr.put(".env", "KEY=hunter2\n");
+
+                const int then = sc.requests;
+
+                p = start({ "--auto", "--monitor", "ci sh watch.sh news2", "--monitor", "env cat .env" });
+                ok("in auto it waits for the first yes", until(*p, [&](const tests::vt& v) { return v.shows("whether a model may do things with nobody asked"); }, 10.0) ||
+                   !sandbox, shown(*p).dump());
+                if(sandbox) ok("  and a secret is closed to it", sc.requests == then && !shown(*p).shows("hunter2") && shown(*p).shows("-- env: cat: .env: Operation not permitted"), shown(*p).dump());
+                quit(*p);
+
+                // One event, and a model that is never done with it.
+                sc.asks = [](int round, const std::string&) { return std::vector<jlib::ai::openai::call>{ { "c" + std::to_string(round), "list_files", "{\"path\":\"none" + std::to_string(round) + "\"}" } }; };
+                tr.put("news3", "a line\n");
+
+                const int since = sc.requests;
+
+                p = start({ "--monitor", "ci sh watch.sh news3", "--monitor-rounds", "3" });
+                ok("one prompt has no more rounds than are left", until(*p, [&](const tests::vt& v) { return sc.requests > since && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0) &&
+                   sc.requests - since >= 3 && sc.requests - since <= 4, std::to_string(sc.requests - since) + shown(*p).dump());
+                quit(*p);
+                sc.asks = nullptr;
+                sc.calls.clear();
+
+                p = start({ "--monitor", "ci sh watch.sh news", "--no-monitors" });
+                ok("--no-monitors has none", !shown(*p).shows("watching:") && says(*p, "/monitors", "nothing is watched"), shown(*p).dump());
+                quit(*p);
+            }
+
             // A program that is lent a token (#580): the test's own.
             {
                 std::unique_ptr<tests::pty> p = start({ "--lend", "lendme LENDME_TOKEN" });
