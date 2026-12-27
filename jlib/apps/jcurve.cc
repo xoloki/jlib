@@ -28,12 +28,14 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <jlib/crypt/curve.hh>
+#include <jlib/crypt/groth.hh>
 #include <jlib/crypt/schnorr.hh>
 
 using namespace jlib::crypt;
@@ -55,6 +57,10 @@ void usage(std::ostream& out) {
         << "       jcurve --open --commitment C --value-in FILE --blind-in FILE\n"
         << "       jcurve --prove --secret-in FILE [--message M]\n"
         << "       jcurve --verify --public K --proof FILE [--message M]\n"
+        << "       jcurve --prove-bit --value-in FILE --blind-in FILE\n"
+        << "       jcurve --verify-bit --commitment C --proof FILE\n"
+        << "       jcurve --prove-one-of --commitments FILE --blind-in FILE\n"
+        << "       jcurve --verify-one-of --commitments FILE --proof FILE\n"
         << "       jcurve --check TYPE:HEX | -\n"
         << "\n"
         << "  --gen-key          make a key: the secret to --secret-out, the\n"
@@ -70,6 +76,16 @@ void usage(std::ostream& out) {
         << "                     replayed by anyone who has seen it\n"
         << "  --verify           check such a proof; the message, or its absence,\n"
         << "                     has to be the one it was made with\n"
+        << "  --prove-bit        print a proof that the commitment to that value\n"
+        << "                     and blind holds 0 or 1, without saying which\n"
+        << "  --verify-bit       check that the proof shows it of C\n"
+        << "  --prove-one-of     print a proof that one of the commitments holds\n"
+        << "                     zero, without saying which; --blind-in is its\n"
+        << "                     blinding factor\n"
+        << "  --verify-one-of    check such a proof against the list; one with its\n"
+        << "                     last commitment repeated can pass too.  Neither\n"
+        << "                     of these two proofs takes a message, so neither is\n"
+        << "                     a signature, and both can be replayed\n"
         << "  --check TYPE:HEX   accept or reject an encoding; TYPE is scalar,\n"
         << "                     public, point or commitment.  With -, read it\n"
         << "                     from stdin, which is how to check a secret:\n"
@@ -81,7 +97,8 @@ void usage(std::ostream& out) {
         << "                     created mode 0600; must not exist\n"
         << "  --public K         public:HEX\n"
         << "  --commitment C     commitment:HEX\n"
-        << "  --proof FILE       what --prove printed\n"
+        << "  --commitments FILE at least two commitment:HEX, one to a line\n"
+        << "  --proof FILE       what one of the --prove commands printed\n"
         << "  --message M\n"
         << "  --help\n"
         << "\n"
@@ -280,30 +297,186 @@ Object field(const std::string& text, std::size_t& at, const std::string& name,
     return o;
 }
 
-schnorr::Proof read_proof(const std::string& path) {
-    // A proof is public, so it needs none of the care a secret does.  Longer
-    // than one is, so that filling it means too long.
-    char data[512];
-    const std::size_t size = read_file(path, data, sizeof(data));
+/**
+ * A file that is public, so it needs none of the care a secret does.  room is
+ * more than there may be, so that filling it means too long.
+ */
+std::string read_public(const std::string& path, std::size_t room, const char* what) {
+    std::string text(room, '\0');
 
-    if(size == sizeof(data))
-        throw std::runtime_error(path + ": too long to be a proof");
+    text.resize(read_file(path, text.data(), room));
 
-    const std::string text(data, size);
+    if(text.size() == room)
+        throw std::runtime_error(path + ": too long to be " + what);
 
-    if(text.compare(0, SCHNORR.size() + 1, SCHNORR + "\n") != 0)
-        throw std::runtime_error(path + ": not a " + SCHNORR + " proof");
+    return text;
+}
 
-    std::size_t at = SCHNORR.size() + 1;
-    schnorr::Proof proof;
+/** The text of a proof of this kind, with at set to its first field. */
+std::string read_kind(const std::string& path, std::size_t room, const std::string& kind,
+                      std::size_t& at) {
+    const std::string text = read_public(path, room, "a proof");
 
-    proof.R = curve::Point::from_bytes(field(text, at, "R", "point").bytes);
-    proof.s = curve::Scalar::from_bytes(field(text, at, "s", "scalar").bytes);
+    if(text.compare(0, kind.size() + 1, kind + "\n") != 0)
+        throw std::runtime_error(path + ": not a " + kind + " proof");
 
+    at = kind.size() + 1;
+
+    return text;
+}
+
+curve::Point point_field(const std::string& text, std::size_t& at, const std::string& name) {
+    return curve::Point::from_bytes(field(text, at, name, "point").bytes);
+}
+
+curve::Scalar scalar_field(const std::string& text, std::size_t& at, const std::string& name) {
+    return curve::Scalar::from_bytes(field(text, at, name, "scalar").bytes);
+}
+
+void end_of_proof(const std::string& path, const std::string& text, std::size_t at) {
     if(at < text.size())
         throw std::runtime_error(path + ": more after the proof");
+}
+
+schnorr::Proof read_proof(const std::string& path) {
+    std::size_t at = 0;
+    const std::string text = read_kind(path, 512, SCHNORR, at);
+    schnorr::Proof proof;
+
+    proof.R = point_field(text, at, "R");
+    proof.s = scalar_field(text, at, "s");
+    end_of_proof(path, text, at);
 
     return proof;
+}
+
+const std::string BIT = "groth-bit:1";
+const std::string ONE_OF = "groth-one-of:1";
+
+groth::BinaryProof read_bit_proof(const std::string& path) {
+    std::size_t at = 0;
+    const std::string text = read_kind(path, 1024, BIT, at);
+    groth::BinaryProof proof;
+
+    proof.C_a = curve::Commitment(point_field(text, at, "C_a"));
+    proof.C_b = curve::Commitment(point_field(text, at, "C_b"));
+    proof.f = scalar_field(text, at, "f");
+    proof.z_a = scalar_field(text, at, "z_a");
+    proof.z_b = scalar_field(text, at, "z_b");
+    end_of_proof(path, text, at);
+
+    return proof;
+}
+
+/**
+ * Seven fields have one line for each bit of the index, all of one name
+ * together.  How many C_l there are says how many of each of the others.
+ */
+groth::ZeroProof read_one_of_proof(const std::string& path) {
+    std::size_t at = 0;
+    const std::string text = read_kind(path, 16384, ONE_OF, at);
+    groth::ZeroProof proof;
+
+    while(at < text.size() && text.compare(at, 4, "C_l:") == 0)
+        proof.C_l.emplace_back(point_field(text, at, "C_l"));
+
+    const std::size_t n = proof.C_l.size();
+
+    for(std::size_t j = 0; j < n; j++)
+        proof.C_a.emplace_back(point_field(text, at, "C_a"));
+    for(std::size_t j = 0; j < n; j++)
+        proof.C_b.emplace_back(point_field(text, at, "C_b"));
+    for(std::size_t j = 0; j < n; j++)
+        proof.C_d.push_back(point_field(text, at, "C_d"));
+    for(std::size_t j = 0; j < n; j++)
+        proof.f.push_back(scalar_field(text, at, "f"));
+    for(std::size_t j = 0; j < n; j++)
+        proof.z_a.push_back(scalar_field(text, at, "z_a"));
+    for(std::size_t j = 0; j < n; j++)
+        proof.z_b.push_back(scalar_field(text, at, "z_b"));
+
+    proof.z_d = scalar_field(text, at, "z_d");
+    end_of_proof(path, text, at);
+
+    return proof;
+}
+
+/** A commitment:HEX to a line. */
+std::vector<curve::Commitment> read_commitments(const std::string& path) {
+    const std::size_t MOST = 65536;
+    // "commitment:", 64 digits and the newline: no longer list fits in this.
+    const std::string text = read_public(path, MOST * 76 + 1, "a list of commitments");
+    std::vector<curve::Commitment> list;
+
+    for(std::size_t at = 0; at < text.size(); ) {
+        const std::size_t end = std::min(text.find('\n', at), text.size());
+
+        const curve::Point C = parse_point(text.substr(at, end - at), "commitment");
+
+        // It commits to zero with a blind of zero, so anybody could prove a
+        // list that has it.
+        if(C == curve::Point())
+            throw std::runtime_error(path + ": the identity is in the list");
+
+        list.emplace_back(C);
+        at = end + 1;
+    }
+
+    if(list.size() < 2)
+        throw std::runtime_error(path + ": fewer than two commitments");
+
+    return list;
+}
+
+std::string point_line(const char* name, const curve::Point& P) {
+    return std::string("\n") + name + ":" + encode("point", P.data());
+}
+
+std::string scalar_line(const char* name, const curve::Scalar& x) {
+    return std::string("\n") + name + ":" + encode("scalar", x.data());
+}
+
+void prove_bit(const curve::Scalar& value, const curve::Scalar& blind) {
+    const groth::BinaryProof proof = groth::prove(value, blind);
+
+    print(BIT + point_line("C_a", proof.C_a) + point_line("C_b", proof.C_b) +
+          scalar_line("f", proof.f) + scalar_line("z_a", proof.z_a) +
+          scalar_line("z_b", proof.z_b));
+}
+
+void prove_one_of(const std::vector<curve::Commitment>& list, const curve::Scalar& blind) {
+    // Which one is found here, not asked for: it is the secret the proof
+    // keeps, and a command line is anyone's to read.
+    const curve::Commitment zero(curve::Scalar::zero(), blind);
+    std::size_t l = list.size();
+
+    for(std::size_t i = 0; i < list.size(); i++) {
+        if(list[i] == zero)
+            l = i;
+    }
+
+    if(l == list.size())
+        throw std::runtime_error("none of the commitments holds zero with that blind");
+
+    const groth::ZeroProof proof = groth::prove(list, l, blind);
+    std::string out = ONE_OF;
+
+    for(const curve::Commitment& C : proof.C_l)
+        out += point_line("C_l", C);
+    for(const curve::Commitment& C : proof.C_a)
+        out += point_line("C_a", C);
+    for(const curve::Commitment& C : proof.C_b)
+        out += point_line("C_b", C);
+    for(const curve::Point& D : proof.C_d)
+        out += point_line("C_d", D);
+    for(const curve::Scalar& f : proof.f)
+        out += scalar_line("f", f);
+    for(const curve::Scalar& z : proof.z_a)
+        out += scalar_line("z_a", z);
+    for(const curve::Scalar& z : proof.z_b)
+        out += scalar_line("z_b", z);
+
+    print(out + scalar_line("z_d", proof.z_d));
 }
 
 void prove(const curve::Scalar& x, const std::optional<std::string>& message) {
@@ -372,6 +545,10 @@ const std::map<std::string, Command> COMMANDS = {
     { "--open",       { { "--commitment", "--value-in", "--blind-in" }, {} } },
     { "--prove",      { { "--secret-in" }, { "--message" } } },
     { "--verify",     { { "--public", "--proof" }, { "--message" } } },
+    { "--prove-bit",     { { "--value-in", "--blind-in" }, {} } },
+    { "--verify-bit",    { { "--commitment", "--proof" }, {} } },
+    { "--prove-one-of",  { { "--commitments", "--blind-in" }, {} } },
+    { "--verify-one-of", { { "--commitments", "--proof" }, {} } },
     { "--check",      { {}, {} } }
 };
 
@@ -404,7 +581,8 @@ void run(int argc, char** argv) {
         }
         else if(a == "--secret-in" || a == "--secret-out" || a == "--value-in" ||
                 a == "--blind-in" || a == "--blind-out" || a == "--commitment" ||
-                a == "--public" || a == "--proof" || a == "--message") {
+                a == "--public" || a == "--proof" || a == "--message" ||
+                a == "--commitments") {
             const std::string v = next();
 
             // An empty message is a message; an empty anything else is a slip.
@@ -437,7 +615,8 @@ void run(int argc, char** argv) {
             throw usage_error(flag + " takes a file, not a secret");
 
         if(given == "-" && (flag == "--secret-in" || flag == "--value-in" ||
-                            flag == "--blind-in" || flag == "--proof"))
+                            flag == "--blind-in" || flag == "--proof" ||
+                            flag == "--commitments"))
             from_stdin++;
     }
 
@@ -497,6 +676,28 @@ void run(int argc, char** argv) {
         const curve::Point G = curve::BasePoint();
 
         if(!schnorr::verify(read_proof(flags["--proof"]), G, Y, message))
+            throw std::runtime_error("the proof does not verify");
+
+        print("ok");
+    }
+    else if(command == "--prove-bit") {
+        prove_bit(read_scalar(flags["--value-in"]), read_scalar(flags["--blind-in"]));
+    }
+    else if(command == "--verify-bit") {
+        const curve::Commitment C(parse_point(flags["--commitment"], "commitment"));
+
+        if(!groth::verify(read_bit_proof(flags["--proof"]), C))
+            throw std::runtime_error("the proof does not verify");
+
+        print("ok");
+    }
+    else if(command == "--prove-one-of") {
+        prove_one_of(read_commitments(flags["--commitments"]), read_scalar(flags["--blind-in"]));
+    }
+    else if(command == "--verify-one-of") {
+        const std::vector<curve::Commitment> list = read_commitments(flags["--commitments"]);
+
+        if(!groth::verify(read_one_of_proof(flags["--proof"]), list))
             throw std::runtime_error("the proof does not verify");
 
         print("ok");
