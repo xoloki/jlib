@@ -139,7 +139,7 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 
 `/new` starts a fresh conversation. A prompt the model never answered — cancelled before its first round finished — is not kept, because it would sit in front of the next one as a second question; the transcript already shows it. The pieces are `jcode::remember()` and `jcode::fit()`, and `until_built()` now hands back the conversation as it ended; jcode's own CLI is one prompt and does not use them.
 
-**And it cannot land instantly during prefill.** The sink is where cancellation is noticed, and the sink is not called until something arrives — so an Escape in the silent stretch is recorded, the status line says `cancelling`, and a note says when it will take effect. Against jserve since #451 something does arrive during prefill — a progress comment every 256 tokens — so the sink is called then too, and the note says the cancel lands at the next report, and it does: a live run against the 7B model pressed Escape at `reading 1024 of 2797` and was idle 2.77 seconds later, one report's interval, with no token yet. A server that sends no reports is silent until the first token, and before anything has arrived juanaco cannot tell which kind it is talking to, so the note then says only that it takes effect when something does.
+**It lands at once** (#556), whatever the request is waiting for: the thread that has the keyboard ends the connection, by a `sys::cutoff`. It used to be noticed when the server sent something, which in the silence before the first token could take a minute. Against jserve that frees the model as well, since it sees that nobody is there. `/quit` with a request in flight leaves as quickly. What nothing can end is the looking up of a name.
 
 ## How far a prompt may go
 
@@ -586,14 +586,14 @@ A model that called no tool for a prompt has said all that it will in one reply,
 
 ## Sessions
 
-**A session is saved after every prompt, and `--resume` goes on with it** (#503). Starting fresh is still what `juanaco` alone does. `--resume` opens the session of this project that was saved last, `--resume ID` a particular one, and `--sessions` lists them and leaves:
+**A session is saved as it goes, and `--resume` goes on with it** (#503). Starting fresh is still what `juanaco` alone does. `--resume` opens the session of this project that was saved last, `--resume ID` a particular one, and `--sessions` lists them and leaves:
 
 ```
 20261223-141502  saved 2026-12-23 14:40, 3 prompt(s): describe the current repository
 20261222-091733  saved 2026-12-22 11:05, 12 prompt(s): why does the reactor spin when...
 ```
 
-Saving after each prompt means a crash or a closed terminal loses the one in flight and no more. It is saved again on the way out if an `/add` or a `/mode` has changed something since, and then juanaco says how to come back to it. A session with no finished prompt is not written, so opening juanaco and leaving it leaves nothing behind, and resuming one only to read it does not make it the last one.
+**And after every round of one** (#566), since a prompt can take an hour: a crash, a closed terminal or a machine that goes down takes the round in flight and no more. A prompt that was cut off so is in the session as far as it had come. `--resume` says that it was, `--sessions` as well, and the model is told where it ended and that nothing is known of what came after, so "go on" goes on with it. A first prompt that nothing had come of yet is not kept. It is saved again on the way out if an `/add` or a `/mode` has changed something since, and then juanaco says how to come back to it. A session with no finished prompt is not written, so opening juanaco and leaving it leaves nothing behind, and resuming one only to read it does not make it the last one.
 
 **What comes back** is the conversation, in the transcript and in the next request, with the files offered, the model and `/mode`'s settings. **The command line beats the session, and the session beats the config file**: what you ask for now, then what you chose last time, then what you usually want. Files named with `--resume` are offered as well as the session's. The model is restored only for the same URL, since its name means nothing to another server.
 

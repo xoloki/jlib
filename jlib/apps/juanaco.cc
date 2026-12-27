@@ -152,6 +152,11 @@ void absorb(const event& e, state& s, transcript& t) {
 
         return;
 
+    case news::so_far:
+        s.on_its_way = e.turns;
+
+        return;
+
     case news::remember:
         s.conversation.push_back(e.turns);
 
@@ -674,7 +679,19 @@ int main(int argc, char** argv) {
         if(!s.conversation.empty() && !s.titled && !s.conversation.back().empty())
             s.task = jlib::apps::monitor::title(s.conversation.back()[0].content);
 
+        // The next prompt has to have an answer before it, and the model has to
+        // know that this was none.
+        if(s.session.unfinished && !s.conversation.empty()) {
+            s.conversation.back().push_back({ "assistant", jcode::CUT_OFF });
+            s.amended = true;
+        }
+
         replay(s.conversation, t);
+
+        if(s.session.unfinished)
+            t.add(kind::note, "juanaco did not outlive the last prompt: what had been done by then is above and in the files, and \"go on\" goes on with it");
+
+        s.session.unfinished = false;
     }
 
     // Before the terminal is taken, and it is said below how each does.
@@ -716,14 +733,26 @@ int main(int argc, char** argv) {
     // decides to leave, and the object it is waiting on must outlive that.
     std::shared_ptr<confirmer> confirm;
 
+    // **What ends a request that is waiting for an answer** (#556): asked to stop,
+    // a worker looks when something comes, and that may be a minute.
+    std::shared_ptr<sys::cutoff> cut;
+
+    const auto stop = [&]() {
+        worker->stop();
+
+        if(cut) cut->cut();
+    };
+
     // **The model list, on a relay of its own** -- see list_models() for why
     // it must not share the request's. Asked for once now, so the status
     // line has a ceiling before anything is sent, and again on `/model`.
     std::unique_ptr<sys::relay<event> > probe(new sys::relay<event>());
+    std::shared_ptr<sys::cutoff> probe_cut;
 
     {
         const listing_request ask = ask_for_models(o.url, o.key, o.headers);
 
+        probe_cut = ask.cut;
         probe->start([ask](sys::relay<event>& r) { list_models(r, ask, 5.0); });
     }
 
@@ -749,6 +778,9 @@ int main(int argc, char** argv) {
         // By value into the thread: see `job`, which is copied for
         // exactly this.
         job j = compose(o, s, text);
+
+        cut = std::make_shared<sys::cutoff>();
+        j.cut = cut;
 
         if(compact) {
             j.compact = true;
@@ -902,6 +934,7 @@ int main(int argc, char** argv) {
 
             const listing_request ask = ask_for_models(o.url, o.key, o.headers);
 
+            probe_cut = ask.cut;
             probe->start([ask](sys::relay<event>& r) { list_models(r, ask, 5.0); });
         }
 
@@ -912,7 +945,12 @@ int main(int argc, char** argv) {
         if(worker) {
             bool moved = false;
 
-            for(const event& e : worker->take()) { absorb(e, s, t); moved = true; }
+            for(const event& e : worker->take()) {
+                absorb(e, s, t);
+                moved = true;
+
+                if(e.n == news::so_far && !worker->done()) keep(store.get(), o, s, t);
+            }
 
             // **The clock is its own reason to repaint.** Everything else
             // here draws because something arrived, and during prefill
@@ -966,6 +1004,10 @@ int main(int argc, char** argv) {
                 s.question.clear();
 
                 confirm.reset();
+
+                // What there is of it is in the conversation by now, or was not
+                // worth keeping.
+                s.on_its_way.clear();
 
                 keep(store.get(), o, s, t);
 
@@ -1193,7 +1235,7 @@ int main(int argc, char** argv) {
                 // loop would go round again on its own.
                 confirm->abandon();
 
-                if(worker) worker->stop();
+                if(worker) stop();
 
                 s.cancelling = true;
             }
@@ -1442,50 +1484,17 @@ int main(int argc, char** argv) {
         // the context for the next prompt, and a key that threw them away
         // would make a mis-hit expensive.
         //
-        // What it cannot do is land instantly during prefill. The sink is
-        // where cancellation is noticed and the sink is not called until
-        // something arrives, so an Escape in the silent stretch is
-        // *recorded* and honoured at the next thing the server sends: a
-        // progress report from a server that makes them (#451), every 256
-        // tokens, and otherwise the first token.
+        // It lands wherever the request has got to (#556), the silence before the
+        // first token as well: the connection is ended from here.
         if(c == 27) {
             if(worker && !s.cancelling) {
-                worker->stop();
+                stop();
 
                 s.cancelling = true;
 
-                // **No note here while a reply is arriving, and a live run
-                // is what taught that.** The sink refuses at the *next*
-                // chunk, so tokens keep landing for a moment after the key
-                // -- and a note added now closes the streaming entry, so the
-                // rest of the reply started a second one *below* the note.
-                // Against a real model it read:
-                //
-                //     To
-                //     -- cancelled -- the reply so far is kept
-                //      rewrite `hello.cc` as a long heavily commented ...
-                //
-                // The status line says `cancelling` immediately, which is
-                // the feedback that the key was seen; the worker says
-                // `cancelled` when it has actually stopped, in order.
-                //
-                // During prefill there is no open entry to split, so there
-                // the note is the only way to know the key registered -- and
-                // it has to say that it is recorded rather than done, and
-                // when it will be. A server that reports progress (#451) is
-                // heard from every 256 tokens, and the cancel lands at the
-                // next report; one that does not is silent until the first
-                // token. Before anything has arrived juanaco cannot tell
-                // which it is talking to, so it says only what is true of
-                // both.
-                if(!s.streaming)
-                    t.add(kind::note,
-                          s.prefill_total
-                              ? "cancelling; the server is still reading the "
-                                "prompt, so it takes effect at its next "
-                                "progress report"
-                              : "cancelling; nothing has arrived yet, so it "
-                                "takes effect when something does");
+                // **No note here**: a reply may be in the middle of a line, and one
+                // would cut it in two. The status line says `cancelling`, and the
+                // worker says `cancelled` when it has stopped, which is at once.
 
                 sc.draw(t, s, prompt, caret);
             }
@@ -1509,16 +1518,11 @@ int main(int argc, char** argv) {
 
     // **Leaving with a request still in flight.**
     //
-    // relay's destructor joins, and a worker inside a ten-minute HTTP read
-    // does not come back when it is asked to: wanted() is read between items
-    // and a blocking read is not between items. So `/quit` at the wrong
-    // moment would restore the terminal and then hold the shell for ten
-    // minutes with nothing on screen to say why.
-    //
-    // Ask, wait two seconds, and then stop waiting. A worker that was
-    // writing a file or running a build finishes well inside that and gets
-    // joined properly; one in a read never will, and the process has nothing
-    // left to do -- the socket is the kernel's to close.
+    // Asked to stop, and with its connection ended (#556), a worker comes back
+    // in a moment: one that was writing a file or running a build as well. What
+    // may not is the looking up of a name, which nothing ends. So it is waited
+    // for, for two seconds, and then no more: relay's destructor joins, and
+    // would hold the shell with nothing on the screen to say why.
     //
     // **What this does not promise.** jcode::apply truncates and writes
     // directly rather than renaming a temporary over the target, so a worker
@@ -1527,10 +1531,8 @@ int main(int argc, char** argv) {
     // is a window, and closing it means atomic replacement inside apply(),
     // which is the library's to do and not this exit path's.
     //
-    // The model list goes first and is simply asked to stop: its timeout is
-    // five seconds rather than ten minutes, and a relay that is still inside
-    // a connect is joined by its destructor within that.
-    if(probe) probe->stop();
+    // The model list goes first, in the same way.
+    if(probe) { probe->stop(); probe_cut->cut(); }
 
     if(worker) {
         // **Abandon first.** A worker blocked on a write question would
@@ -1540,7 +1542,7 @@ int main(int argc, char** argv) {
         // finishes, and is joined.
         if(confirm) confirm->abandon();
 
-        worker->stop();
+        stop();
 
         for(int i = 0; i < 20 && !worker->done(); i++) ::usleep(100 * 1000);
 

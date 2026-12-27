@@ -292,6 +292,10 @@ struct state {
      */
     std::vector<std::vector<ai::message> > conversation;
 
+    /** The prompt in flight as far as it has come, a round at a time (#566), to
+     *  be saved with the rest and no part of it. */
+    std::vector<ai::message> on_its_way;
+
     /**
      * This session as it was last saved or loaded (#503), and with no id
      * until it has been. `/new` empties it, so that what comes next is saved
@@ -570,6 +574,7 @@ enum class news {
     tally,     ///< rounds and attempts consumed, at the end of a request
     models,    ///< what the server lists, or why it would not
     compacted, ///< the note that a conversation was put together in (#600)
+    so_far,    ///< the same after each round, and not the last word (#566)
     remember,  ///< this prompt's turns, for the next one (#461)
     reading    ///< how far the server says prefill has got (#451)
 };

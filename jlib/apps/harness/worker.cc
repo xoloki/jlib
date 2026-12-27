@@ -307,6 +307,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     http::options net;
 
     net.timeout = j.timeout;
+    net.cut = j.cut;
 
     // A whole file of source, and the protocol's envelope round it.  The
     // 1 MiB default is sized for a token endpoint's reply.
@@ -319,6 +320,11 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     std::size_t prompt_tokens = 0;
     bool first = true;
 
+    // How this prompt's own turn begins in what is sent, once that is known, and
+    // what has been written for it.
+    std::string own;
+    std::vector<std::string> written;
+
     const jcode::exchange once =
         [&](const std::vector<ai::message>& turns,
             const std::string& declared) -> oa::answer
@@ -326,6 +332,24 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         // The one place cancellation can land, which is between rounds and
         // not inside one; see worker.hh.
         if(!r.wanted()) throw std::runtime_error("nobody is listening");
+
+        // **All that has been done so far, before the next thing is** (#566).
+        // Earlier prompts may have been let go of since, so by what it says.
+        if(!own.empty()) {
+            std::size_t from = turns.size();
+
+            while(from > 0 && !(turns[from - 1].role == "user" && turns[from - 1].content == own)) from--;
+
+            if(from) {
+                event e;
+
+                e.n = news::so_far;
+                e.turns = jcode::remember(std::vector<ai::message>(turns.begin() + std::ptrdiff_t(from - 1), turns.end()),
+                                          j.request, written, plan.sent);
+
+                r.emit(e);
+            }
+        }
 
         oa::request req;
 
@@ -557,7 +581,6 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
     // What reached the disk, across every attempt: remember() says which of
     // the edits in this prompt's replies were written.
-    std::vector<std::string> written;
 
     const jcode::writer put = [&](const jcode::reply& parsed) -> jcode::delivered {
         return jcode::deliver(parsed, j.root, tell, ask, false, &written, may);
@@ -609,6 +632,8 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
         return;
     }
+
+    own = opening.back().content;
 
     jcode::bounds within(j.rounds, j.context);
 
@@ -749,6 +774,7 @@ void list_models(sys::relay<event>& r, const listing_request& ask, double timeou
         http::options net;
 
         net.timeout = timeout;
+        net.cut = ask.cut;
 
         const util::http::Response res = http::get(util::URL(ask.url), ask.send, net);
 

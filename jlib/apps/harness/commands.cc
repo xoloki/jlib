@@ -24,6 +24,7 @@
 #include <jlib/apps/harness/settings.hh>
 #include <jlib/apps/harness/worker.hh>
 
+#include <algorithm>
 #include <cstdlib>
 #include <ctime>
 
@@ -212,7 +213,7 @@ std::string describe(const session::listed& l) {
     const std::string cut = head(first, 60);
 
     return l.id + "  saved " + clock_of(l.at) + ", " + std::to_string(l.prompts) +
-           " prompt(s): " + cut + (cut == first ? "" : "...");
+           " prompt(s)" + (l.unfinished ? ", the last cut off" : "") + ": " + cut + (cut == first ? "" : "...");
 }
 
 std::string without_userinfo(const std::string& url) {
@@ -228,7 +229,12 @@ std::string without_userinfo(const std::string& url) {
 }
 
 void keep(const session::store* store, const options& o, state& s, transcript& t) {
-    if(!store || s.conversation.empty()) return;
+    // A prompt on its way is one once something has come of it, or with others
+    // before it: a first one that never got through is no session.
+    const bool answered = std::any_of(s.on_its_way.begin(), s.on_its_way.end(), [](const ai::message& m) { return m.role == "assistant"; });
+    const bool on = !s.on_its_way.empty() && (answered || !s.conversation.empty());
+
+    if(!store || (s.conversation.empty() && !on)) return;
 
     session::saved now;
 
@@ -244,11 +250,15 @@ void keep(const session::store* store, const options& o, state& s, transcript& t
     now.secrets = s.memory.secrets;
     now.conversation = s.conversation;
 
+    if(on) now.conversation.push_back(s.on_its_way);
+
+    now.unfinished = on;
+
     // The conversation only grows until /new, which starts another session,
     // so its length is whether it has changed.
     const session::saved& was = s.session;
 
-    if(!s.amended && !was.id.empty() && now.conversation.size() == was.conversation.size() &&
+    if(!s.amended && !on && !was.unfinished && !was.id.empty() && now.conversation.size() == was.conversation.size() &&
        now.url == was.url && now.model == was.model && now.format == was.format &&
        now.loop == was.loop && now.rounds == was.rounds &&
        now.attempts == was.attempts && now.names == was.names &&

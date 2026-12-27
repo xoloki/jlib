@@ -164,6 +164,7 @@ static void a_round_trip(const scratch& t) {
 
     ok("  and the files", b.names == s.names);
     ok("  and which secrets were read (#519)", b.secrets == s.secrets);
+    ok("  and that its last prompt had ended", !b.unfinished);
 
     {
         // One saved before there were any.

@@ -30,6 +30,7 @@
 #include <jlib/apps/harness/model.hh>
 #include <jlib/apps/harness/settings.hh>
 
+#include <jlib/sys/cutoff.hh>
 #include <jlib/sys/relay.hh>
 
 #include <condition_variable>
@@ -163,6 +164,10 @@ struct job {
     std::size_t context = 8192;
     unsigned int tokens = 0;
     double timeout = 600;
+
+    /** Ends the request wherever it has got to (#556), from the thread that has
+     *  the keyboard. */
+    std::shared_ptr<sys::cutoff> cut;
 
     double density = 1;             ///< see state::density
     bool compact = false;           ///< a note is wanted of it all, and nothing else (#600)
