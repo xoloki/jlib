@@ -210,6 +210,7 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | `/stats` | tokens in and out across the session and what they cost, what the estimate of the last prompt was worth, **context used against the model's ceiling**, the layout budget, and the last request's rounds, attempts and seconds |
 | `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget — and how many earlier prompts went with it |
 | `/rules` | what the model may read, edit and run, and what this session has agreed to |
+| `/monitors` | what is [watched](#what-is-watched) while this runs, and how each does; `/monitors stop NAME`, `start NAME` |
 | `/undo [N]`, `/redo` | put back what the last prompt changed, or the last N; and take that back; see [below](#undo) |
 | `/new` | a fresh conversation: earlier prompts are no longer sent, and what follows is saved as a session of its own |
 | `/sessions` | this project's saved sessions, newest first |
@@ -257,6 +258,9 @@ loop = on
 | `loop` | `--loop`, `--no-loop` | off; `/mode build` |
 | `fetch` | `--fetch` | `on`: the model may [read pages](#reading-pages) from the web; `ask`, `off` |
 | `lend` | `--lend` | none; `gh GH_TOKEN`, once for each program, see [below](#lending-a-token) |
+| `monitor` | `--monitor` | none; a name and a command, once for each, see [below](#what-is-watched) |
+| `monitors` | `--monitors`, `--no-monitors` | on: they are run |
+| `monitor-rounds` | `--monitor-rounds` | 50: how many rounds they may have with nobody typing in between |
 | `commands` | `--commands`, `--no-commands` | on: the model may [run commands](#running-commands) |
 | `sandbox` | `--sandbox`, `--no-sandbox` | on, see [below](#where-a-build-runs) |
 | `sandbox-read`, `sandbox-write` | the same | none; a path, once for each |
@@ -515,6 +519,28 @@ On Linux, where commands are not confined, nothing is lent: they see all of the 
 **In: a page is by a stranger, and is handed to a model that writes code.** It is marked as a page's words and not yours, between two lines with a word in them that the page cannot know, so that it cannot say that it is over. That is advice to a model, and it may be talked into something all the same. What holds is what comes after: what it then wants to do is asked about, or in the sandbox, as if it had thought of it by itself.
 
 A site that answers with a check for robots, or a page that is empty until its scripts are run, is said to be that. A model that is given one for the page goes by it.
+
+### What is watched
+
+**A monitor is a command that runs for as long as juanaco does, and each line that it prints is an event** (#591). An event wakes a model that is idle, as a prompt would: a review was filed, a build somewhere else has ended.
+
+```
+[~/src/jlib/lima/jlib]
+sandbox-read = ~/src/jlib/reviews
+monitor      = reviews sh tools/monitor/new-files.sh ~/src/jlib/reviews *-to-*jima*
+```
+
+That is a name and a command, with no shell: the words are as they are written, but for a `~/` at the front of one. Tell the model once what it is to do when one comes, "when a review for you is filed, read it and act on it". It does what you have said you want, and if you have said nothing it says what came, and stops.
+
+- **It waits for you.** While a reply is coming, a question is up or something is in the prompt, events are counted on the bottom line, and nothing that you typed is touched. What comes close together is one prompt.
+- **It is not you.** A model is told so with each, and that what it reads there may be by anybody. Nothing is allowed for having come of an event: what the model then wants to do is asked about, or in the sandbox, as ever, and a question waits for you as long as it takes.
+- **It stops.** Each round is paid for, and nobody may be there to see it. After 50 with nobody typing, `monitor-rounds`, events are shown and wait. Anything that you send, `/monitors` as well, begins the count again.
+- **It says when it has ended**, since one that is quiet and one that is dead look the same. `/monitors` says how each does, and `/monitors stop NAME` and `start NAME` do that.
+- **One of each for a project.** A second juanaco there leaves it to the first.
+
+**It watches, so it is confined as a command that only reads is**: it changes nothing, has no network and none of the environment, and what is outside of the project has to be opened with `sandbox-read`. On Linux, where nothing is confined yet, it is run as you.
+
+`tools/monitor/new-files.sh DIRECTORY PATTERN [SECONDS]` prints the name of each file that is new. **What came while no juanaco ran is new too**: up to when a model was told is kept, and given to each monitor as `JUANACO_SINCE`, in seconds. An empty line is no event. One in each turn of a script's loop is how it finds out that nobody reads it any more.
 
 ### What is said
 

@@ -292,6 +292,11 @@ void usage(std::ostream& o, const char* me) {
       << "                  environment and the network, and nothing else on\n"
       << "                  the line is: --lend 'gh GH_TOKEN'. Each call is\n"
       << "                  asked about, unless a rule allows it\n"
+      << "  --monitor 'N C' run command C for as long as this does, by the name\n"
+      << "                  N: each line that it prints is an event, which wakes\n"
+      << "                  the model when nothing else is going on\n"
+      << "  --monitor-rounds N  how many rounds events may have with nobody\n"
+      << "                  typing in between (50); --no-monitors runs none\n"
       << "  --no-commands   the model may not run commands. Otherwise it can,\n"
       << "                  and is asked about those that write; --commands\n"
       << "  --no-sandbox    let the build do anything that you can; without it\n"
@@ -365,7 +370,7 @@ int main(int argc, char** argv) {
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
         "rounds", "attempts", "instructions", "key-command", "header", "price",
-        "sandbox-read", "sandbox-write", "network", "fetch", "lend", 0
+        "sandbox-read", "sandbox-write", "network", "fetch", "lend", "monitor", "monitor-rounds", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a
@@ -378,6 +383,7 @@ int main(int argc, char** argv) {
         { "--color", "color", "on" },   { "--no-color", "color", "off" },
         { "--sandbox", "sandbox", "on" }, { "--no-sandbox", "sandbox", "off" },
         { "--commands", "commands", "on" }, { "--no-commands", "commands", "off" },
+        { "--monitors", "monitors", "on" }, { "--no-monitors", "monitors", "off" },
         { "--mouse", "mouse", "on" },   { "--no-mouse", "mouse", "off" },
         { 0, 0, 0 }
     };
@@ -646,9 +652,28 @@ int main(int argc, char** argv) {
                           clock_of(s.session.at));
 
         if(!s.conversation.empty() && !s.titled && !s.conversation.back().empty())
-            s.task = s.conversation.back()[0].content;
+            s.task = jlib::apps::monitor::title(s.conversation.back()[0].content);
 
         replay(s.conversation, t);
+    }
+
+    // Before the terminal is taken, and it is said below how each does.
+    if(o.watch && !o.monitors.empty()) {
+        jlib::apps::sandbox::manner how;
+
+        how.box = o.box;
+        how.unread = gate_of(o).closed(jlib::apps::rules::act::read, jcode::under(o.root, "."), s.memory);
+
+        for(const jlib::apps::lend::loan& l : o.loans) how.kept_back.insert(how.kept_back.end(), l.names.begin(), l.names.end());
+
+        s.monitors = std::make_shared<jlib::apps::monitor::watchers>(o.monitors, jcode::under(o.root, "."), how,
+                                                                     store ? store->directory() + "/monitors" : std::string());
+
+        for(const jlib::apps::monitor::spec& m : o.monitors) {
+            const std::string why = s.monitors->start(m.name);
+
+            t.add(kind::note, why.empty() ? "watching: " + m.name + ", see /monitors" : why);
+        }
     }
 
     // Said when the terminal has been given back, which is when `sc` below
@@ -686,10 +711,13 @@ int main(int argc, char** argv) {
     std::chrono::steady_clock::time_point began;
 
     // Send `text`: on a thread of its own, and what comes of it by `worker`.
-    const auto go = [&](const std::string& text) {
-        t.add(kind::you, text);
+    const auto go = [&](const std::string& text, bool woken = false) {
+        s.of_event = woken;
 
-        if(!s.titled) s.task = text;
+        // What it is about has been shown.
+        if(!woken) t.add(kind::you, text);
+
+        if(!s.titled) s.task = woken ? jlib::apps::monitor::title(text) : text;
 
         worker.reset(new sys::relay<event>());
 
@@ -697,7 +725,15 @@ int main(int argc, char** argv) {
 
         // By value into the thread: see `job`, which is copied for
         // exactly this.
-        const job j = compose(o, s, text);
+        job j = compose(o, s, text);
+
+        // What is left of what they may have. Reaching it ends the prompt as
+        // reaching `rounds` does, and says so.
+        if(woken) {
+            const unsigned int left = o.monitor_rounds - s.by_events;
+
+            j.rounds = j.rounds ? std::min(j.rounds, left) : left;
+        }
 
         // The confirmer by shared pointer, so it outlives a worker
         // that is still inside wait() whatever order teardown runs in.
@@ -731,7 +767,7 @@ int main(int argc, char** argv) {
     input_history history;
 
     for(const std::vector<ai::message>& asked : s.conversation)
-        if(!asked.empty()) history.sent(asked[0].content);
+        if(std::vector<std::string> none; !asked.empty() && !jlib::apps::monitor::made(asked[0].content, none)) history.sent(asked[0].content);
 
     sc.draw(t, s, prompt, caret);
 
@@ -813,6 +849,8 @@ int main(int argc, char** argv) {
                     std::chrono::steady_clock::now() - began).count();
                 s.total_elapsed += s.last_elapsed;
                 s.requests++;
+
+                if(s.of_event) s.by_events += std::max(1u, s.rounds_used);
                 s.streaming = false;
                 s.cancelling = false;
 
@@ -831,6 +869,51 @@ int main(int argc, char** argv) {
                 keep(store.get(), o, s, t);
 
                 moved = true;
+            }
+
+            if(moved) sc.draw(t, s, prompt, caret);
+        }
+
+        // **What the monitors say** (#591): shown when no reply is coming, and a
+        // model is woken when nothing at all is going on. That somebody has
+        // something in the prompt is going on: a question that came of an event
+        // would take the next key that they press.
+        if(s.monitors) {
+            for(const std::string& l : s.monitors->look()) s.overheard.push_back(l);
+
+            const std::size_t before = s.waiting;
+
+            s.waiting = s.monitors->waiting();
+
+            bool moved = s.waiting != before;
+
+            if(!worker && !s.overheard.empty()) {
+                for(const std::string& l : s.overheard) t.add(kind::note, l);
+
+                s.overheard.clear();
+                moved = true;
+            }
+
+            if(!worker && s.question.empty() && s.held.empty() && s.monitors->ready()) {
+                const std::string why = s.by_events >= o.monitor_rounds
+                    ? "they have had " + std::to_string(s.by_events) + " rounds since somebody typed"
+                    : !s.unattended && !o.unattended && can_run_its_own(o, s)
+                        ? "whether a model may do things with nobody asked is asked at the first prompt, and there was none yet"
+                        : std::string();
+
+                if(!why.empty()) {
+                    // Once, and not each time that this is looked at.
+                    if(why != s.held_back) { t.add(kind::note, "what the monitors say waits until you type something: " + why); moved = true; }
+
+                    s.held_back = why;
+                }
+                else if(prompt.empty()) {
+                    const std::string text = s.monitors->take();
+
+                    s.waiting = 0;
+                    go(text, true);
+                    moved = true;
+                }
             }
 
             if(moved) sc.draw(t, s, prompt, caret);
@@ -1034,6 +1117,10 @@ int main(int argc, char** argv) {
             }
 
             const std::string line = prompt;
+
+            // Somebody is there.
+            s.by_events = 0;
+            s.held_back.clear();
 
             history.sent(line);
 
@@ -1303,6 +1390,9 @@ int main(int argc, char** argv) {
             // The terminal first, so the message lands on one that can show
             // it, and because _Exit runs no destructor to give it back.
             sc.leave();
+
+            // No destructor will.
+            s.monitors.reset();
 
             std::cerr << "juanaco: left with a request still in flight; "
                       << "not waiting for it\n";

@@ -177,6 +177,7 @@ TESTS = \
 	util_utf8_test \
 	app_fetch_test \
 	app_lend_test \
+	app_monitor_test \
 	app_jcode_test \
 	app_markup_test \
 	app_rules_test \
@@ -602,6 +603,12 @@ app_lend_test_SOURCES  = app_lend_test.cc $(top_srcdir)/jlib/apps/harness/jcode.
 app_lend_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_lend_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
+# What is watched while juanaco runs (#591).
+app_monitor_test_SOURCES  = app_monitor_test.cc $(top_srcdir)/jlib/apps/harness/monitor.cc \
+                            $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/rules.cc
+app_monitor_test_CPPFLAGS = $(AM_CPPFLAGS)
+app_monitor_test_LDADD    = $(JUTIL_LA) $(JSYS_LA)
+
 # A project as it was before a prompt changed it, and back to that (#577).
 app_undo_test_SOURCES  = app_undo_test.cc $(top_srcdir)/jlib/apps/harness/undo.cc
 app_undo_test_CPPFLAGS = $(AM_CPPFLAGS)
@@ -609,14 +616,17 @@ app_undo_test_LDADD    = $(JSYS_LA)
 
 # Where juanaco keeps its sessions (#503).  A turn is stored as ai::openai
 # writes one, so it needs libjai.
-app_session_test_SOURCES  = app_session_test.cc $(top_srcdir)/jlib/apps/harness/session.cc
+app_session_test_SOURCES  = app_session_test.cc $(top_srcdir)/jlib/apps/harness/session.cc \
+                            $(top_srcdir)/jlib/apps/harness/monitor.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc \
+                            $(top_srcdir)/jlib/apps/harness/rules.cc
 app_session_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_session_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # What a setting may be, and what a request carries because of it (#511, #521).
 app_settings_test_SOURCES  = app_settings_test.cc $(top_srcdir)/jlib/apps/harness/settings.cc \
                              $(top_srcdir)/jlib/apps/harness/rules.cc \
-                             $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
+                             $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc \
+                             $(top_srcdir)/jlib/apps/harness/monitor.cc
 app_settings_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_settings_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 

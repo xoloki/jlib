@@ -20,6 +20,8 @@
 
 #include <jlib/apps/harness/session.hh>
 
+#include <jlib/apps/harness/monitor.hh>
+
 #include <jlib/ai/openai.hh>
 #include <jlib/util/json.hh>
 
@@ -338,7 +340,7 @@ std::vector<listed> store::list() const {
             l.prompts = s.conversation.size();
 
             if(!s.conversation.empty() && !s.conversation[0].empty()) {
-                const std::string& text = s.conversation[0][0].content;
+                const std::string text = monitor::title(s.conversation[0][0].content);
 
                 l.first = text.substr(0, text.find('\n'));
             }

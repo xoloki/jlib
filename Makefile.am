@@ -48,7 +48,7 @@ EXTRA_DIST += tests/fuzz
 outline:
 	@cd "$(top_srcdir)" && ./tools/outline.sh "$(FILE)"
 
-EXTRA_DIST += tools/outline.sh tools/check-mermaid.sh
+EXTRA_DIST += tools/outline.sh tools/check-mermaid.sh tools/monitor/new-files.sh
 
 # Regenerates tests/reference_logits.hh against llama.cpp.  Shipped but not
 # built: it needs a llama.cpp checkout, and jlib does not depend on one --

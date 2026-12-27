@@ -85,6 +85,7 @@ const char* HELP[] = {
     "/drop NAME...    stop offering these",
     "/rules           what the model may read, edit and run, and what was agreed to",
     "/undo [N]        put back what the last prompt changed, or the last N; /redo takes that back",
+    "/monitors        what is watched while this runs, and /monitors stop NAME or start NAME",
     "/new             start a fresh conversation: earlier prompts are not sent",
     "/sessions        this project's saved sessions, for --resume ID",
     "",
@@ -222,7 +223,11 @@ void replay(const std::vector<std::vector<ai::message> >& conversation, transcri
 
         for(const ai::message& m : prompt) {
             // After the first, a user's turn is a failed build, sent back.
-            if(m.role == "user" && first) t.add(kind::you, m.content);
+            std::vector<std::string> events;
+
+            if(m.role == "user" && first && monitor::made(m.content, events))
+                for(const std::string& l : events) t.add(kind::note, l);
+            else if(m.role == "user" && first) t.add(kind::you, m.content);
             else if(m.role == "user")
                 for(const std::string& l : first_lines(m.content, 12))
                     t.add(kind::build, l);
@@ -681,6 +686,31 @@ bool command(const std::string& line, state& s, transcript& t,
 
         // What was read went with it, and so does what was agreed to.
         s.memory = rules::memory();
+
+        return true;
+    }
+
+    if(c == "monitors") {
+        if(!s.monitors || s.monitors->empty()) {
+            t.add(kind::note, "nothing is watched: `monitor = NAME COMMAND` in the config has it run for as long as this does");
+
+            return true;
+        }
+
+        if(w.size() == 3 && (w[1] == "start" || w[1] == "stop")) {
+            const std::string why = w[1] == "start" ? s.monitors->start(w[2]) : s.monitors->stop(w[2]);
+
+            t.add(kind::note, why.empty() ? w[2] + (w[1] == "start" ? " is running" : " is stopped") : why);
+
+            return true;
+        }
+
+        if(w.size() > 1) { t.add(kind::note, "/monitors, or /monitors stop NAME, or start NAME"); return true; }
+
+        for(const std::string& l : s.monitors->describe()) t.add(kind::note, l);
+
+        t.add(kind::note, std::to_string(s.monitors->waiting()) + " waiting; what they say may have " +
+                          std::to_string(o.monitor_rounds) + " rounds with nobody typing in between");
 
         return true;
     }
