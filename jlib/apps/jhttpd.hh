@@ -46,6 +46,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -59,6 +60,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 /**
@@ -1222,7 +1224,10 @@ inline double as_number(const jlib::util::conf::directive& d, std::size_t i) {
     // strtod reports failure by not moving `end`, which is the only way to
     // tell "0" from a word -- std::atof answers 0 for both, and a rate of zero
     // means "no limit", so a typo would silently turn a limit off.
-    if(end == s.c_str() || *end != '\0' || v < 0)
+    //
+    // And it reads "nan" and "inf", which are neither more nor less than any
+    // limit.
+    if(end == s.c_str() || *end != '\0' || !(v >= 0) || std::isinf(v))
         wrong(d, "wants a number, got \"" + s + "\"");
 
     return v;
@@ -1273,6 +1278,9 @@ inline void as_listen(const jlib::util::conf::directive& d, options& o) {
     }
 
     if(port.empty()) wrong(d, "wants a port, got \"" + s + "\"");
+
+    // Not cut down to sixteen bits: 65616 is 80 like that.
+    if(port.size() > 5 || std::atoi(port.c_str()) > 65535) wrong(d, "wants a port, got \"" + s + "\"");
 
     bind.port = (unsigned short)std::atoi(port.c_str());
 
@@ -1566,6 +1574,51 @@ inline std::vector<std::string> needs_a_restart(const options& was,
     }
 
     return changed;
+}
+
+/**
+ * What was not said, and where it all is.
+ *
+ * **Once, for a start and for a reload.**  Each did this for itself, and the
+ * reload did not do all of it (#555): with a rate and no burst the burst was the
+ * rate until the first reload, and 1 from then on, which refuses nearly
+ * everybody.  A reload comes every night, with the logs.
+ *
+ * @param here the directory that the paths are relative to, which is where the
+ *        program was started and not where a daemon is now
+ */
+inline void complete(options& o, const std::string& here) {
+    const auto whole = [&here](std::string& path) { path = jlib::sys::absolute_path(path, here); };
+
+    // Nothing said, by flag or by file: one loopback port, as it always was.
+    // Here rather than in the struct, so that --port can tell "the operator
+    // asked for this" from "nobody asked for anything".
+    if(o.listens.empty()) o.listens.push_back(listen_spec());
+
+    // A burst that is not said is the rate, which is the shape that surprises
+    // nobody: "ten a second" allows ten at once.
+    if(o.rate > 0 && o.burst <= 0) o.burst = o.rate;
+
+    for(std::string* const path : { &o.config, &o.root, &o.access_log, &o.error_log, &o.pidfile, &o.cert, &o.key }) whole(*path);
+    for(guard& g : o.protect) whole(g.file);
+    for(site& v : o.vhosts) { whole(v.root); whole(v.cert); whole(v.key); }
+}
+
+/**
+ * How long a certificate has, for the error log.
+ *
+ * A server does not notice its own certificate expiring: OpenSSL serves it, and
+ * it is the client that refuses.  So this is written at each reload, which is
+ * every night, **and of the one that is being served**, whether or not another
+ * could be read just now.  One that expired was found after ten days, on a
+ * server whose log said "reloaded" each night and no more.
+ */
+inline std::pair<level, std::string> expiry(std::time_t ends, std::time_t now) {
+    const double days = std::difftime(ends, now) / 86400.0;
+
+    if(days < 0) return { level::error, "certificate EXPIRED " + std::to_string(int(-days)) + " day(s) ago, and browsers refuse it" };
+
+    return { days < 14 ? level::warn : level::notice, "certificate expires in " + std::to_string(int(days)) + " day(s)" };
 }
 
 /**

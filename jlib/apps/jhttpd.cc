@@ -62,9 +62,12 @@
 #include <thread>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace jlib;
@@ -137,7 +140,7 @@ void usage(std::ostream& o, const char* argv0) {
       << "                    return until the server is bound and serving,\n"
       << "                    and exits non-zero if it never got there\n"
       << "\n"
-      << "  SIGHUP reopens the log files, for rotation.\n"
+      << "  SIGHUP reopens the log files, for rotation, and reads the config again.\n"
       << "\n"
       << "  --help\n";
 }
@@ -163,6 +166,26 @@ bool parse(int argc, char** argv, options& o) {
 
             const std::string v = argv[++i];
 
+            // Zero turns most of these off, and zero is what a word reads as:
+            // `--rate fifty` was no limit at all.
+            static const std::set<std::string> NUMBERS = {
+                "--port", "--threads", "--rate", "--burst", "--max-per-address", "--max-connections",
+                "--max-requests", "--io-timeout", "--initial-idle", "--idle-timeout"
+            };
+
+            double n = 0;
+
+            if(NUMBERS.count(a)) {
+                char* end = 0;
+                n = std::strtod(v.c_str(), &end);
+
+                if(v.empty() || *end != '\0' || !(n >= 0) || n > (a == "--port" ? 65535 : 1e9)) {
+                    std::cerr << "jhttpd: " << a << " wants a number, got \"" << v << "\"\n";
+
+                    return false;
+                }
+            }
+
             if(a == "--root") o.root = v;
             else if(a == "--prefix") o.prefix = v;
             // **A flag replaces the list rather than editing it.**  That is
@@ -173,31 +196,31 @@ bool parse(int argc, char** argv, options& o) {
             else if(a == "--port") {
                 if(o.listens.size() != 1) o.listens.assign(1, jhttpd::listen_spec());
 
-                o.listens[0].port = (unsigned short)std::atoi(v.c_str());
+                o.listens[0].port = (unsigned short)n;
             }
             else if(a == "--host") {
                 if(o.listens.size() != 1) o.listens.assign(1, jhttpd::listen_spec());
 
                 o.listens[0].host = v;
             }
-            else if(a == "--threads") o.threads = unsigned(std::atoi(v.c_str()));
+            else if(a == "--threads") o.threads = unsigned(n);
             else if(a == "--cache-control") o.cache_control = v;
             else if(a == "--access-log") o.access_log = v;
             else if(a == "--error-log") o.error_log = v;
             else if(a == "--cert") o.cert = v;
             else if(a == "--key") o.key = v;
-            else if(a == "--rate") o.rate = std::atof(v.c_str());
-            else if(a == "--burst") o.burst = std::atof(v.c_str());
+            else if(a == "--rate") o.rate = n;
+            else if(a == "--burst") o.burst = n;
             else if(a == "--max-per-address")
-                o.max_per_address = std::size_t(std::atol(v.c_str()));
+                o.max_per_address = std::size_t(n);
             else if(a == "--max-connections")
-                o.max_connections = std::size_t(std::atol(v.c_str()));
+                o.max_connections = std::size_t(n);
             else if(a == "--max-requests")
-                o.max_requests = std::size_t(std::atol(v.c_str()));
-            else if(a == "--io-timeout") o.io_timeout = std::atof(v.c_str());
+                o.max_requests = std::size_t(n);
+            else if(a == "--io-timeout") o.io_timeout = n;
             else if(a == "--initial-idle")
-                o.initial_idle_timeout = std::atof(v.c_str());
-            else if(a == "--idle-timeout") o.idle_timeout = std::atof(v.c_str());
+                o.initial_idle_timeout = n;
+            else if(a == "--idle-timeout") o.idle_timeout = n;
             else if(a == "--config") o.config = v;
             else if(a == "--protect") {
                 // **Split here rather than at the point of use.**  A spec that
@@ -254,12 +277,6 @@ bool parse(int argc, char** argv, options& o) {
 
         return false;
     }
-
-    // A burst that is not said defaults to the rate, which is the shape that
-    // surprises nobody: "ten a second" allows ten at once.  A burst below one
-    // token would refuse everything, and the library clamps it, but saying so
-    // here is better than being clamped silently.
-    if(o.rate > 0 && o.burst <= 0) o.burst = o.rate;
 
     if(!o.group.empty() && o.user.empty()) {
         std::cerr << "jhttpd: --group without --user; there is nothing to "
@@ -470,29 +487,11 @@ int main(int argc, char** argv) {
     // obvious one, since they are all resolved later than this.
     sys::daemon bg;
 
-    // Nothing said, by flag or by file: one loopback port, as it always was.
-    // Filled here rather than defaulted in the struct so that --port can tell
-    // "the operator asked for this" from "nobody asked for anything".
-    if(o.listens.empty()) o.listens.push_back(jhttpd::listen_spec());
+    // Where a reload's paths are relative to as well, when this is somewhere else.
+    std::error_code nowhere;
+    const std::string here = std::filesystem::current_path(nowhere).string();
 
-    o.root = sys::absolute_path(o.root);
-    o.access_log = sys::absolute_path(o.access_log);
-    o.error_log = sys::absolute_path(o.error_log);
-    o.pidfile = sys::absolute_path(o.pidfile);
-    o.cert = sys::absolute_path(o.cert);
-    o.key = sys::absolute_path(o.key);
-
-    for(std::size_t i = 0; i < o.protect.size(); i++)
-        o.protect[i].file = sys::absolute_path(o.protect[i].file);
-
-    for(std::size_t i = 0; i < o.vhosts.size(); i++) {
-        o.vhosts[i].root = sys::absolute_path(o.vhosts[i].root);
-
-        if(!o.vhosts[i].cert.empty()) {
-            o.vhosts[i].cert = sys::absolute_path(o.vhosts[i].cert);
-            o.vhosts[i].key  = sys::absolute_path(o.vhosts[i].key);
-        }
-    }
+    jhttpd::complete(o, here);
 
     // **--test: everything that can be checked without binding a port.**
     //
@@ -524,10 +523,16 @@ int main(int argc, char** argv) {
             }
         }
 
-        if(!o.cert.empty()) {
+        // The server's, and that of each site which has one of its own.
+        std::vector<std::pair<std::string, std::string>> pairs;
+
+        if(!o.cert.empty()) pairs.emplace_back(o.cert, o.key);
+        for(const jhttpd::site& v : o.vhosts) if(!v.cert.empty()) pairs.emplace_back(v.cert, v.key);
+
+        for(const auto& [cert, key] : pairs) {
             try {
                 const sys::tls_context loaded =
-                    sys::tls_context::server(o.cert, o.key);
+                    sys::tls_context::server(cert, key);
 
                 // **A server does not notice its own certificate expiring.**
                 // OpenSSL serves an expired one without complaint; it is the
@@ -538,7 +543,7 @@ int main(int argc, char** argv) {
                 const std::time_t ends = loaded.expires();
 
                 if(ends == 0) {
-                    std::cout << "  ok    certificate " << o.cert
+                    std::cout << "  ok    certificate " << cert
                               << " (no readable expiry)\n";
                 }
                 else {
@@ -562,24 +567,24 @@ int main(int argc, char** argv) {
                     // exists to catch what an operator cannot see, and this
                     // is the one condition the whole internet can see already.
                     if(days < 0) {
-                        std::cout << "  ..    certificate " << o.cert
+                        std::cout << "  ..    certificate " << cert
                                   << " EXPIRED " << int(-days)
                                   << " day(s) ago -- clients are refusing "
                                   << "this connection\n";
                     }
                     else if(days < 14) {
-                        std::cout << "  ..    certificate " << o.cert
+                        std::cout << "  ..    certificate " << cert
                                   << " expires in " << int(days)
                                   << " day(s)\n";
                     }
                     else {
-                        std::cout << "  ok    certificate " << o.cert
+                        std::cout << "  ok    certificate " << cert
                                   << " (" << int(days) << " days left)\n";
                     }
                 }
             }
             catch(std::exception& e) {
-                std::cerr << "  FAIL  certificate " << o.cert << ": "
+                std::cerr << "  FAIL  certificate " << cert << ": "
                           << e.what() << "\n";
 
                 wrong++;
@@ -801,6 +806,8 @@ int main(int argc, char** argv) {
         // A --vhost with its own pair and no --cert is refused: there would be
         // no default certificate to fall back to for every other name, and a
         // listener with no identity cannot speak TLS at all.
+        std::time_t serving_until = tls.empty() ? 0 : tls.expires();
+
         for(std::size_t i = 0; i < o.vhosts.size(); i++) {
             const site& v = o.vhosts[i];
 
@@ -1099,6 +1106,11 @@ int main(int argc, char** argv) {
                                  (b.ssl ? " (ssl)" : "") +
                                  (b.redirect ? " (redirect)" : ""));
             }
+
+            if(serving_until != 0) {
+                const std::pair<jhttpd::level, std::string> left = jhttpd::expiry(serving_until, std::time(0));
+                errors.write(left.first, "core", "", left.second);
+            }
         }
 
         // **The reload thread.**
@@ -1193,12 +1205,13 @@ int main(int argc, char** argv) {
 
                 // Read into a *default* options, not a copy of the live one,
                 // so what comes back is what the file says rather than the
-                // file laid over what is already running. The flags are
-                // deliberately not reapplied: a flag overrode the file at
-                // startup and still does, which is why anything a flag set is
-                // compared below and reported as needing a restart.
+                // file laid over what is already running. And then the flags,
+                // as at the start: a flag is over the file, and one that was
+                // left out here gave way to a file that said nothing of it.
                 try {
                     jhttpd::read_config(o.config, fresh);
+
+                    if(!parse(argc, argv, fresh)) throw std::runtime_error("the flags do not go with it any more");
                 }
                 catch(std::exception& e) {
                     // The whole point of reading into `fresh`: a config with a
@@ -1217,18 +1230,10 @@ int main(int argc, char** argv) {
                     continue;
                 }
 
-                if(fresh.listens.empty())
-                    fresh.listens.push_back(jhttpd::listen_spec());
+                jhttpd::complete(fresh, here);
 
-                fresh.root = sys::absolute_path(fresh.root);
-                fresh.cert = sys::absolute_path(fresh.cert);
-                fresh.key = sys::absolute_path(fresh.key);
-
-                for(std::size_t i = 0; i < fresh.protect.size(); i++)
-                    fresh.protect[i].file = sys::absolute_path(fresh.protect[i].file);
-
-                for(std::size_t i = 0; i < fresh.vhosts.size(); i++)
-                    fresh.vhosts[i].root = sys::absolute_path(fresh.vhosts[i].root);
+                // What was to be had again and was not, for the last line.
+                std::vector<std::string> kept;
 
                 const std::vector<std::string> stuck =
                     jhttpd::needs_a_restart(o, fresh);
@@ -1263,36 +1268,22 @@ int main(int argc, char** argv) {
                         std::cerr << "jhttpd: certificate reloaded from "
                                   << fresh.cert << "\n";
 
-                        // **The countdown, written down.**
-                        //
-                        // A server does not notice its own certificate
-                        // expiring -- OpenSSL serves an expired one and the
-                        // client is what refuses, so the failure looks like a
-                        // healthy server. The reload is the one moment the
-                        // certificate is read again, and logrotate reloads
-                        // daily, so this turns an invisible countdown into a
-                        // line a day in the error log.
-                        const std::time_t ends = next.expires();
-
-                        if(ends != 0) {
-                            const double days =
-                                std::difftime(ends, std::time(0)) / 86400.0;
-
-                            errors.write(days < 14 ? jhttpd::level::warn
-                                                   : jhttpd::level::notice,
-                                         "core", "",
-                                         days < 0
-                                             ? "certificate EXPIRED " +
-                                                   std::to_string(int(-days)) +
-                                                   " day(s) ago"
-                                             : "certificate expires in " +
-                                                   std::to_string(int(days)) +
-                                                   " day(s)");
-                        }
+                        serving_until = next.expires();
                     }
                     catch(std::exception& e) {
-                        std::cerr << "jhttpd: certificate not reloaded, keeping "
-                                  << "the old one: " << e.what() << "\n";
+                        // Most often it is a key that only root can read, and
+                        // this has not been root since it started.
+                        const std::string why = std::string("certificate not reloaded, keeping the old one until "
+                                                            "a restart: ") + e.what();
+
+                        std::cerr << "jhttpd: " << why << "\n";
+                        errors.write(jhttpd::level::error, "core", "", why);
+                        kept.push_back("the certificate");
+                    }
+
+                    if(serving_until != 0) {
+                        const std::pair<jhttpd::level, std::string> left = jhttpd::expiry(serving_until, std::time(0));
+                        errors.write(left.first, "core", "", left.second);
                     }
                 }
 
@@ -1312,9 +1303,12 @@ int main(int argc, char** argv) {
                             g->load(o.protect[i].file);
                         }
                         catch(std::exception& e) {
-                            std::cerr << "jhttpd: credentials not reloaded from "
-                                      << o.protect[i].file << ", keeping the "
-                                      << "old ones: " << e.what() << "\n";
+                            const std::string why = "credentials not reloaded from " + o.protect[i].file +
+                                                    ", keeping the old ones: " + e.what();
+
+                            std::cerr << "jhttpd: " << why << "\n";
+                            errors.write(jhttpd::level::error, "core", "", why);
+                            kept.push_back(o.protect[i].file);
                         }
                     }
                 }
@@ -1370,8 +1364,14 @@ int main(int argc, char** argv) {
                 // only when a reload failed leaves "did my SIGHUP arrive at
                 // all" unanswerable, and that is the question a rotation or a
                 // certbot hook actually raises.
-                errors.write(jhttpd::level::notice, "core", "",
-                             "reloaded " + o.config);
+                //
+                // And it does not say that and no more when there is something
+                // which was not.
+                std::string but;
+                for(const std::string& k : kept) but += (but.empty() ? ", but not " : ", nor ") + k;
+
+                errors.write(kept.empty() ? jhttpd::level::notice : jhttpd::level::error, "core", "",
+                             "reloaded " + o.config + but);
 
                 // At `warn`, because this is a reload that half-happened: the
                 // operator edited something and the running server did not

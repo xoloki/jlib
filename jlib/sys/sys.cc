@@ -169,13 +169,17 @@ namespace jlib {
 #endif
 
         std::string absolute_path(const std::string& path) {
-            if(path.empty() || path == "-" || path[0] == '/') return path;
-
             char here[PATH_MAX];
 
             if(::getcwd(here, sizeof here) == 0) return path;
 
-            return std::string(here) + "/" + path;
+            return absolute_path(path, here);
+        }
+
+        std::string absolute_path(const std::string& path, const std::string& here) {
+            if(path.empty() || path == "-" || path[0] == '/') return path;
+
+            return here + "/" + path;
         }
 
         identity resolve_identity(const std::string& user,
