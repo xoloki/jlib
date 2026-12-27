@@ -660,7 +660,7 @@ inline reactor::timer_token deadline(reactor& r, std::chrono::nanoseconds d,
  *
  * **The escape hatch that stops the colouring reaching main().**  A coroutine
  * can only be awaited by a coroutine, so without this every caller of an async
- * function would have to become one, all the way up.  With it, jlib-mail and
+ * function would have to become one, all the way up.  With it, jmail and
  * Imap4 keep their blocking shape and call this, while new code awaits
  * directly.
  *

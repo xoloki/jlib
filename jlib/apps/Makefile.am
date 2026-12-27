@@ -52,7 +52,7 @@ if HAVE_GLFW
 glfw_programs = jglfwhyper jgltorus jhardhyper
 endif
 
-bin_PROGRAMS = jlib-mail jcrypt jm3u jchat jserve jcode jhttpd jynx \
+bin_PROGRAMS = jmail jcrypt jm3u jchat jserve jcode jhttpd jynx \
 	$(alpaca_programs) \
 	$(curve_programs) \
 	$(neural_programs) \
@@ -76,6 +76,7 @@ EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/picture
              harness/markup.hh harness/model.hh harness/rules.hh harness/sandbox.hh harness/screen.hh \
              harness/session.hh harness/settings.hh harness/terminal.hh harness/undo.hh \
              harness/worker.hh \
+             mail/account.hh mail/message.hh \
              jhttpd.conf.example jhttpd.service.example \
              jhttpd.logrotate.example
 
@@ -90,8 +91,9 @@ JGLX_LA    = $(top_builddir)/jlib/glx/libjglx.la
 JMEDIA_LA  = $(top_builddir)/jlib/media/libjmedia.la
 JCUDA_LA   = $(top_builddir)/jlib/cuda/libjcuda.la
 
-jlib_mail_SOURCES = jlib-mail.cc
-jlib_mail_LDADD   = $(JCRYPT_LA) $(JNET_LA) $(JSYS_LA) $(JUTIL_LA)
+# What jmail and jicama are made of is in mail/, as jynx is in browser/.
+jmail_SOURCES = jmail.cc mail/account.cc mail/message.cc
+jmail_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 
 jcrypt_SOURCES = jcrypt.cc
 jcrypt_LDADD   = $(JCRYPT_LA) $(JSYS_LA)

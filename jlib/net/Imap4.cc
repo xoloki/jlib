@@ -32,6 +32,7 @@
 #include <jlib/util/URL.hh>
 
 #include <algorithm>
+#include <memory>
 #include <sstream>
 
 const int PORT = 143;
@@ -44,7 +45,6 @@ const std::string OK = "* OK";
 const std::string INTERNAL = "Subject: DON'T DELETE THIS MESSAGE -- FOLDER INTERNAL DATA";
 const int TAG_WIDTH = 5;
 const std::string ENDL = "\r\n";
-const unsigned int MAX_CONNECT_ATTEMPTS = 5;
 
 namespace jlib {
     namespace net {
@@ -427,78 +427,65 @@ namespace jlib {
         }
 
         sys::socketstream* Imap4::connect() {
-            sys::socketstream* sock = 0;
+            std::unique_ptr<sys::socketstream> sock;
             if(getenv("JLIB_NET_IMAP4_DEBUG")) 
                 std::cout << "begin opening "<<m_host<<" on port "<<m_port<<"... "<<std::endl;
-            unsigned int i=0;
-            while(i<MAX_CONNECT_ATTEMPTS && sock == 0) {
-                try {
-                    std::string phost;
-                    unsigned int pport = 0;
 
-                    // proxy_of(), not tokenize on ":".  What was here indexed
-                    // pvec[1] without checking size(), so "?proxy=host" with
-                    // no port read off the end of the vector.
-                    const bool proxied = proxy_of(m_url, phost, pport);
+            // Once.  This was tried five times over, with nothing between one
+            // and the next, which made a server that is not there take five
+            // times as long, and said each on the error stream of whatever
+            // program this is in.
+            std::string phost;
+            unsigned int pport = 0;
 
-                    if(proxied && getenv("JLIB_NET_PROXY_DEBUG"))
-                        std::cout << "proxy "<<phost<<" on port "<<pport<<std::endl;
+            // proxy_of(), not tokenize on ":".  What was here indexed
+            // pvec[1] without checking size(), so "?proxy=host" with
+            // no port read off the end of the vector.
+            const bool proxied = proxy_of(m_url, phost, pport);
 
-                    if(is_secure()) {
-                        if(proxied) {
-                            sock = new sys::sslproxystream(m_host,
-                                                                 m_port,
-                                                                 phost, 
-                                                                 pport);
-                        } else {
-                            // In the constructor because that is where the
-                            // handshake is; see Pop3::connect.
-                            sock = new sys::sslstream(m_host, m_port, false,
-                                                      -1, m_timeout);
-                        }
-                    }
-                    else if(use_starttls()) {
-                        // Plaintext for now: a tlsstream with delay set
-                        // connects without handshaking, and start() does the
-                        // handshake in place once the upgrade is negotiated.
-                        // The same primitive smtp::send_tls has used all
-                        // along.
-                        //
-                        // The proxy variant exists now that both sit on one
-                        // buffer; it used to throw here for want of a
-                        // tlsproxystream.
-                        if(proxied) {
-                            sock = new sys::tlsproxystream(m_host, m_port,
-                                                           phost, pport, true);
-                        } else {
-                            sock = new sys::tlsstream(m_host, m_port, true,
-                                                      -1, m_timeout);
-                        }
-                    }
-                    else {
-                        if(proxied) {
-                            sock = new sys::proxystream(m_host,
-                                                              m_port,
-                                                              phost, 
-                                                              pport);
-                        } else {
-                            sock = new sys::socketstream(m_host,m_port);
-                        }
-                    }
+            if(proxied && getenv("JLIB_NET_PROXY_DEBUG"))
+                std::cout << "proxy "<<phost<<" on port "<<pport<<std::endl;
+
+            if(is_secure()) {
+                if(proxied) {
+                    sock.reset(new sys::sslproxystream(m_host,
+                                                         m_port,
+                                                         phost, 
+                                                         pport));
+                } else {
+                    // In the constructor because that is where the
+                    // handshake is; see Pop3::connect.
+                    sock.reset(new sys::sslstream(m_host, m_port, false,
+                                              -1, m_timeout));
                 }
-                catch(std::exception& e) {
-                    std::cerr << "error creating socket at net:Imap4::connect()"<<std::endl
-                              << e.what() << std::endl;
-                    sock = 0;
-                }
-                i++;
             }
-
-            if(sock == 0) {
-                std::ostringstream o;
-                o << "error creating socket at net:Imap4::connect(), tried "
-                  << MAX_CONNECT_ATTEMPTS << " times";
-                throw exception(o.str());
+            else if(use_starttls()) {
+                // Plaintext for now: a tlsstream with delay set
+                // connects without handshaking, and start() does the
+                // handshake in place once the upgrade is negotiated.
+                // The same primitive smtp::send_tls has used all
+                // along.
+                //
+                // The proxy variant exists now that both sit on one
+                // buffer; it used to throw here for want of a
+                // tlsproxystream.
+                if(proxied) {
+                    sock.reset(new sys::tlsproxystream(m_host, m_port,
+                                                   phost, pport, true));
+                } else {
+                    sock.reset(new sys::tlsstream(m_host, m_port, true,
+                                              -1, m_timeout));
+                }
+            }
+            else {
+                if(proxied) {
+                    sock.reset(new sys::proxystream(m_host,
+                                                      m_port,
+                                                      phost, 
+                                                      pport));
+                } else {
+                    sock.reset(new sys::socketstream(m_host,m_port));
+                }
             }
 
             if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << "done opening"<<std::endl;
@@ -520,17 +507,10 @@ namespace jlib {
             m_state = NonAuthenticated;
 
             if(use_starttls()) {
-                try {
-                    upgrade(*sock);
-                }
-                catch(...) {
-                    delete sock;
-                    throw;
-                }
+                upgrade(*sock);
             }
 
-            return sock;
-            //handshake(sock"LOGIN "+m_user+" "+m_pass);
+            return sock.release();
         }
         
         void Imap4::disconnect(sys::socketstream& sock) {

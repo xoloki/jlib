@@ -22,7 +22,7 @@
 // The default disposition of SIGPIPE is to terminate, so the error return that
 // basic_socketbuf::sync() carefully checks never arrived -- the process was
 // already gone.  For a mail client that is not exotic: a server dropping an
-// idle IMAP connection is routine, and the symptom is jlib-mail vanishing
+// idle IMAP connection is routine, and the symptom is jmail vanishing
 // without a word.
 //
 // Reproduced over loopback, which needs no server and no network.  The first

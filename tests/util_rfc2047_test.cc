@@ -68,6 +68,16 @@ static void the_two_encodings() {
        rfc2047::decode("=?utf-8?b?U2No?=") == "Sch" &&
        rfc2047::decode("=?utf-8?q?S=63h?=") == "Sch");
 
+    // "?Q?=C3" has a "?=" in it, which is not the end of the word.
+    ok("a word that begins with an octet in hex",
+       rfc2047::decode("=?utf-8?Q?=C3=96sterreich?=") == "\xc3\x96sterreich" &&
+       rfc2047::decode("=?utf-8?Q?a?= =?utf-8?Q?=C3=96?= b") == "a\xc3\x96 b",
+       rfc2047::decode("=?utf-8?Q?=C3=96sterreich?="));
+
+    ok("and what stops before its text is none",
+       rfc2047::decode("=?utf-8?=") == "=?utf-8?=" && rfc2047::decode("=?a?Q?=") == "=?a?Q?=" &&
+       rfc2047::decode("=?") == "=?" && rfc2047::decode("=?utf-8?Q") == "=?utf-8?Q");
+
     ok("a word among ordinary text",
        rfc2047::decode("Re: =?utf-8?B?U2Now7ZuZW4=?= Tag") == "Re: " + std::string(SCHOENEN),
        rfc2047::decode("Re: =?utf-8?B?U2Now7ZuZW4=?= Tag"));

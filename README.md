@@ -31,7 +31,7 @@ Some programs it builds:
 
 | program | what it does |
 | --- | --- |
-| `jlib-mail` | a command-line mail client |
+| `jmail` | reads mail over IMAP, for scripts |
 | `jchat` | talk to a GGUF model |
 | `jserve` | an OpenAI-compatible endpoint, which aider can drive |
 | `jhttpd` | a static web server with TLS and virtual hosts |
@@ -53,6 +53,7 @@ What a header cannot hold is the shape that spans several of them, and that is i
 | [async.md](docs/async.md) | the reactor, the coroutine layer, and the two ways `sys::server` serves a connection |
 | [jhttpd.md](docs/jhttpd.md) | the HTTP server, and the daemon built on it |
 | [jynx.md](docs/jynx.md) | a web browser for the terminal: its keys, what it says when a site refuses, and what a page may not make it do |
+| [jmail.md](docs/jmail.md) | mail for scripts: whose it can read, what it prints, and what it is careful of |
 | [ai.md](docs/ai.md) | the transformer, the backend, and the network that trains from scratch |
 | [jserve.md](docs/jserve.md) | an OpenAI-compatible endpoint over a local model |
 | [jchat.md](docs/jchat.md) | talking to one from a terminal |
