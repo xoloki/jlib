@@ -1,0 +1,8 @@
+# The tests that do not run in the image of the Dockerfile, and why not. See
+# suite.sh: one that skips and is not here is a failure, and so is one that is
+# here and runs.
+ai_gguf_test       there is no model to read
+ai_tokenizer_test  the same, for the part that wants its vocabulary
+app_lend_test      commands are not confined here, so there is nothing to lend through
+app_undo_test      the same: no snapshots without it
+x_window_test      there is no display
