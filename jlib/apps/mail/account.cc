@@ -21,6 +21,7 @@
 
 #include <jlib/net/address.hh>
 #include <jlib/net/imap_response.hh>
+#include <jlib/util/encoding.hh>
 #include <jlib/util/util.hh>
 
 #include <algorithm>
@@ -52,8 +53,8 @@ const known KNOWN[] = {
     { "mac.com", "imap.mail.me.com", false }
 };
 
-/** "27-Dec-2026 10:14:08 +0100" as "2026-12-27 10:14", or "" if it is not that. */
-std::string sorted_date(std::string s) {
+/** "27-Dec-2026 10:14:08 +0100" as "2026-12-27 10:14", and when that was; or "" if it is not that. */
+std::string sorted_date(std::string s, std::time_t& when) {
     static const std::string MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
 
     if(s.size() < 17) return "";
@@ -63,6 +64,20 @@ std::string sorted_date(std::string s) {
     const auto digits = [&s](std::initializer_list<int> at) { return std::all_of(at.begin(), at.end(), [&s](int i) { return s[std::size_t(i)] >= '0' && s[std::size_t(i)] <= '9'; }); };
 
     if(month == std::string::npos || month % 3 || !digits({ 0, 1, 7, 8, 9, 10, 12, 13, 15, 16 })) return "";
+
+    if(s.size() == 26 && digits({ 18, 19, 22, 23, 24, 25 }) && (s[21] == '+' || s[21] == '-')) {
+        const auto two = [&s](std::size_t at) { return (s[at] - '0') * 10 + s[at + 1] - '0'; };
+
+        std::tm t = {};
+        t.tm_year = two(7) * 100 + two(9) - 1900;
+        t.tm_mon = int(month / 3);
+        t.tm_mday = two(0);
+        t.tm_hour = two(12);
+        t.tm_min = two(15);
+        t.tm_sec = two(18);
+
+        when = ::timegm(&t) - (s[21] == '-' ? -1 : 1) * (two(22) * 60 + two(24)) * 60;
+    }
 
     const std::string m = std::to_string(month / 3 + 1);
 
@@ -104,7 +119,8 @@ util::URL server_of(const std::string& account) {
     return u;
 }
 
-account::account(const util::URL& where) : m_imap(where), m_user(where.get_user()) {
+account::account(const util::URL& where, const std::shared_ptr<sys::cutoff>& cut) : m_imap(where), m_user(where.get_user()) {
+    m_imap.set_cutoff(cut);
     m_imap.set_timeout(PATIENCE);
 }
 
@@ -163,7 +179,7 @@ std::vector<entry> account::entries(const std::vector<imap::response>& said) con
 
         for(const auto& [name, value] : r.attributes()) {
             if(util::upper(name) == "UID") e.uid = std::stoul(value);
-            else if(util::upper(name) == "INTERNALDATE") e.date = sorted_date(value);
+            else if(util::upper(name) == "INTERNALDATE") e.date = sorted_date(value, e.when);
         }
 
         e.head = r.section().value_or("");
@@ -179,14 +195,44 @@ std::vector<entry> account::entries(const std::vector<imap::response>& said) con
     return all;
 }
 
-std::vector<entry> account::last(std::size_t how_many) {
-    if(!m_there || !how_many) return {};
+std::vector<entry> account::last(std::size_t how_many, std::size_t before) {
+    if(m_there <= before || !how_many) return {};
 
-    const std::size_t from = m_there > how_many ? m_there - how_many + 1 : 1;
+    const std::size_t to = m_there - before, from = to > how_many ? to - how_many + 1 : 1;
 
     // By number only to say which are the last, in the one command: what comes
     // back has its UID.
-    return entries(m_imap.command(*m_sock, "FETCH " + std::to_string(from) + ":* " + WHAT));
+    return entries(m_imap.command(*m_sock, "FETCH " + std::to_string(from) + ":" + (before ? std::to_string(to) : "*") + " " + WHAT));
+}
+
+std::size_t account::unread() {
+    std::size_t n = 0;
+
+    for(const imap::response& r : m_imap.uid(*m_sock, "SEARCH", "UNSEEN")) if(r.name() == "SEARCH") n += r.numbers().size();
+
+    return n;
+}
+
+std::string account::spelled(const std::string& folder) {
+    std::string out;
+
+    for(std::size_t at = 0; at < folder.size(); ) {
+        const std::size_t end = folder[at] == '&' ? folder.find('-', at) : std::string::npos;
+
+        if(end == std::string::npos) { out += folder[at++]; continue; }
+        if(end == at + 1) { out += '&'; at = end + 1; continue; }
+
+        // RFC 3501 5.1.3: UTF-16 in base64, with a comma for the slash.
+        std::string bits = folder.substr(at + 1, end - at - 1);
+        std::replace(bits.begin(), bits.end(), ',', '/');
+
+        try { out += util::encoding::to_utf8(util::base64::decode(bits), "utf-16be"); }
+        catch(std::exception&) { out += folder.substr(at, end + 1 - at); }
+
+        at = end + 1;
+    }
+
+    return out;
 }
 
 std::vector<entry> account::with(const std::string& words, std::size_t how_many) {

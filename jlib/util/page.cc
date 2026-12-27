@@ -1247,7 +1247,7 @@ private:
             const std::string url = address(set ? from_set(*v) : clean(*v));
             const std::string scheme = lower(url.substr(0, url.find(':')));
 
-            if(!one_of(scheme, { "http", "https", "file" })) continue;
+            if(!one_of(scheme, { "http", "https", "file", "cid" })) continue;
 
             m_out.pictures.push_back({ url, says });
 
@@ -2121,6 +2121,8 @@ std::string repeated(const std::string& s, std::size_t n) {
 
 std::vector<pieces> table_lines(const block& b, std::size_t width) {
     std::vector<pieces> out;
+
+    if(b.rows.empty()) return out;
 
     const std::vector<std::size_t> widths = column_widths(b, width);
 

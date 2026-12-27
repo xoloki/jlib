@@ -19,8 +19,8 @@ Each subdirectory of `jlib/` is one automake-built libtool library named
 `libj<module>.la`. `jlib/apps/` holds the executables, `tests/` the test programs.
 An app is one file there; `jlib/apps/harness/` is what `jcode` and `juanaco` share
 and are made of, `jlib/apps/browser/` what `jynx` is, and `jlib/apps/mail/` what
-`jmail` is, built by the same `Makefile.am`. `harness/terminal` is the keys and the wheel, for `juanaco` and
-`jynx` both.
+`jmail` and `jicama` are, built by the same `Makefile.am`. `harness/terminal` is the keys and the wheel, for
+`juanaco`, `jynx` and `jicama`.
 
 | Dir | Library | What it is |
 | --- | --- | --- |
@@ -42,8 +42,13 @@ Dependency direction: `sys` ← `util` ← `crypt` ← `net`; `gl` ← `glu` ←
 
 - `jmail` — mail for scripts, over `net::Imap4` and by UID: `list`, `search`,
   `read`, `raw`, `show`. It was `jlib-mail`. `mail/message` takes a mail apart, in
-  a `sys::box`, and `mail/account` is the server; both are for `jicama` too, the
-  mail program that is to come (#603).
+  a `sys::box`, and `mail/account` is the server; both are for `jicama` too.
+- `jicama` — mail in the terminal (#603), one view at a time, and only reading so
+  far. `mail/letter` makes a page of a mail, in a box, for `browser/reader` to go
+  about in; whatever that box says is held to being a page that can be shown.
+  `mail/listing` is the list without a terminal, `mail/panes` draws it over
+  `browser/screen`, and `mail/tui` is the keys and what is waited for, each on a
+  thread that a `sys::cutoff` ends. Passwords are in `sys::keychain`.
 - `jynx` — a web browser for the terminal, over `net::web` and `util::page`
   (#398), which with `--dump` or into a pipe prints one page. No scripts, and
   cookies only until it ends, but for a site that `L` has said to stay logged

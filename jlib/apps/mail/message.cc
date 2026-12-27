@@ -18,25 +18,15 @@
  */
 
 #include <jlib/apps/mail/message.hh>
-
-#include <jlib/net/Email.hh>
-#include <jlib/net/address.hh>
+#include <jlib/apps/mail/parts.hh>
 
 #include <jlib/sys/box.hh>
 
-#include <jlib/util/content_type.hh>
-#include <jlib/util/css.hh>
-#include <jlib/util/encoded_word.hh>
-#include <jlib/util/encoding.hh>
-#include <jlib/util/Headers.hh>
-#include <jlib/util/html.hh>
 #include <jlib/util/page.hh>
 #include <jlib/util/utf8.hh>
-#include <jlib/util/util.hh>
 
 #include <algorithm>
 #include <map>
-#include <stdexcept>
 
 namespace jlib {
 namespace apps {
@@ -47,204 +37,39 @@ const char* const SUMMARIES = "mail-summaries";
 
 namespace {
 
-namespace encoding = util::encoding;
 namespace page = util::page;
 
-/** A header as long as this is nobody's subject. */
-const std::size_t LONGEST_LINE = 2000;
-
-/** Of one mail's headers, for a list. */
-const std::size_t LONGEST_HEAD = 16384;
-
-/** Of a From or a To, to be read as addresses: some hundreds of them. */
-const std::size_t LONGEST_FIELD = 65536;
-
-const std::size_t MOST_ATTACHMENTS = 1000;
-const std::size_t MOST_LINKS = 5000;
-
-/*
- * Both ways through the box: each string is its length in four octets, and
- * then itself.  A list is how many there are, in four octets too.
- */
-
-void put(std::string& to, std::size_t n) {
-    for(int i = 24; i >= 0; i -= 8) to += char(n >> i & 255);
-}
-
-void put(std::string& to, std::string_view s) {
-    put(to, s.size());
-    to += s;
-}
-
-/** What put() wrote, or what somebody would like to be taken for it. */
-class reader {
+/** One as text, in the box. */
+class as_text : public walk {
 public:
-    explicit reader(std::string_view s) : m_s(s) {}
-
-    std::size_t number() {
-        if(m_s.size() < 4) wrong();
-
-        std::size_t n = 0;
-        for(const char c : m_s.substr(0, 4)) n = n << 8 | (unsigned char)c;
-        m_s.remove_prefix(4);
-
-        return n;
-    }
-
-    std::string_view string() {
-        const std::size_t n = number();
-        if(n > m_s.size()) wrong();
-
-        const std::string_view s = m_s.substr(0, n);
-        m_s.remove_prefix(n);
-
-        return s;
-    }
-
-    std::string line() { return clean(string().substr(0, LONGEST_LINE)); }
-
-    /** How many of something, none of which can be less than four octets. */
-    std::size_t count(std::size_t most) {
-        const std::size_t n = number();
-        if(n > most || n > m_s.size() / 4) wrong();
-
-        return n;
-    }
-
-    void end() const { if(!m_s.empty()) wrong(); }
-
-private:
-    [[noreturn]] static void wrong() { throw std::runtime_error("what took the mail apart did not say what was asked"); }
-
-    std::string_view m_s;
-};
-
-/** What nobody has said the encoding of. */
-std::string guessed(std::string_view s) {
-    return util::utf8_valid(s) ? std::string(s) : encoding::to_utf8(s, "windows-1252");
-}
-
-std::vector<net::mailbox> people(const std::string& field) {
-    if(field.size() > LONGEST_FIELD) return {};
-
-    try { return net::mailbox::parse_header(field, net::lenient()); }
-    catch(std::exception&) { return {}; }
-}
-
-/** The first of them, or all that there is if that is nobody. */
-person who(const util::Headers& h) {
-    const std::vector<net::mailbox> all = people(h["From"]);
-
-    return all.empty() ? person{ h.text("From"), "" } : person{ all[0].addr().str(), all[0].name() };
-}
-
-std::string everybody(const util::Headers& h, const char* name) {
-    const std::vector<net::mailbox> all = people(h[name]);
-    std::string s;
-
-    for(const net::mailbox& m : all) s += (s.empty() ? "" : ", ") + m.addr().str() + (m.name().empty() ? "" : " (" + m.name() + ")");
-
-    return all.empty() ? h.text(name) : s;
-}
-
-/**
- * What can be read of a Content-Type, or of a Content-Disposition: without what
- * comes after the first ";" if it is that which is wrong.  A program is still a
- * program if its name is nonsense, and not some text to be shown.
- */
-util::content_type as_far_as(const std::string& field, util::content_type (*parse)(std::string_view)) {
-    for(const std::string& s : { field, field.substr(0, field.find(';')) }) {
-        try { return parse(s); }
-        catch(std::exception&) {}
-    }
-
-    return util::content_type();
-}
-
-/** Taking one apart, in the box. */
-class taken {
-public:
-    explicit taken(const options& o) : m_o(o) {}
-
-    void part(const net::Email& e) {
-        const util::content_type type = as_far_as(e.find("CONTENT-TYPE"), util::content_type::parse);
-        const util::content_type how = as_far_as(e.find("CONTENT-DISPOSITION"), util::content_type::parse_disposition);
-
-        if(type.is("multipart", "alternative") && !e.empty()) {
-            if(const net::Email* const one = chosen(e)) part(*one);
-            return;
-        }
-
-        if(type.is("multipart") || type.is("message", "rfc822")) {
-            if(type.is("message") && !e.empty()) {
-                const util::Headers h(e.begin()->raw());
-                const auto say = [&](const char* name, const std::string& s) { if(!s.empty()) out.text += std::string(name) + ": " + clean(s) + "\n"; };
-
-                apart();
-                out.text += "---- a mail in this one ----\n";
-                say("From", everybody(h, "From"));
-                say("Date", h.text("Date"));
-                say("Subject", h.text("Subject"));
-            }
-
-            for(const net::Email& in : e) part(in);
-            return;
-        }
-
-        std::string set = how.charset_of("filename"), name = how.get("filename");
-        if(name.empty()) { name = type.get("name"); set = type.charset_of("name"); }
-
-        const bool text = type.type().empty() || type.is("text", "plain") || type.is("text", "html");
-
-        if(!text || how.is("attachment") || !name.empty()) {
-            if(out.attachments.size() < MOST_ATTACHMENTS) {
-                const std::string known = encoding::named(set);
-                out.attachments.push_back({ known.empty() ? util::rfc2047::text(name) : encoding::to_utf8(name, known), type.essence(), e.data().size() });
-            }
-            return;
-        }
-
-        apart();
-
-        if(type.is("text", "html")) html(e.data(), type.get("charset"));
-        else {
-            const std::string known = encoding::named(type.get("charset"));
-            // One that says it is ASCII, or nothing, is often neither.
-            out.text += util::utf8_valid(e.data()) || known.empty() ? guessed(e.data()) : encoding::to_utf8(e.data(), known);
-        }
-    }
+    explicit as_text(const options& o) : walk(o.html), m_o(o) {}
 
     message out;
 
-private:
-    /** The text or the HTML of one that is the same twice, and else the last, which is meant to be the best. */
-    const net::Email* chosen(const net::Email& e) const {
-        const net::Email* one = nullptr;
-
-        for(const net::Email& in : e) {
-            const bool text = in.is("text/plain") && in.data().find_first_not_of(" \t\r\n") != std::string::npos;
-            const bool page = in.is("text/html") || in.is("multipart/related");
-
-            if(m_o.html ? page : text) return &in;
-            if(text || page || in.is("multipart")) one = &in;
-        }
-
-        return one;
+protected:
+    void text(const std::string& s, const util::content_type&) override {
+        apart();
+        out.text += s;
     }
 
-    void apart() {
-        if(out.text.empty()) return;
-        if(out.text.back() != '\n') out.text += '\n';
-        out.text += '\n';
+    void inner(const util::Headers& h) override {
+        const auto say = [&](const char* name, const std::string& s) { if(!s.empty()) out.text += std::string(name) + ": " + clean(s) + "\n"; };
+
+        apart();
+        out.text += "---- a mail in this one ----\n";
+        say("From", everybody(h, "From"));
+        say("Date", h.text("Date"));
+        say("Subject", h.text("Subject"));
     }
 
-    void html(const std::string& bytes, const std::string& set) {
-        const util::html::document d = util::html::parse(encoding::to_utf8(bytes, encoding::of_page(bytes, set)));
+    void attached(const net::Email&, const attachment& a) override {
+        if(out.attachments.size() < MOST_ATTACHMENTS) out.attachments.push_back(a);
+    }
 
-        util::css::styles styles;
-        for(const util::css::source& s : util::css::sources(d)) if(s.href.empty() && util::css::applies(s.media, util::css::medium())) styles.add(s.text);
+    void html(const std::string& bytes, const std::string& set) override {
+        apart();
 
-        page::content c = page::read(d, styles.of(d));
+        page::content c = page_of(bytes, set);
 
         // From one part of a mail to the next, "[3]" is the third there is.
         std::map<int, std::size_t> numbers;
@@ -278,6 +103,13 @@ private:
         }
     }
 
+private:
+    void apart() {
+        if(out.text.empty()) return;
+        if(out.text.back() != '\n') out.text += '\n';
+        out.text += '\n';
+    }
+
     const options& m_o;
 };
 
@@ -309,7 +141,7 @@ std::size_t memory_for(std::size_t input) {
 }
 
 std::string message_in_a_box(const std::string& asked) {
-    reader in(asked);
+    unpacked in(asked);
 
     options o;
     o.width = in.number();
@@ -318,7 +150,7 @@ std::string message_in_a_box(const std::string& asked) {
     const std::string raw(in.string());
     const util::Headers h(raw);
 
-    taken t(o);
+    as_text t(o);
     t.part(net::Email(raw));
 
     const message& m = t.out;
@@ -338,7 +170,7 @@ std::string message_in_a_box(const std::string& asked) {
 }
 
 std::string summaries_in_a_box(const std::string& asked) {
-    reader in(asked);
+    unpacked in(asked);
     std::string out;
 
     for(std::size_t n = in.number(); n; n--) {
@@ -360,7 +192,7 @@ message read(const std::string& raw, const options& o, const elsewhere& box) {
     put(asked, raw);
 
     const std::string said = box(MESSAGE, asked);
-    reader in(said);
+    unpacked in(said);
 
     message m;
     m.from.address = in.line();
@@ -392,7 +224,7 @@ static std::vector<summary> together(const std::vector<std::string>& heads, cons
     for(const std::string& s : heads) put(asked, std::string_view(s).substr(0, LONGEST_HEAD));
 
     const std::string said = box(SUMMARIES, asked);
-    reader in(said);
+    unpacked in(said);
 
     std::vector<summary> all;
 

@@ -26,6 +26,7 @@
 #include "check.hh"
 
 #include <jlib/apps/mail/message.cc>
+#include <jlib/apps/mail/parts.cc>
 
 #include <cstddef>
 #include <cstdint>

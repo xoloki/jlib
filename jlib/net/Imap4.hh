@@ -21,6 +21,7 @@
 #ifndef JLIB_NET_IMAP4_HH
 #define JLIB_NET_IMAP4_HH
 
+#include <jlib/sys/cutoff.hh>
 #include <jlib/sys/socketstream.hh>
 
 #include <jlib/util/URL.hh>
@@ -30,6 +31,7 @@
 #include <cstddef>
 #include <functional>
 #include <vector>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <map>
@@ -173,6 +175,13 @@ namespace jlib {
              */
             void set_timeout(double seconds) { m_timeout = seconds; }
             double get_timeout() const { return m_timeout; }
+
+            /**
+             * For another thread to end a connection with, whatever it is
+             * waiting for. To be set before connect(), and one for each. Not
+             * through a proxy, which does not take one yet.
+             */
+            void set_cutoff(const std::shared_ptr<jlib::sys::cutoff>& cut) { m_cut = cut; }
 
             void disconnect(jlib::sys::socketstream& sock);
 
@@ -731,6 +740,7 @@ namespace jlib {
 
             /** Seconds a read or write may block; 0 is forever. */
             double m_timeout = 0;
+            std::shared_ptr<jlib::sys::cutoff> m_cut;
         };
         
     }

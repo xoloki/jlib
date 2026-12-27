@@ -83,7 +83,9 @@ public:
     /** A page's row and column, of the screen's. @return false if not on it */
     bool on_page(int& row, int& column, const view& v) const;
 
-private:
+protected:
+    // For jicama, which has a page like these, and a list that is its own.
+
     enum tone { plain = 0, link_tone, note_tone, code_tone, fold_tone, found_tone, warn_tone };
 
     /** Where the page starts, past the contents. */

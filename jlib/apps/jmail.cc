@@ -30,11 +30,9 @@
 
 #include <jlib/apps/mail/account.hh>
 #include <jlib/apps/mail/message.hh>
+#include <jlib/apps/mail/password.hh>
 
 #include <jlib/sys/box.hh>
-
-#include <termios.h>
-#include <unistd.h>
 
 #include <cstdlib>
 #include <fstream>
@@ -124,30 +122,6 @@ options read_options(int argc, char** argv) {
     return o;
 }
 
-/** From a terminal, without showing it, or a line of what comes in. */
-std::string password(const std::string& whose) {
-    std::string s;
-    struct termios was;
-
-    if(::isatty(STDIN_FILENO) && ::tcgetattr(STDIN_FILENO, &was) == 0) {
-        std::cerr << "password for " << mail::clean(whose) << ": " << std::flush;
-
-        struct termios quiet = was;
-        quiet.c_lflag &= ~tcflag_t(ECHO);
-        ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &quiet);
-        std::getline(std::cin, s);
-        ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &was);
-
-        std::cerr << "\n";
-    }
-    else std::getline(std::cin, s);
-
-    if(!s.empty() && s.back() == '\r') s.pop_back();
-    if(s.empty()) throw std::runtime_error("there is no password");
-
-    return s;
-}
-
 std::string in_a_box(const std::string& name, const std::string& input) {
     jlib::sys::box::limits most;
     most.memory = mail::memory_for(input.size());
@@ -217,7 +191,7 @@ void run(const options& o) {
     const unsigned long uid = one ? number(what, w[2], 4294967295UL) : 0;
 
     mail::account a(mail::server_of(w[0]));
-    a.open(password(w[0]));
+    a.open(mail::password(w[0]));
 
     if(what == "folders") {
         for(const std::string& f : a.folders()) std::cout << mail::clean(f) << "\n";

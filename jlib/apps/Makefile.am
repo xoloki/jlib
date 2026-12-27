@@ -10,7 +10,7 @@ AM_CPPFLAGS = -I$(top_srcdir) \
 # link rather than being skipped cleanly.
 
 if HAVE_CURSES
-alpaca_programs = jalpaca juanaco
+alpaca_programs = jalpaca juanaco jicama
 endif
 
 if HAVE_SODIUM
@@ -65,13 +65,14 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
                     tor-axes-ps3.map tor-buttons-ps3.map
 
 EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/pictures.hh browser/reader.hh \
-             browser/screen.hh Hyper.hh color.hh magick.hh jserve.hh jhttpd.hh \
+             browser/screen.hh browser/typing.hh Hyper.hh color.hh magick.hh jserve.hh jhttpd.hh \
              harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh harness/lend.hh harness/monitor.hh \
              harness/listing.hh \
              harness/markup.hh harness/model.hh harness/rules.hh harness/sandbox.hh harness/screen.hh \
              harness/session.hh harness/settings.hh harness/skill.hh harness/terminal.hh harness/undo.hh \
              harness/worker.hh \
-             mail/account.hh mail/message.hh \
+             mail/account.hh mail/letter.hh mail/listing.hh mail/message.hh mail/panes.hh mail/parts.hh mail/password.hh \
+             mail/tui.hh \
              jhttpd.conf.example jhttpd.service.example \
              jhttpd.logrotate.example
 
@@ -86,7 +87,7 @@ JGLX_LA    = $(top_builddir)/jlib/glx/libjglx.la
 JMEDIA_LA  = $(top_builddir)/jlib/media/libjmedia.la
 
 # What jmail and jicama are made of is in mail/, as jynx is in browser/.
-jmail_SOURCES = jmail.cc mail/account.cc mail/message.cc
+jmail_SOURCES = jmail.cc mail/account.cc mail/message.cc mail/parts.cc mail/password.cc
 jmail_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 
 jcrypt_SOURCES = jcrypt.cc
@@ -132,10 +133,19 @@ jynx_CPPFLAGS = $(AM_CPPFLAGS)
 jynx_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 
 if HAVE_CURSES
-jynx_SOURCES  += browser/browse.cc browser/pictures.cc browser/reader.cc browser/screen.cc \
+jynx_SOURCES  += browser/browse.cc browser/pictures.cc browser/reader.cc browser/screen.cc browser/typing.cc \
                  harness/input.cc harness/terminal.cc
 jynx_CPPFLAGS += $(CURSES_CFLAGS) -DJYNX_TUI
 jynx_LDADD    += $(CURSES_LIBS)
+endif
+
+if HAVE_CURSES
+jicama_SOURCES  = jicama.cc mail/account.cc mail/letter.cc mail/listing.cc mail/message.cc mail/panes.cc \
+                  mail/parts.cc mail/password.cc mail/tui.cc \
+                  browser/pictures.cc browser/reader.cc browser/screen.cc browser/typing.cc \
+                  harness/input.cc harness/terminal.cc
+jicama_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
+jicama_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(CURSES_LIBS)
 endif
 
 jserve_SOURCES  = jserve.cc
