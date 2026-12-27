@@ -3078,6 +3078,9 @@ std::string about_earlier(bool resumed) {
                       "done.\n" : "");
 }
 
+const char* const CUT_OFF = "[juanaco ended here, in the middle of this request, and has been opened again. What is above had been done; "
+                            "of what came after nothing is known, so look before you go on.]";
+
 std::string ask_for_note() {
     return "Write a note that this work can go on from. It is for yourself: after it you will have the note and the "
            "last request or two, and nothing else of this conversation, so what is not in it is gone.\n\n"

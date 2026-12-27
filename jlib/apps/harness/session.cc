@@ -303,6 +303,8 @@ saved store::load(const std::string& id) const {
         for(int i = 0; i < prompts->size(); i++)
             s.conversation.push_back(
                 ai::openai::request::parse(prompts->obj(unsigned(i))->str()).messages);
+
+        s.unfinished = o->get("unfinished").bool_or(false);
     }
     catch(util::json::exception& e) {
         throw exception(at + ": damaged, " + e.what());
@@ -339,6 +341,7 @@ std::vector<listed> store::list() const {
 
             l.at = s.at;
             l.prompts = s.conversation.size();
+            l.unfinished = s.unfinished;
 
             if(!s.conversation.empty() && !s.conversation[0].empty()) {
                 // One that goes on from a note is called by what came next.
@@ -438,6 +441,8 @@ std::string store::save(saved& s) const {
     }
 
     o->add("prompts", prompts);
+
+    if(s.unfinished) o->add("unfinished", true);
 
     replace(path(id), o->str(true));
 

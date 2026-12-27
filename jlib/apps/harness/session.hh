@@ -93,6 +93,12 @@ struct saved {
 
     /** Every prompt, oldest first, each as jcode::remember() left it. */
     std::vector<std::vector<ai::message> > conversation;
+
+    /**
+     * The last of them had not ended (#566): it was saved on its way, after each
+     * round, so that a machine that goes down takes a round and not an hour.
+     */
+    bool unfinished = false;
 };
 
 /** One line of a list. */
@@ -101,6 +107,7 @@ struct listed {
     std::int64_t at = 0;
     std::size_t prompts = 0;
     std::string first;        ///< how the first prompt began, one line of it
+    bool unfinished = false;  ///< saved::unfinished
 
     /** Why it could not be read, and then nothing above but `id` is set. */
     std::string error;

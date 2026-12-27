@@ -953,6 +953,10 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
  */
 std::string about_earlier(bool resumed = false);
 
+/** The end of a prompt that juanaco did not outlive (#566), in the model's place:
+ *  what came before is no answer, and the next prompt is to have one before it. */
+extern const char* const CUT_OFF;
+
 /**
  * What a model is asked for when a conversation is put together in a note
  * (#600), which it then goes on from: see noted().

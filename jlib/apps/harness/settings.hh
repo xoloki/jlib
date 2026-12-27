@@ -26,10 +26,12 @@
  * that prints it.
  */
 
+#include <jlib/sys/cutoff.hh>
 #include <jlib/apps/harness/model.hh>
 
 #include <jlib/util/http.hh>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -148,6 +150,9 @@ util::http::fields sent_with(const std::string& key, const header_fields& header
 struct listing_request {
     std::string url;
     util::http::fields send;
+
+    /** Ends it when juanaco leaves (#556), whatever the server is doing. */
+    std::shared_ptr<sys::cutoff> cut = std::make_shared<sys::cutoff>();
 };
 
 /**

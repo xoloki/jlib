@@ -2979,6 +2979,85 @@ int main() {
                 quit(*p);
             }
 
+            // A prompt that juanaco does not outlive (#566).
+            {
+                std::unique_ptr<tests::pty> p = start({});
+
+                const int before = sc.requests;
+
+                tr.put("seen.txt", "what is in it\n");
+                sc.content = "Never said.";
+                sc.asks = [&](int round, const std::string&) {
+                    // Three rounds, and then one that does not come to an end.
+                    if(round == 3) sc.first_delay = 6;
+                    return std::vector<jlib::ai::openai::call>{ { "c" + std::to_string(round), "read_file", "{\"path\":\"seen.txt\",\"from\":" + std::to_string(round + 1) + "}" } };
+                };
+
+                p->send("a long piece of work\r");
+                until(*p, [&](const tests::vt&) { return sc.requests >= before + 4; }, 15.0);
+                p->settle(0.5);
+                ::kill(p->pid(), SIGKILL);
+                p->wait_for_exit(5.0);
+                sc.first_delay = 0;
+                sc.asks = nullptr;
+                sc.calls.clear();
+                sc.content = "Going on.";
+
+                p = start({ "--resume" });
+                ok("a prompt that juanaco did not outlive is there", shown(*p).shows("> a long piece of work") && shown(*p).shows(":: read_file") &&
+                   shown(*p).shows("-- juanaco did not outlive the last prompt: "), shown(*p).dump());
+                ok("  each round that had ended", shown(*p).shows("\"from\":3}"), shown(*p).dump());
+                ok("  as the list says", says(*p, "/sessions", "1 prompt(s), the last cut off: a long piece of work"), shown(*p).dump());
+
+                asks(*p, "go on");
+                ok("  and the next one goes on from it", sc.last_body.find("a long piece of work") != std::string::npos && sc.last_body.find("read_file") != std::string::npos &&
+                   sc.last_body.find("[juanaco ended here, in the middle of this request") != std::string::npos && shown(*p).shows("Going on."), sc.last_body.substr(0, 400));
+                quit(*p);
+
+                p = start({ "--resume" });
+                ok("  after which it is as any other", !shown(*p).shows("did not outlive") && says(*p, "/sessions", "2 prompt(s): a long piece of work"), shown(*p).dump());
+
+                // And one that has others before it, which are there once.
+                const int then = sc.requests;
+
+                sc.asks = [&](int round, const std::string&) {
+                    if(round == 1) sc.first_delay = 6;
+                    return std::vector<jlib::ai::openai::call>{ { "d" + std::to_string(round), "list_files", "{}" } };
+                };
+                p->send("another one\r");
+                until(*p, [&](const tests::vt&) { return sc.requests >= then + 2; }, 15.0);
+                p->settle(0.5);
+                ::kill(p->pid(), SIGKILL);
+                p->wait_for_exit(5.0);
+                sc.first_delay = 0;
+                sc.asks = nullptr;
+                sc.calls.clear();
+                p = start({ "--resume" });
+                asks(*p, "go on again");
+                const auto once = [&](const std::string& what) {
+                    const std::size_t at = sc.last_body.find(what);
+
+                    return at != std::string::npos && sc.last_body.find(what, at + 1) == std::string::npos;
+                };
+                // The reply as well: a prompt that is saved with what was before it
+                // has its own words in the place of the first one's.
+                ok("one with others before it has them once", once("a long piece of work") && once("Going on.") && once("another one"), sc.last_body.substr(0, 900));
+                quit(*p);
+
+                // One that never got through leaves nothing.
+                sc.first_delay = 6;
+                p = start({});
+                p->send("nobody answers\r");
+                p->settle(1.0);
+                ::kill(p->pid(), SIGKILL);
+                p->wait_for_exit(5.0);
+                sc.first_delay = 0;
+                p = start({});
+                says(*p, "/sessions", "prompt(s)");
+                ok("a first one that never got through is no session", !shown(*p).shows("nobody answers"), shown(*p).dump());
+                quit(*p);
+            }
+
             // An edit in the middle of what a model is doing (#607).
             {
                 std::unique_ptr<tests::pty> p = start({ "--yes" });
@@ -5999,9 +6078,9 @@ int main() {
 
         sc.content = tests::listing("hello.cc", "too late\n");
 
-        // Head sent, then silence -- which is prefill, and is the one stretch
-        // where the sink is never called, so Escape cannot land immediately.
-        sc.first_delay = 3.0;
+        // Head sent, then silence -- which is prefill, and longer than anybody
+        // here waits.
+        sc.first_delay = 6.0;
 
         tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes",
                        "hello.cc" }, ROWS, COLS);
@@ -6014,34 +6093,21 @@ int main() {
             return v.row(STATUS_ROW).find("waiting") != std::string::npos;
         }, 20.0);
 
+        const auto pressed = std::chrono::steady_clock::now();
+
         p.send("\x1b");
 
-        until(p, [](const tests::vt& v) {
-            return v.shows("takes effect when something does");
-        }, 10.0);
+        // **At once** (#556): it was at the next thing that the server sent.
+        ok("  it stops, though nothing has come", until(p, [](const tests::vt& v) {
+            return v.row(STATUS_ROW).find("idle") != std::string::npos && v.shows("-- cancelled");
+        }, 10.0) && seconds_since(pressed) < 4.0, std::to_string(seconds_since(pressed)) + shown(p).dump());
 
-        {
-            const tests::vt v = shown(p);
+        ok("  and nothing is said to have failed", !shown(p).shows("failed") && !shown(p).shows("closed"), shown(p).dump());
 
-            // **The honest version.** It would be easy to print "cancelled"
-            // here and leave the request running, which is the lie this whole
-            // arc keeps finding.
-            ok("  it says the cancel is recorded, not done",
-               v.shows("takes effect when something does"), v.dump());
-
-            ok("  and the status line says cancelling",
-               v.row(STATUS_ROW).find("cancelling") != std::string::npos,
-               "[" + v.row(STATUS_ROW) + "]");
-        }
-
-        // And then it is honoured, at the first chunk.
-        until(p, [](const tests::vt& v) {
-            return v.row(STATUS_ROW).find("idle") != std::string::npos;
-        }, 30.0);
-
-        ok("  and it is honoured once something arrives",
-           shown(p).row(STATUS_ROW).find("idle") != std::string::npos,
-           "[" + shown(p).row(STATUS_ROW) + "]");
+        sc.first_delay = 0;
+        sc.content = "The next one.";
+        p.send("and now\r");
+        ok("  and the next prompt goes", until(p, [](const tests::vt& v) { return v.shows("The next one."); }, 20.0), shown(p).dump());
 
         // After idle, for the same reason: before it, an untouched file
         // proves only that the reply had not arrived yet.
@@ -6090,22 +6156,12 @@ int main() {
 
         p.send("\x1b");
 
-        until(p, [](const tests::vt& v) {
-            return v.shows("takes effect at its next progress report");
-        }, 10.0);
-
-        ok("  it says the cancel lands at the next report",
-           shown(p).shows("takes effect at its next progress report"),
-           shown(p).dump());
-
-        // Five seconds is the bound: the next report is one second away and
-        // the first token fourteen, so this passes only if the report is
-        // what the cancel was honoured at.
+        // The first token is fourteen seconds away.
         const bool idle = until(p, [](const tests::vt& v) {
             return v.row(STATUS_ROW).find("idle") != std::string::npos;
         }, 5.0);
 
-        ok("  and is honoured there, long before the first token",
+        ok("  it stops there, long before the first token",
            idle, "[" + shown(p).row(STATUS_ROW) + "]");
 
         ok("  with nothing written", tr.get("hello.cc") == "original\n",
@@ -6475,6 +6531,23 @@ int main() {
                std::string::npos,
            "[" + shown(p).row(PROMPT_ROW) + "]");
 
+        // The list of models is waited for no more than a reply is. It does not
+        // come: this server is with the one above.
+        {
+            tests::pty q({ prog, "--url", url, "--root", tr.path }, ROWS, COLS);
+
+            until(q, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+            q.settle(0.3);
+
+            const auto from = std::chrono::steady_clock::now();
+
+            q.send("/quit\r");
+
+            const int left = q.wait_for_exit(15.0);
+
+            ok("  /quit does not wait for the list of models", left == 0 && seconds_since(from) < 1.5, std::to_string(seconds_since(from)));
+        }
+
         // **The measurement this whole section exists for.** The request
         // timeout is ten minutes and `relay`'s destructor joins, so a
         // juanaco that waited for its worker would sit here for the whole of
@@ -6483,32 +6556,20 @@ int main() {
 
         p.send("/quit\r");
 
-        // **Polled rather than read after the exit**, which is the second
-        // thing this section taught. `wait_for_exit` returns the moment
-        // `waitpid` reaps the child, and the message is written immediately
-        // before `_Exit` -- so the bytes are still in the pty when the
-        // assertion runs and reading `seen()` afterwards found nothing. It is
-        // a stream assertion on purpose: the message goes to stderr after
-        // endwin, so there is no screen left to reconstruct it from.
-        bool said = false;
+        // Read as it goes, as a terminal does: leaving waits for what was
+        // written to have been taken.
+        for(int i = 0; i < 100 && ::kill(p.pid(), 0) == 0 && p.seen().rfind("\x1b[?1000l") == std::string::npos; i++) p.settle(0.05);
 
-        for(int i = 0; i < 300 && !said; i++) {
-            said = p.seen().find("still in flight") != std::string::npos;
-
-            if(!said) p.settle(0.1);
-        }
-
-        const int status = p.wait_for_exit(30.0);
         const double took = seconds_since(began);
+        const int status = p.wait_for_exit(30.0);
 
         ok("  /quit leaves anyway", status == 0, std::to_string(status));
 
-        ok("  within the couple of seconds it allows itself, not the "
-           "ten-minute timeout",
-           took < 10.0, std::to_string(took) + "s");
+        ok("  at once, and not at the ten-minute timeout", took < 2.0, std::to_string(took) + "s");
 
-
-        ok("  and says that it did not wait", said);
+        // Which it is not any more (#556): its connection was ended.
+        p.settle(0.3);
+        ok("  with no word of a request in flight", p.seen().find("still in flight") == std::string::npos);
 
         ok("  and still gives the mouse back",
            p.seen().rfind("\x1b[?1000l") != std::string::npos);

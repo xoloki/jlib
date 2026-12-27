@@ -388,6 +388,9 @@ public:
         }
     }
 
+    /** The program, for a test that ends it as a crash would. */
+    pid_t pid() const { return m_child; }
+
     /**
      * Wait for the child to exit and return its status, or -1 on timeout.
      *
