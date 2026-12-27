@@ -50,9 +50,10 @@ or `cuda`.
   is chosen and what is folded, and has no terminal in it, so it is tested by
   itself; `browser/browse` is the keys and the history.
 - `jcrypt` — GPGME encrypt/decrypt filter. `jcurve` — the driver for the
-  ristretto255 half of `crypt`: `--gen-key`, `--public-key` and `--check`, one
-  `type:hex` to a line. It does not drive the proofs yet (#424), so for those
-  nothing outside `tests/` does.
+  ristretto255 half of `crypt`: `--gen-key`, `--public-key`, `--commit`,
+  `--open`, `--prove`, `--verify` (Schnorr) and `--check`, one `type:hex` to a
+  line. It does not drive the groth proofs yet (#424), so for those nothing
+  outside `tests/` does.
 - `jhyper`, `jglxhyper`, `jglfwhyper`, `jhardhyper` — the 4-D hypercube/torus
   visualizations, named for their backend. Shared logic is in `Hyper.hh`
   (`HyperPlot<T, Plot>`, templated on the plot backend so the same code renders

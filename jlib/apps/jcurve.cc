@@ -18,9 +18,14 @@
  *
  */
 
+#include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstring>
 #include <iostream>
+#include <map>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -29,6 +34,7 @@
 #include <unistd.h>
 
 #include <jlib/crypt/curve.hh>
+#include <jlib/crypt/schnorr.hh>
 
 using namespace jlib::crypt;
 
@@ -37,24 +43,49 @@ namespace {
 /*
  * One object to a line, as type:hex.  The type is there because a scalar and a
  * point are both 32 bytes and are checked against different constants, so the
- * reader has to be told which it has.  docs/crypt.md has the list.
+ * reader has to be told which it has.  A proof is several of them: a line
+ * naming the kind and its version, then name:type:hex for each field, in a
+ * fixed order.  docs/crypt.md has the list.
  */
 
 void usage(std::ostream& out) {
     out << "usage: jcurve --gen-key --secret-out FILE\n"
         << "       jcurve --public-key --secret-in FILE\n"
+        << "       jcurve --commit --value-in FILE --blind-out FILE\n"
+        << "       jcurve --open --commitment C --value-in FILE --blind-in FILE\n"
+        << "       jcurve --prove --secret-in FILE [--message M]\n"
+        << "       jcurve --verify --public K --proof FILE [--message M]\n"
         << "       jcurve --check TYPE:HEX | -\n"
         << "\n"
         << "  --gen-key          make a key: the secret to --secret-out, the\n"
         << "                     public key to stdout\n"
         << "  --public-key       print the public key of the secret in --secret-in\n"
+        << "  --commit           print a commitment to the value in --value-in;\n"
+        << "                     the blinding factor goes to --blind-out\n"
+        << "  --open             check that C commits to that value and blind\n"
+        << "  --prove            print a Schnorr proof that you know the secret.\n"
+        << "                     With --message it is a signature on M.  Without,\n"
+        << "                     it is NOT a signature: it shows that somebody\n"
+        << "                     knows the secret, agrees to nothing, and can be\n"
+        << "                     replayed by anyone who has seen it\n"
+        << "  --verify           check such a proof; the message, or its absence,\n"
+        << "                     has to be the one it was made with\n"
         << "  --check TYPE:HEX   accept or reject an encoding; TYPE is scalar,\n"
         << "                     public, point or commitment.  With -, read it\n"
         << "                     from stdin, which is how to check a secret:\n"
         << "                     anyone on this machine can read a command line\n"
-        << "  --secret-out FILE  created mode 0600; must not exist\n"
-        << "  --secret-in FILE   - for stdin\n"
-        << "  --help\n";
+        << "  --secret-in FILE   a secret, as scalar:HEX\n"
+        << "  --value-in FILE    a value, as scalar:HEX, least significant byte first\n"
+        << "  --blind-in FILE    a blinding factor, as scalar:HEX\n"
+        << "  --secret-out FILE, --blind-out FILE\n"
+        << "                     created mode 0600; must not exist\n"
+        << "  --public K         public:HEX\n"
+        << "  --commitment C     commitment:HEX\n"
+        << "  --proof FILE       what --prove printed\n"
+        << "  --message M\n"
+        << "  --help\n"
+        << "\n"
+        << "A FILE that is read may be -, for stdin.\n";
 }
 
 struct usage_error : std::runtime_error {
@@ -74,25 +105,32 @@ struct Line {
     ~Line() { sodium_memzero(data, sizeof(data)); }
 };
 
-/** The one line in the file, or on stdin for "-", without its newline. */
-void read_line(const std::string& path, Line& line) {
+/** As much of the file, or of stdin for "-", as there is room for. */
+std::size_t read_file(const std::string& path, char* data, std::size_t room) {
     const bool in = (path == "-");
     const int fd = in ? STDIN_FILENO : open(path.c_str(), O_RDONLY);
 
     if(fd < 0)
         throw system_error(path);
 
+    std::size_t size = 0;
     ssize_t n = 0;
 
-    while(line.size < sizeof(line.data) &&
-          (n = read(fd, line.data + line.size, sizeof(line.data) - line.size)) > 0)
-        line.size += n;
+    while(size < room && (n = read(fd, data + size, room - size)) > 0)
+        size += n;
 
     if(!in)
         close(fd);
 
     if(n < 0)
         throw system_error(path);
+
+    return size;
+}
+
+/** The one line in the file, without its newline. */
+void read_line(const std::string& path, Line& line) {
+    line.size = read_file(path, line.data, sizeof(line.data));
 
     if(line.size && line.data[line.size-1] == '\n')
         line.size--;
@@ -137,7 +175,7 @@ struct Object {
     ~Object() { sodium_memzero(bytes, sizeof(bytes)); }
 };
 
-curve::Scalar read_secret(const std::string& path) {
+curve::Scalar read_scalar(const std::string& path) {
     Line line;
     read_line(path, line);
 
@@ -146,7 +184,12 @@ curve::Scalar read_secret(const std::string& path) {
     if(o.type != "scalar")
         throw std::runtime_error(path + ": expected a scalar");
 
-    const curve::Scalar x = curve::Scalar::from_bytes(o.bytes);
+    return curve::Scalar::from_bytes(o.bytes);
+}
+
+/** A scalar that is a secret key, which zero is not. */
+curve::Scalar read_secret(const std::string& path) {
+    const curve::Scalar x = read_scalar(path);
 
     if(x == curve::Scalar::zero())
         throw std::runtime_error(path + ": the secret is zero");
@@ -187,12 +230,104 @@ void print(const std::string& line) {
         throw std::runtime_error("could not write to stdout");
 }
 
-void print_public(const curve::Scalar& x) {
-    const curve::Point Y(x);
-    char hex[2 * curve::Point::SIZE + 1];
+std::string encode(const char* type, const unsigned char* bytes) {
+    char hex[65];
 
-    sodium_bin2hex(hex, sizeof(hex), Y.data(), curve::Point::SIZE);
-    print(std::string("public:") + hex);
+    sodium_bin2hex(hex, sizeof(hex), bytes, 32);
+
+    return std::string(type) + ":" + hex;
+}
+
+void print_public(const curve::Scalar& x) {
+    print(encode("public", curve::Point(x).data()));
+}
+
+/** A point given as type:hex, of that type and no other. */
+curve::Point parse_point(const std::string& text, const std::string& type) {
+    const Object o(text.data(), text.size());
+
+    if(o.type != type)
+        throw std::runtime_error("expected " + type + ":HEX");
+
+    const curve::Point P = curve::Point::from_bytes(o.bytes);
+
+    if(type == "public" && P == curve::Point())
+        throw std::runtime_error("the identity is not a public key");
+
+    return P;
+}
+
+const std::string SCHNORR = "schnorr:1";
+
+/** The next line of text, which has to be name:type:hex. */
+Object field(const std::string& text, std::size_t& at, const std::string& name,
+             const std::string& type) {
+    const std::size_t end = std::min(text.find('\n', at), text.size());
+    const std::string prefix = name + ":";
+
+    // at is past the end if the line before was the last and had no newline.
+    if(at > text.size() || text.compare(at, prefix.size(), prefix) != 0)
+        throw std::runtime_error("the proof has no " + name + " where one belongs");
+
+    const std::size_t from = at + prefix.size();
+    const Object o(text.data() + from, end - from);
+
+    if(o.type != type)
+        throw std::runtime_error(name + " in the proof is not a " + type);
+
+    at = end + 1;
+
+    return o;
+}
+
+schnorr::Proof read_proof(const std::string& path) {
+    // A proof is public, so it needs none of the care a secret does.  Longer
+    // than one is, so that filling it means too long.
+    char data[512];
+    const std::size_t size = read_file(path, data, sizeof(data));
+
+    if(size == sizeof(data))
+        throw std::runtime_error(path + ": too long to be a proof");
+
+    const std::string text(data, size);
+
+    if(text.compare(0, SCHNORR.size() + 1, SCHNORR + "\n") != 0)
+        throw std::runtime_error(path + ": not a " + SCHNORR + " proof");
+
+    std::size_t at = SCHNORR.size() + 1;
+    schnorr::Proof proof;
+
+    proof.R = curve::Point::from_bytes(field(text, at, "R", "point").bytes);
+    proof.s = curve::Scalar::from_bytes(field(text, at, "s", "scalar").bytes);
+
+    if(at < text.size())
+        throw std::runtime_error(path + ": more after the proof");
+
+    return proof;
+}
+
+void prove(const curve::Scalar& x, const std::optional<std::string>& message) {
+    const curve::Point G = curve::BasePoint();
+    const schnorr::Proof proof = schnorr::prove(G, curve::Point(x), x, message);
+
+    print(SCHNORR + "\nR:" + encode("point", proof.R.data()) +
+          "\ns:" + encode("scalar", proof.s.data()));
+}
+
+void commit(const curve::Scalar& value, const std::string& blind_out) {
+    const curve::Scalar blind = curve::Scalar::random();
+    const curve::Commitment C(value, blind);
+
+    write_secret(blind_out, blind);
+
+    try {
+        print(encode("commitment", C.data()));
+    }
+    catch(std::runtime_error&) {
+        // Without the commitment the blinding factor opens nothing.
+        unlink(blind_out.c_str());
+        throw;
+    }
 }
 
 void check(const std::string& value) {
@@ -225,17 +360,24 @@ void check(const std::string& value) {
     print("ok");
 }
 
+/** What a command takes: every one of needs, and any of may. */
+struct Command {
+    std::set<std::string> needs, may;
+};
+
+const std::map<std::string, Command> COMMANDS = {
+    { "--gen-key",    { { "--secret-out" }, {} } },
+    { "--public-key", { { "--secret-in" }, {} } },
+    { "--commit",     { { "--value-in", "--blind-out" }, {} } },
+    { "--open",       { { "--commitment", "--value-in", "--blind-in" }, {} } },
+    { "--prove",      { { "--secret-in" }, { "--message" } } },
+    { "--verify",     { { "--public", "--proof" }, { "--message" } } },
+    { "--check",      { {}, {} } }
+};
+
 void run(int argc, char** argv) {
-    std::string command, value, secret_in, secret_out;
-
-    const auto once = [](std::string& to, const std::string& from) {
-        if(!to.empty())
-            throw usage_error("one command, and each flag once");
-        if(from.empty())
-            throw usage_error("an argument is empty");
-
-        to = from;
-    };
+    std::string command, value;
+    std::map<std::string, std::string> flags;
 
     for(int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -247,26 +389,81 @@ void run(int argc, char** argv) {
         };
 
         if(a == "--help") { usage(std::cout); return; }
-        else if(a == "--gen-key" || a == "--public-key") once(command, a);
-        else if(a == "--check") { once(command, a); once(value, next()); }
-        else if(a == "--secret-in") once(secret_in, next());
-        else if(a == "--secret-out") once(secret_out, next());
+        else if(COMMANDS.count(a)) {
+            if(!command.empty())
+                throw usage_error("one command, and each flag once");
+
+            command = a;
+
+            if(a == "--check") {
+                value = next();
+
+                if(value.empty())
+                    throw usage_error("an argument is empty");
+            }
+        }
+        else if(a == "--secret-in" || a == "--secret-out" || a == "--value-in" ||
+                a == "--blind-in" || a == "--blind-out" || a == "--commitment" ||
+                a == "--public" || a == "--proof" || a == "--message") {
+            const std::string v = next();
+
+            // An empty message is a message; an empty anything else is a slip.
+            if(v.empty() && a != "--message")
+                throw usage_error("an argument is empty");
+            if(!flags.emplace(a, v).second)
+                throw usage_error("one command, and each flag once");
+        }
         // Not echoed: what is out of place here may well be a secret.
         else throw usage_error("unknown argument");
     }
 
+    if(command.empty())
+        throw usage_error("no command");
+
     // Somebody who means stdin or stdout, or who has put the secret itself
     // where its file goes.  Neither is to be echoed or made into a file.
-    if(secret_out == "-")
-        throw usage_error("--secret-out wants a file: a secret is not written to stdout");
-    if(secret_in.rfind("scalar:", 0) == 0 || secret_out.rfind("scalar:", 0) == 0)
-        throw usage_error("--secret-in and --secret-out take a file, not a secret");
+    for(const char* out : { "--secret-out", "--blind-out" }) {
+        if(flags.count(out) && flags[out] == "-")
+            throw usage_error(std::string(out) + " wants a file: a secret is not written to stdout");
+    }
+
+    int from_stdin = 0;
+
+    for(const auto& [flag, given] : flags) {
+        const bool secret = flag == "--secret-in" || flag == "--secret-out" ||
+            flag == "--value-in" || flag == "--blind-in" || flag == "--blind-out";
+
+        if(secret && given.rfind("scalar:", 0) == 0)
+            throw usage_error(flag + " takes a file, not a secret");
+
+        if(given == "-" && (flag == "--secret-in" || flag == "--value-in" ||
+                            flag == "--blind-in" || flag == "--proof"))
+            from_stdin++;
+    }
+
+    if(from_stdin > 1)
+        throw usage_error("only one file can be read from stdin");
 
     // Each command takes its own flags and no others.
-    if(command == "--gen-key" && !secret_out.empty() && secret_in.empty()) {
+    const Command& takes = COMMANDS.at(command);
+
+    for(const std::string& flag : takes.needs) {
+        if(!flags.count(flag))
+            throw usage_error(command + " wants " + flag);
+    }
+
+    for(const auto& [flag, given] : flags) {
+        if(!takes.needs.count(flag) && !takes.may.count(flag))
+            throw usage_error(command + " does not take " + flag);
+    }
+
+    const std::optional<std::string> message =
+        flags.count("--message") ? std::optional<std::string>(flags["--message"]) : std::nullopt;
+
+    if(command == "--gen-key") {
         const curve::Scalar x = curve::Scalar::random();
 
-        write_secret(secret_out, x);
+        write_secret(flags["--secret-out"], x);
 
         try {
             print_public(x);
@@ -276,20 +473,45 @@ void run(int argc, char** argv) {
                                      "and --public-key will print the public key");
         }
     }
-    else if(command == "--public-key" && !secret_in.empty() && secret_out.empty()) {
-        print_public(read_secret(secret_in));
+    else if(command == "--public-key") {
+        print_public(read_secret(flags["--secret-in"]));
     }
-    else if(command == "--check" && secret_in.empty() && secret_out.empty()) {
-        check(value);
+    else if(command == "--commit") {
+        commit(read_scalar(flags["--value-in"]), flags["--blind-out"]);
+    }
+    else if(command == "--open") {
+        const curve::Point C = parse_point(flags["--commitment"], "commitment");
+        const curve::Scalar v = read_scalar(flags["--value-in"]);
+        const curve::Scalar blind = read_scalar(flags["--blind-in"]);
+
+        if(!(curve::Commitment(v, blind) == C))
+            throw std::runtime_error("the commitment does not open to that value and blind");
+
+        print("ok");
+    }
+    else if(command == "--prove") {
+        prove(read_secret(flags["--secret-in"]), message);
+    }
+    else if(command == "--verify") {
+        const curve::Point Y = parse_point(flags["--public"], "public");
+        const curve::Point G = curve::BasePoint();
+
+        if(!schnorr::verify(read_proof(flags["--proof"]), G, Y, message))
+            throw std::runtime_error("the proof does not verify");
+
+        print("ok");
     }
     else {
-        throw usage_error(command.empty() ? "no command" : "wrong flags for " + command);
+        check(value);
     }
 }
 
 }
 
 int main(int argc, char** argv) {
+    // So that a reader who has gone is a failed write, and commit() tidies up.
+    std::signal(SIGPIPE, SIG_IGN);
+
     // libsodium requires this before any other call into it.
     if(sodium_init() < 0) {
         std::cerr << "sodium_init() failed" << std::endl;

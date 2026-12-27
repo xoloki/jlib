@@ -24,6 +24,7 @@
  */
 
 #include <cctype>
+#include <csignal>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -32,6 +33,7 @@
 #include <vector>
 
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <jlib/sys/sys.hh>
@@ -57,6 +59,41 @@ static result run(std::vector<std::string> args) {
     r.status = jlib::sys::run(args, r.out, r.err);
 
     return r;
+}
+
+/** The status of jcurve writing to a pipe nobody reads, -1 if a signal ended it. */
+static int unread(const std::vector<std::string>& args) {
+    int fd[2];
+
+    if(pipe(fd) != 0)
+        return -1;
+
+    close(fd[0]);
+
+    std::vector<char*> argv = { const_cast<char*>(jcurve.c_str()) };
+
+    for(const std::string& a : args)
+        argv.push_back(const_cast<char*>(a.c_str()));
+
+    argv.push_back(nullptr);
+
+    const pid_t pid = fork();
+
+    if(pid == 0) {
+        std::signal(SIGPIPE, SIG_DFL);
+        dup2(fd[1], STDOUT_FILENO);
+        execv(argv[0], argv.data());
+        _exit(127);
+    }
+
+    close(fd[1]);
+
+    int status = 0;
+
+    if(pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status))
+        return -1;
+
+    return WEXITSTATUS(status);
 }
 
 static std::string slurp(const std::string& path) {
@@ -237,6 +274,130 @@ static void checks() {
     }
 }
 
+// Without its newline, to be given as an argument.
+static std::string line(const std::string& out) {
+    return out.empty() ? out : out.substr(0, out.size() - 1);
+}
+
+static const std::string VALUE = "jcurve-test.value";
+static const std::string BLIND = "jcurve-test.blind";
+static const std::string PROOF = "jcurve-test.proof";
+
+static void commitments() {
+    std::cout << "\ncommitments\n";
+
+    std::remove(BLIND.c_str());
+    spill(VALUE, "scalar:" + ONE + "\n");
+
+    const result made = run({ "--commit", "--value-in", VALUE, "--blind-out", BLIND });
+    ok("a commitment is made",
+       made.status == 0 && made.out.compare(0, 11, "commitment:") == 0, made.err);
+
+    const std::string blind = slurp(BLIND);
+    ok("the blind is in the file, and not in the output",
+       blind.size() == 72 && made.out.find(blind.substr(7, 64)) == std::string::npos);
+
+    struct stat st = {};
+    ok("the blind file is mode 0600",
+       stat(BLIND.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
+
+    ok("an existing blind file is not overwritten",
+       run({ "--commit", "--value-in", VALUE, "--blind-out", BLIND }).status == 1 &&
+       slurp(BLIND) == blind);
+
+    const std::string C = line(made.out);
+    ok("it opens",
+       run({ "--open", "--commitment", C, "--value-in", VALUE, "--blind-in", BLIND }).out == "ok\n");
+
+    spill(PROOF, "scalar:" + std::string(64, '0') + "\n");
+    const result other = run({ "--open", "--commitment", C, "--value-in", PROOF, "--blind-in", BLIND });
+    ok("not to another value", other.status == 1 && other.out.empty(), other.out);
+    ok("nor with another blind",
+       run({ "--open", "--commitment", C, "--value-in", VALUE, "--blind-in", VALUE }).status == 1);
+    ok("a public key is not a commitment",
+       run({ "--open", "--commitment", "public:" + G, "--value-in", VALUE, "--blind-in", BLIND })
+       .err.find("expected commitment") != std::string::npos);
+
+    std::remove(BLIND.c_str());
+    ok("zero can be committed to",
+       run({ "--commit", "--value-in", PROOF, "--blind-out", BLIND }).status == 0);
+
+    std::remove(BLIND.c_str());
+    result closed;
+    closed.status = jlib::sys::run({ "/bin/sh", "-c",
+        "\"$0\" --commit --value-in \"$1\" --blind-out \"$2\" >&-", jcurve, VALUE, BLIND },
+        closed.out, closed.err);
+    ok("a commitment that cannot be printed leaves no blind",
+       closed.status == 1 && access(BLIND.c_str(), F_OK) != 0, closed.err);
+
+    std::remove(BLIND.c_str());
+    ok("nor does one that nobody is reading",
+       unread({ "--commit", "--value-in", VALUE, "--blind-out", BLIND }) == 1 &&
+       access(BLIND.c_str(), F_OK) != 0);
+}
+
+static void proofs() {
+    std::cout << "\nschnorr\n";
+
+    std::remove(KEY.c_str());
+    std::remove(OTHER.c_str());
+
+    const std::string Y = line(run({ "--gen-key", "--secret-out", KEY }).out);
+    const std::string Z = line(run({ "--gen-key", "--secret-out", OTHER }).out);
+
+    const std::vector<std::string> prove = { "--prove", "--secret-in", KEY };
+    const auto verify = [](const std::string& key, std::vector<std::string> more = {}) {
+        std::vector<std::string> args = { "--verify", "--public", key, "--proof", PROOF };
+        args.insert(args.end(), more.begin(), more.end());
+
+        return run(args);
+    };
+
+    const result bare = run(prove);
+    ok("a proof is made", bare.status == 0 && bare.out.compare(0, 10, "schnorr:1\n") == 0,
+       bare.err);
+    spill(PROOF, bare.out);
+    ok("it verifies", verify(Y).out == "ok\n");
+    ok("not for another key", verify(Z).status == 1 && verify(Z).out.empty());
+    ok("nor as a signature on the empty message", verify(Y, { "--message", "" }).status == 1);
+
+    spill(PROOF, run({ "--prove", "--secret-in", KEY, "--message", "pay Bob" }).out);
+    ok("a signature verifies", verify(Y, { "--message", "pay Bob" }).out == "ok\n");
+    ok("not on another message", verify(Y, { "--message", "pay Eve" }).status == 1);
+    ok("nor with no message", verify(Y).status == 1);
+
+    const std::string good = bare.out;
+    const std::size_t R = good.find("R:"), S = good.find("s:");
+    const std::pair<const char*, std::string> bad[] = {
+        { "another version", "schnorr:2\n" + good.substr(R) },
+        { "a missing field", good.substr(0, S) },
+        { "a missing field and newline", good.substr(0, S - 1) },
+        { "fields out of order", good.substr(0, R) + good.substr(S) + good.substr(R, S - R) },
+        { "a field of the wrong type", good.substr(0, S) + "s:point:" + G + "\n" },
+        { "a non-canonical scalar", good.substr(0, S) + "s:scalar:" + L + "\n" },
+        { "a changed response", good.substr(0, S) + "s:scalar:" + ONE + "\n" },
+        { "something after it", good + "x\n" },
+        { "a very long file", good + std::string(4096, 'x') }
+    };
+
+    for(const auto& b : bad) {
+        spill(PROOF, b.second);
+        const result r = verify(Y);
+        ok(std::string(b.first) + " is refused",
+           r.status == 1 && r.out.empty() && r.err.find("basic_string") == std::string::npos,
+           r.err);
+    }
+
+    result piped;
+    piped.status = jlib::sys::run({ "/bin/sh", "-c",
+        "\"$0\" --prove --secret-in \"$1\" | \"$0\" --verify --public \"$2\" --proof -",
+        jcurve, KEY, Y }, piped.out, piped.err);
+    ok("a proof can be piped", piped.out == "ok\n", piped.err);
+
+    for(const std::string& file : { KEY, OTHER, VALUE, BLIND, PROOF })
+        std::remove(file.c_str());
+}
+
 static void arguments() {
     std::cout << "\narguments\n";
 
@@ -247,16 +408,30 @@ static void arguments() {
        help.out.find("--public-key") != std::string::npos &&
        help.out.find("--check") != std::string::npos &&
        help.out.find("--secret-out") != std::string::npos &&
-       help.out.find("--secret-in") != std::string::npos);
+       help.out.find("--secret-in") != std::string::npos &&
+       help.out.find("--commit") != std::string::npos &&
+       help.out.find("--open") != std::string::npos &&
+       help.out.find("--prove") != std::string::npos &&
+       help.out.find("--verify") != std::string::npos &&
+       help.out.find("--value-in") != std::string::npos &&
+       help.out.find("--blind-in") != std::string::npos &&
+       help.out.find("--blind-out") != std::string::npos &&
+       help.out.find("NOT a signature") != std::string::npos);
 
     const std::vector<std::vector<std::string>> bad = {
         {},
         { "--gen-key" },
         { "--public-key" },
         { "--check" },
+        { "--check", "" },
         { "--gen-key", "--public-key", "--secret-out", KEY },
         { "--gen-key", "--secret-out", KEY, "--secret-in", KEY },
         { "--nonesuch" },
+        { "--commit", "--value-in", KEY },
+        { "--commit", "--value-in", KEY, "--blind-out", "-" },
+        { "--open", "--commitment", "x", "--value-in", "-", "--blind-in", "-" },
+        { "--prove", "--secret-in", KEY, "--public", "x" },
+        { "--commit", "--value-in", "scalar:" + ONE, "--blind-out", KEY },
         { "--check", "scalar:" + ONE, "--check", "scalar:" + ONE },
         { "--gen-key", "--secret-out", KEY, "--secret-out", OTHER }
     };
@@ -291,6 +466,8 @@ int main() {
 
     keys();
     checks();
+    commitments();
+    proofs();
     arguments();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << "\n";
