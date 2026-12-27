@@ -188,6 +188,8 @@ TESTS = \
 	app_settings_test \
 	app_jcode_run_test \
 	app_jynx_run_test \
+	app_mail_test \
+	app_jmail_test \
 	app_reader_test \
 	app_jserve_test \
 	crypt_gpg_test \
@@ -501,6 +503,13 @@ app_reader_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 # jynx on a terminal of its own.  JYNX overrides the path, as JUANACO does.
 app_browse_test_SOURCES = app_browse_test.cc certificate.hh confined.hh httpserver.hh keychain.hh pty.hh vt.hh
 app_browse_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+app_mail_test_SOURCES = app_mail_test.cc $(top_srcdir)/jlib/apps/mail/account.cc \
+                        $(top_srcdir)/jlib/apps/mail/message.cc
+app_mail_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+app_jmail_test_SOURCES = app_jmail_test.cc certificate.hh mailserver.hh
+app_jmail_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jynx_run_test_SOURCES = app_jynx_run_test.cc httpserver.hh pty.hh
 app_jynx_run_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)

@@ -125,10 +125,14 @@ public:
 
     tests::pty& terminal() { return m_pty; }
 
+    /** What it is started by, if not by itself. */
+    static inline std::vector<std::string> before;
+
 private:
     static std::vector<std::string> with(std::vector<std::string> args) {
         const char* const e = std::getenv("JYNX");
         args.insert(args.begin(), e ? e : "../jlib/apps/jynx");
+        args.insert(args.begin(), before.begin(), before.end());
         return args;
     }
 
@@ -534,8 +538,36 @@ static void logging_in(const httpserver::server& s) {
     n.ended();
 }
 
+/**
+ * Where the keychain cannot be asked, as in a sandbox like juanaco's: one is
+ * forgotten all the same, as far as what is in memory goes.
+ */
+static void nothing_to_ask(const httpserver::server& s) {
+    if(!jlib::sys::keychain::there()) return;
+
+    std::cout << "\nno keychain to be had:\n";
+
+    // In one already there is no other, and no need of it.
+    if(!jlib::tests::confined()) jynx::before = { "/usr/bin/sandbox-exec", "-p",
+        "(version 1)(allow default)(deny file-read* (regex #\"/Library/Keychains/\"))"
+        "(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\") (global-name \"com.apple.securityd.xpc\"))" };
+
+    jynx j({ s.url("/secret") });
+    jynx::before.clear();
+
+    j.shows("[____]");
+    j.keys("\t\rmelange\r");
+    ok("one can log in", j.shows("for members"), j.dump());
+    j.keys("K");
+    ok("and is forgotten, and told what was not looked at", j.says("1 cookie forgotten, but the Keychain could not be asked"), j.dump());
+    j.keys("r");
+    ok("so that nobody is there", j.shows("Who is it"), j.dump());
+    j.keys("q");
+    j.ended();
+}
+
 /** From one time to the next, by a keychain of the test's own: see keychain.hh. */
-static void staying_logged_in(const httpserver::server& plain) {
+static void staying_logged_in(const httpserver::server& plain, const jlib::tests::own_keychain& own) {
     std::cout << "\nstaying logged in:\n";
 
     const std::string cert = "browse_cert.pem", key = "browse_key.pem";
@@ -559,8 +591,6 @@ static void staying_logged_in(const httpserver::server& plain) {
 
     // What jynx has put there is for jynx to read, and never for this: macOS
     // would ask whoever is at the screen. Which there are asks nobody.
-    const jlib::tests::own_keychain own;
-
     if(!jlib::sys::keychain::there()) {
         jynx j({ s.url("/secret") });
         j.shows("Who is it");
@@ -846,6 +876,11 @@ int main() {
     ::unsetenv("NO_COLOR");
     ::unsetenv("COLORTERM");
 
+    // For all of it, and before any jynx is started: each asks what is remembered,
+    // and that is to be nothing of whoever runs this. It was once, and one key
+    // more would have forgotten it.
+    const jlib::tests::own_keychain own;
+
     httpserver::server s(site);
 
     reading(s);
@@ -854,7 +889,8 @@ int main() {
     typing(s);
     filling_in(s);
     logging_in(s);
-    staying_logged_in(s);
+    nothing_to_ask(s);
+    staying_logged_in(s, own);
     looking_at_pictures(s);
     contents(s);
     the_mouse(s);

@@ -80,12 +80,22 @@ std::string q_decode(std::string_view s, bool& clean)
  * The one encoded word beginning at i, or an empty span.
  *
  * encoded-text excludes "?" and so do charset and encoding, so the first "?="
- * at or after i+2 is the end of the word and there is nothing to search for.
+ * after those two is the end of the word.  After them, and not after the "=?":
+ * a text that begins with an octet in hex has a "?=" in front of it, as in
+ * "=?utf-8?Q?=C3=96sterreich?=".
  * Returns the offset just past it, or npos.
  */
 std::size_t word_end(std::string_view s, std::size_t i)
 {
-    const std::size_t j = s.find("?=", i + 2);
+    std::size_t text = i + 2;
+
+    for(int field = 0; field < 2; field++) {
+        text = s.find('?', text);
+        if(text == s.npos) return s.npos;
+        text++;
+    }
+
+    const std::size_t j = s.find("?=", text);
 
     return j == s.npos ? s.npos : j + 2;
 }

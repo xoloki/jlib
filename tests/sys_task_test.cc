@@ -512,7 +512,7 @@ static void a_synchronous_caller_stays_synchronous() {
     feed(p.get_writer(), "already here", 12);
 
     // This function is not a coroutine and does not become one.  That is the
-    // whole property: Imap4 and jlib-mail can keep their blocking shape.
+    // whole property: Imap4 and jmail can keep their blocking shape.
     sys::task<std::string> t = read_one(r, p.get_reader(), none);
 
     const std::string got = sys::run_until_complete(r, t);

@@ -1,0 +1,104 @@
+/* -*- mode: C++ c-basic-offset: 4 -*-
+ *
+ * Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef JLIB_APPS_MAIL_ACCOUNT_HH
+#define JLIB_APPS_MAIL_ACCOUNT_HH
+
+#include <jlib/net/Imap4.hh>
+#include <jlib/util/URL.hh>
+
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace jlib {
+namespace apps {
+namespace mail {
+
+/**
+ * Where somebody's mail is, from what they would say it is.
+ *
+ *     joe@gmail.com
+ *     imaps://joe@mail.example.com/
+ *     imap://joe@mail.example.com/?tls=starttls
+ *
+ * An address does if it is at one of those that are known here, Gmail and
+ * iCloud. **Only over TLS**: any other URL is refused, as is one with a
+ * password in it, since anybody on the machine can read a command line.
+ */
+util::URL server_of(const std::string& account);
+
+/** One that a list of them has. */
+struct entry {
+    unsigned long uid = 0;
+    bool seen = false;
+    std::string date;           ///< when the server got it, and not when the mail says: "2026-12-27 10:14"
+    std::string head;           ///< its From and its Subject, as they came
+};
+
+/**
+ * Reading what is at one server, over one connection.
+ *
+ * All of it is by UID. The number that a mail has in its folder moves when
+ * another program deletes one before it, and then it is another mail's.
+ *
+ * **Nothing here changes anything**: folders are opened by EXAMINE, and what is
+ * fetched is not marked as read.
+ */
+class account {
+public:
+    explicit account(const util::URL& where);
+    ~account();
+
+    void open(const std::string& password);
+
+    /** Those that can have mail in them, as the server spells them. */
+    std::vector<std::string> folders();
+
+    /** Open one, and say how many there are in it. */
+    std::size_t enter(const std::string& folder);
+
+    /** What a UID in the folder is good for: if this is another than it was, all of them are. */
+    unsigned long validity() const { return m_validity; }
+
+    /** The last so many, the newest at the end. */
+    std::vector<entry> last(std::size_t how_many);
+
+    /** Those that have some words in them, the newest at the end. */
+    std::vector<entry> with(const std::string& words, std::size_t how_many);
+
+    /** All of one, as it came. */
+    std::string raw(unsigned long uid);
+
+private:
+    std::vector<entry> entries(const std::vector<net::imap::response>& said) const;
+
+    net::Imap4 m_imap;
+    std::string m_user;
+    std::unique_ptr<sys::socketstream> m_sock;
+    std::size_t m_there = 0;
+    unsigned long m_validity = 0;
+};
+
+}
+}
+}
+
+#endif // JLIB_APPS_MAIL_ACCOUNT_HH

@@ -470,31 +470,40 @@ void browser::stay() {
             else say(site + " has given no cookies, so there is nothing to remember", true);
         });
     }
-    catch(std::exception& x) { say(plainly(x.what()), true); }
+    catch(std::exception& x) { say("The Keychain could not be asked: " + plainly(x.what()), true); }
 }
 
 void browser::forget_cookies() {
     if(!m_o.jar) return say("No cookies are kept");
 
-    const auto here = [this](const std::string& and_then) {
+    // Those that are in memory go whatever becomes of the rest: whoever pressed
+    // this wants to be nobody here, and now.
+    const auto here = [this](const std::string& and_then, bool warns = false) {
         const std::size_t n = m_o.jar->clear();
-        say((n ? std::to_string(n) + (n == 1 ? " cookie" : " cookies") + " forgotten" : "There are no cookies") + and_then);
+        say((n ? std::to_string(n) + (n == 1 ? " cookie" : " cookies") + " forgotten" : "There are no cookies") + and_then, warns);
     };
 
-    try {
-        const std::vector<std::string> all = m_o.jar->remembered();
+    std::vector<std::string> all;
 
-        if(all.empty()) return here("");
+    try { all = m_o.jar->remembered(); }
+    catch(std::exception& x) { return here(", but the Keychain could not be asked what is remembered: " + plainly(x.what()), true); }
 
-        const std::string them = all.size() == 1 ? all[0] + ", which is remembered" : "the " + std::to_string(all.size()) + " sites that are remembered";
+    if(all.empty()) return here("");
 
-        sure("Forget " + them + ", as well? y, or n for what is only in memory", [this, all, here](bool yes) {
-            if(yes) for(const std::string& site : all) m_o.jar->forget(site);
+    const std::string them = all.size() == 1 ? all[0] + ", which is remembered" : "the " + std::to_string(all.size()) + " sites that are remembered";
 
-            here(yes ? ", and nothing is remembered" : ", and what is remembered still is");
-        });
-    }
-    catch(std::exception& x) { say(plainly(x.what()), true); }
+    sure("Forget " + them + ", as well? y, or n for what is only in memory", [this, all, here](bool yes) {
+        if(!yes) return here(", and what is remembered still is");
+
+        std::string trouble;
+
+        for(const std::string& site : all) {
+            try { m_o.jar->forget(site); }
+            catch(std::exception& x) { trouble = ", but " + site + " is still remembered: " + plainly(x.what()); }
+        }
+
+        here(trouble.empty() ? ", and nothing is remembered" : trouble, !trouble.empty());
+    });
 }
 
 void browser::arrived() {
