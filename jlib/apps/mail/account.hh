@@ -24,6 +24,7 @@
 #include <jlib/util/URL.hh>
 
 #include <cstddef>
+#include <ctime>
 #include <memory>
 #include <string>
 #include <vector>
@@ -50,6 +51,7 @@ struct entry {
     unsigned long uid = 0;
     bool seen = false;
     std::string date;           ///< when the server got it, and not when the mail says: "2026-12-27 10:14"
+    std::time_t when = 0;       ///< the same, or 0 if the server says nothing of the kind
     std::string head;           ///< its From and its Subject, as they came
 };
 
@@ -64,7 +66,8 @@ struct entry {
  */
 class account {
 public:
-    explicit account(const util::URL& where);
+    /** @param cut for another thread to end it with */
+    explicit account(const util::URL& where, const std::shared_ptr<sys::cutoff>& cut = nullptr);
     ~account();
 
     void open(const std::string& password);
@@ -75,17 +78,31 @@ public:
     /** Open one, and say how many there are in it. */
     std::size_t enter(const std::string& folder);
 
+    /** How many there were in it then. */
+    std::size_t size() const { return m_there; }
+
     /** What a UID in the folder is good for: if this is another than it was, all of them are. */
     unsigned long validity() const { return m_validity; }
 
-    /** The last so many, the newest at the end. */
-    std::vector<entry> last(std::size_t how_many);
+    /**
+     * The last so many, the newest at the end.
+     * @param before so many that there are after them, for more of what was
+     *               given before. If any have come or gone since then, some may
+     *               be the same
+     */
+    std::vector<entry> last(std::size_t how_many, std::size_t before = 0);
+
+    /** How many in the folder nobody has read. */
+    std::size_t unread();
 
     /** Those that have some words in them, the newest at the end. */
     std::vector<entry> with(const std::string& words, std::size_t how_many);
 
     /** All of one, as it came. */
     std::string raw(unsigned long uid);
+
+    /** A folder's name as somebody would write it: a server has "&AOk-" for an e with an accent. */
+    static std::string spelled(const std::string& folder);
 
 private:
     std::vector<entry> entries(const std::vector<net::imap::response>& said) const;

@@ -70,7 +70,7 @@ endif
 # program, and with no arguments it is the test that drives one through a pty.
 # So it needs curses, and is gated where jalpaca is.
 if HAVE_CURSES
-CURSES_TESTS = sys_pty_test app_juanaco_test app_browse_test
+CURSES_TESTS = sys_pty_test app_juanaco_test app_browse_test app_jicama_test
 endif
 
 TESTS = \
@@ -187,6 +187,7 @@ TESTS = \
 	app_jcode_run_test \
 	app_jynx_run_test \
 	app_mail_test \
+	app_letter_test \
 	app_jmail_test \
 	app_reader_test \
 	app_jserve_test \
@@ -499,8 +500,16 @@ app_browse_test_SOURCES = app_browse_test.cc certificate.hh confined.hh httpserv
 app_browse_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_mail_test_SOURCES = app_mail_test.cc $(top_srcdir)/jlib/apps/mail/account.cc \
-                        $(top_srcdir)/jlib/apps/mail/message.cc
+                        $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc
 app_mail_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+app_letter_test_SOURCES = app_letter_test.cc $(top_srcdir)/jlib/apps/mail/account.cc $(top_srcdir)/jlib/apps/mail/letter.cc \
+                          $(top_srcdir)/jlib/apps/mail/listing.cc $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc \
+                          $(top_srcdir)/jlib/apps/browser/pictures.cc $(top_srcdir)/jlib/apps/browser/reader.cc
+app_letter_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+app_jicama_test_SOURCES = app_jicama_test.cc certificate.hh httpserver.hh imapserver.hh keychain.hh pty.hh vt.hh
+app_jicama_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jmail_test_SOURCES = app_jmail_test.cc certificate.hh confined.hh mailserver.hh
 app_jmail_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)

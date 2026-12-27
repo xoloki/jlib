@@ -310,7 +310,7 @@ namespace jlib {
                     // In the constructor because that is where the
                     // handshake is; see Pop3::connect.
                     sock.reset(new sys::sslstream(m_host, m_port, false,
-                                              -1, m_timeout));
+                                              -1, m_timeout, sys::address_check(), m_cut));
                 }
             }
             else if(use_starttls()) {
@@ -328,7 +328,7 @@ namespace jlib {
                                                    phost, pport, true));
                 } else {
                     sock.reset(new sys::tlsstream(m_host, m_port, true,
-                                              -1, m_timeout));
+                                              -1, m_timeout, sys::address_check(), m_cut));
                 }
             }
             else {
@@ -338,7 +338,7 @@ namespace jlib {
                                                       phost, 
                                                       pport));
                 } else {
-                    sock.reset(new sys::socketstream(m_host,m_port));
+                    sock.reset(new sys::socketstream(m_host, m_port, -1, 0, sys::address_check(), m_cut));
                 }
             }
 

@@ -149,6 +149,11 @@ terminal::terminal(bool mouse, bool clicks, bool text)
     // the poll ever shows up in a profile.
     timeout(PULSE);
 
+    modes();
+}
+
+/** What curses does not ask the terminal for, or not so that it can be done again. */
+void terminal::modes() {
     // Asked for by hand rather than through mousemask(), whose older
     // version, which macOS has, knows no button for the wheel turning
     // down. 1000 is presses, which a wheel's turn is reported as, and
@@ -210,6 +215,19 @@ void terminal::leave() {
     }
 
     endwin();
+}
+
+void terminal::aside(const std::function<void()>& meanwhile) {
+    leave();
+    meanwhile();
+
+    // What was typed there and not read was for there.
+    ::tcflush(STDIN_FILENO, TCIFLUSH);
+
+    // Which is how curses is told to have it back.
+    clearok(stdscr, TRUE);
+    refresh();
+    modes();
 }
 
 int terminal::raw(int wait) {

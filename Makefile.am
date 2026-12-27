@@ -11,7 +11,7 @@ doc_DATA = docs/async.md docs/jhttpd.md docs/net.md docs/abnf.md \
            docs/audio.md \
            docs/math.md docs/graphics.md docs/util.md \
            docs/jserve.md docs/jchat.md docs/jalpaca.md docs/jcode.md \
-           docs/juanaco.md docs/jynx.md docs/jmail.md \
+           docs/juanaco.md docs/jynx.md docs/jicama.md docs/jmail.md \
            docs/crypt.md
 EXTRA_DIST += $(doc_DATA)
 

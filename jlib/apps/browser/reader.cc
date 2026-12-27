@@ -80,6 +80,7 @@ std::string name_of(const page::region& r) {
     case page::region::kind::navigation: return "Menu";
     case page::region::kind::header: return "Header";
     case page::region::kind::footer: return "Footer";
+    case page::region::kind::quotation: return "Quoted text";
     case page::region::kind::aside: break;
     }
 

@@ -20,6 +20,7 @@
 #ifndef JLIB_APPS_HARNESS_TERMINAL_HH
 #define JLIB_APPS_HARNESS_TERMINAL_HH
 
+#include <functional>
 #include <string>
 
 namespace jlib {
@@ -81,6 +82,13 @@ public:
     void leave();
 
     /**
+     * Let another program have it for a while, and take it again after. The
+     * window may be of another size by then, so what draws is to ask and to
+     * draw all of it.
+     */
+    void aside(const std::function<void()>& meanwhile);
+
+    /**
      * The next key, or NONE when none came in `wait` milliseconds.
      *
      * **The wheel is one, and has to be asked for** (#514). On the alternate
@@ -119,6 +127,8 @@ protected:
 private:
     /** The next key as curses has it, and the wheel; key() without the names. */
     int raw(int wait);
+
+    void modes();
 
     /** Read up to where a paste ends. */
     void paste();

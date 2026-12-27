@@ -115,7 +115,12 @@ struct container {
  * whoever shows it, and only options::main has an opinion.
  */
 struct region {
-    enum class kind { navigation, header, footer, aside };
+    enum class kind {
+        navigation, header, footer, aside,
+
+        /** What somebody has said before, in a mail. read() makes none. */
+        quotation
+    };
 
     kind type = kind::navigation;
     std::string label;          ///< what the page calls it, if it does
@@ -205,6 +210,8 @@ struct field {
  *
  * Not one that says it is a pixel or two across, which is there to count who
  * is reading and not to be seen.
+ *
+ * One whose URL is a `cid:` came with the page, in the same mail.
  */
 struct picture {
     std::string url;

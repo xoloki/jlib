@@ -27,17 +27,17 @@ Errors are thrown rather than returned, and each class nests its own exception t
 | **math** | matrices, tensors, polynomials, and N-dimensional objects |
 | **x/gl** | Xlib, OpenGL, GLX and GLFW rendering, including 4-D solids |
 
-Some programs it builds:
+The programs it is built for:
 
 | program | what it does |
 | --- | --- |
-| `jmail` | reads mail over IMAP, for scripts |
-| `jchat` | talk to a GGUF model |
-| `jserve` | an OpenAI-compatible endpoint, which aider can drive |
-| `jhttpd` | a static web server with TLS and virtual hosts |
-| `jynx` | a web browser for the terminal, which also prints a page as text or Markdown |
+| [juanaco](docs/juanaco.md) | a coding agent for the terminal, over a model on this machine or somebody's API |
+| [jynx](docs/jynx.md) | a web browser for the terminal, which also prints a page as text or Markdown |
+| [jicama](docs/jicama.md) | mail in the terminal, over IMAP |
+| [jhttpd](docs/jhttpd.md) | a static web server with TLS and virtual hosts |
 | `jhardhyper` | 4-D hypercubes and tori as solid 3-D geometry |
-| `jcrypt` | a GPGME encrypt/decrypt filter |
+
+There are more, among them the smaller ones that those grew from. What has a page of its own is listed below.
 
 ## Documentation
 
@@ -53,6 +53,7 @@ What a header cannot hold is the shape that spans several of them, and that is i
 | [async.md](docs/async.md) | the reactor, the coroutine layer, and the two ways `sys::server` serves a connection |
 | [jhttpd.md](docs/jhttpd.md) | the HTTP server, and the daemon built on it |
 | [jynx.md](docs/jynx.md) | a web browser for the terminal: its keys, what it says when a site refuses, and what a page may not make it do |
+| [jicama.md](docs/jicama.md) | mail in the terminal: signing in, its keys, and what a mail may not make it do |
 | [jmail.md](docs/jmail.md) | mail for scripts: whose it can read, what it prints, and what it is careful of |
 | [ai.md](docs/ai.md) | the transformer, the backend, and the network that trains from scratch |
 | [jserve.md](docs/jserve.md) | an OpenAI-compatible endpoint over a local model |

@@ -22,6 +22,7 @@
 #include <jlib/apps/browser/pictures.hh>
 #include <jlib/apps/browser/reader.hh>
 #include <jlib/apps/browser/screen.hh>
+#include <jlib/apps/browser/typing.hh>
 #include <jlib/apps/harness/input.hh>
 
 #include <jlib/net/cookies.hh>
@@ -868,24 +869,6 @@ void browser::key_in_line(int c) {
         return;
     }
 
-    const auto cut = [&](std::size_t from) {
-        s.erase(from, at - from);
-        at = from;
-    };
-
-    const auto before = [&] {
-        std::size_t i = at;
-        while(i > 0 && (s[--i] & 0xc0) == 0x80) {}
-        return i;
-    };
-
-    const auto after = [&] {
-        std::size_t i = at;
-        if(i < s.size()) i++;
-        while(i < s.size() && (s[i] & 0xc0) == 0x80) i++;
-        return i;
-    };
-
     // What was typed into a page is not kept: it may be anything.
     juanaco::input_history none;
     juanaco::input_history& past = m_ask == ask::address ? m_addresses : m_ask == ask::words ? m_searches : none;
@@ -898,23 +881,10 @@ void browser::key_in_line(int c) {
         m_view.typing = false;
         break;
 
-    case terminal::BACKSPACE: case 127: case 8: cut(before()); break;
-    case terminal::DELETE: s.erase(at, after() - at); break;
-    case terminal::LEFT: case 2: at = before(); break;
-    case terminal::RIGHT: case 6: at = after(); break;
-    case terminal::HOME: case 1: at = 0; break;
-    case terminal::END: case 5: at = s.size(); break;
-    case terminal::WORD_LEFT: at = juanaco::word_left(s, at); break;
-    case terminal::WORD_RIGHT: at = juanaco::word_right(s, at); break;
-    case terminal::WORD_RUBOUT: cut(juanaco::word_left(s, at)); break;
-    case 23: cut(juanaco::rubout_left(s, at)); break;
-    case 21: cut(0); break;
-    case 11: s.erase(at); break;
     case terminal::UP: if(past.back(s)) at = s.size(); break;
     case terminal::DOWN: if(past.forward(s)) at = s.size(); break;
 
-    default:
-        if(c >= 32 && c < 256) s.insert(at++, 1, char(c));
+    default: edit(c, s, at);
     }
 
     if(m_ask != ask::choice || s.empty()) return;

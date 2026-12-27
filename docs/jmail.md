@@ -1,6 +1,6 @@
 # jmail
 
-Mail for a script: one command at a time, and what it says is plain text. It reads, and changes nothing. A mail program to sit in front of is to be `jicama` (#603), which is made of the same code.
+Mail for a script: one command at a time, and what it says is plain text. It reads, and changes nothing. A mail program to sit in front of is [jicama](jicama.md), which is made of the same code.
 
 ```sh
 jmail joe@gmail.com list
