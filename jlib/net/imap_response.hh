@@ -25,6 +25,7 @@
 #include <jlib/sys/task.hh>
 #include <iosfwd>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -159,6 +160,9 @@ public:
     /** The "[UIDVALIDITY 3857529045]" of a resp-text, without its brackets. */
     const std::string& code() const { return m_code; }
 
+    /** Its first word, in capitals, which is what says which one it is. */
+    const std::string& code_name() const { return m_code_name; }
+
     /**
      * The number a response code carried, or 0 for one that carried none.
      *
@@ -213,6 +217,13 @@ public:
      */
     const std::map<std::string,std::string>& attributes() const { return m_attributes; }
 
+    /**
+     * The text of the first BODY[...] of a FETCH, whichever section that is of.
+     * For who asked for one: it does not come back under the name it was asked
+     * for by, which had a PEEK in it, or how much of it was wanted.
+     */
+    const std::optional<std::string>& section() const { return m_section; }
+
     /** What the server actually sent, literals and all. */
     const std::string& str() const { return m_raw; }
 
@@ -224,6 +235,7 @@ protected:
     std::string m_raw;
     std::string m_tag;
     std::string m_code;
+    std::string m_code_name;
     std::string m_text;
     std::string m_name;
     std::string m_delimiter;
@@ -235,6 +247,7 @@ protected:
     std::vector<std::string> m_flags;
     std::vector<std::string> m_capabilities;
     std::map<std::string,std::string> m_attributes;
+    std::optional<std::string> m_section;
 
     friend struct reader;
 };

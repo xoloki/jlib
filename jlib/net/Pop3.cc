@@ -284,7 +284,7 @@ namespace jlib {
 
             std::string buf;
             jlib::sys::getline(*sock, buf);
-            if(!jlib::util::begins(buf, OK)) {
+            if(!buf.starts_with(OK)) {
                 throw exception(buf);
             }
             if(use_starttls(m_url)) {
@@ -311,7 +311,7 @@ namespace jlib {
             std::string buf;
             jlib::sys::getline(sock, buf);
             if(getenv("JLIB_NET_POP3_DEBUG")) std::cout << buf << std::endl;
-            if(!jlib::util::begins(buf,ok)) {
+            if(!buf.starts_with(ok)) {
                 sock.close();
                 throw exception(buf);
             }

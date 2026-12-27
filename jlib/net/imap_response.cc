@@ -78,6 +78,7 @@ options parse_options()
         "continue-req", "response-tagged", "response-data",
         "rtag", "cond-name", "resp-text-code", "code-number", "text",
         "mailbox-data", "capability-data", "list-name", "count-name",
+        "flags-name", "search-name", "status-name",
         "mailbox", "delim", "capability", "message-data", "number",
         "flag-list", "flag",
         "msg-att", "msg-att-item", "att-name", "att-section", "att-value",
@@ -371,6 +372,7 @@ struct reader {
         if(!code) return;
 
         r.m_code = code.str();
+        r.m_code_name = util::upper(r.m_code.substr(0, r.m_code.find(' ')));
 
         if(const match n = code["code-number"])
             r.m_code_number = std::strtoul(n.str().c_str(), 0, 10);
@@ -438,11 +440,8 @@ struct reader {
         const match d = m["mailbox-data"];
 
         if(d) {
-            if(const match n = d["list-name"])       r.m_name = util::upper(n.str());
-            else if(const match c = d["count-name"]) r.m_name = util::upper(c.str());
-            else if(util::ibegins(d.str(), "FLAGS")) r.m_name = "FLAGS";
-            else if(util::ibegins(d.str(), "SEARCH")) r.m_name = "SEARCH";
-            else if(util::ibegins(d.str(), "STATUS")) r.m_name = "STATUS";
+            for(const char* const rule : { "list-name", "count-name", "flags-name", "search-name", "status-name" })
+                if(const match n = d[rule]) r.m_name = util::upper(n.str());
 
             flags_of(r, d);
 
@@ -492,7 +491,11 @@ struct reader {
 
             const match value = item["att-value"];
 
-            r.m_attributes[key] = value ? text_of(value) : std::string();
+            const std::string is = value ? text_of(value) : std::string();
+
+            if(util::upper(name.str()) == "BODY" && item["att-section"] && !r.m_section) r.m_section = is;
+
+            r.m_attributes[key] = is;
         }
     }
 

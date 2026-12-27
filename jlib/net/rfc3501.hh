@@ -104,7 +104,9 @@ rtag            =  1*ASTRING-CHAR
 ; resp-cond-auth and resp-cond-bye -- they differ only in which of the five
 ; names they allow, and which are legal where is a rule about the state the
 ; connection is in rather than about the text.
-resp-cond-state =  cond-name SP resp-text
+; And the text may be missing altogether: "A1 OK" is short of what the RFC asks
+; for, there are servers that send it, and it could not mean anything else.
+resp-cond-state =  cond-name [ SP resp-text ]
 cond-name       =  "OK" / "NO" / "BAD" / "PREAUTH" / "BYE"
 
 resp-text       =  [ "[" resp-text-code "]" SP ] text
@@ -148,11 +150,15 @@ flag-perm       =  flag / "\*"
 text            =  *TEXT-CHAR
 
 ; 7.2
-mailbox-data    =  ( "FLAGS" SP flag-list )
+; jlib: the first word of each has a name here, for a caller to tell them by.
+mailbox-data    =  ( flags-name SP flag-list )
                 /  ( list-name SP mailbox-list )
-                /  ( "SEARCH" *( SP number ) )
-                /  ( "STATUS" SP mailbox SP att-group )
+                /  ( search-name *( SP number ) )
+                /  ( status-name SP mailbox SP att-group )
                 /  ( number SP count-name )
+flags-name      =  "FLAGS"
+search-name     =  "SEARCH"
+status-name     =  "STATUS"
 list-name       =  "LIST" / "LSUB"
 count-name      =  "EXISTS" / "RECENT"
 

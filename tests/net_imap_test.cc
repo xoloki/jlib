@@ -305,6 +305,18 @@ static void the_data_responses() {
            r.numbers()[1] == 84);
     }
 
+    {
+        const response r = response::parse("* status \"My Mail\" (MESSAGES 231 UIDNEXT 44292)\r\n");
+
+        ok("STATUS, however it is written", r.name() == "STATUS" && r.mailbox() == "My Mail", r.name() + " " + r.mailbox());
+    }
+
+    {
+        const response r = response::parse("* OK [uidvalidity 3857529045] UIDs valid\r\n");
+
+        ok("which code it has", r.code_name() == "UIDVALIDITY" && r.code_number() == 3857529045, r.code_name());
+    }
+
     ok("and a SEARCH that found nothing",
        response::parse("* SEARCH\r\n").numbers().empty());
 }
