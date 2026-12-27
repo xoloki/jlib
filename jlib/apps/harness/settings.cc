@@ -146,6 +146,19 @@ std::string apply(const setting& v, options& o, state& s) {
 
     if(n == "monitors") return onoff(o.watch);
     if(n == "compact") return onoff(o.compact);
+    if(n == "skills") return onoff(o.skills);
+
+    if(n == "skill-dir") {
+        std::string path;
+
+        const std::string why = sandbox::parse_path(v.value, path);
+
+        if(!why.empty()) return n + " " + why;
+
+        o.skill_dirs.push_back(path);
+
+        return "";
+    }
 
     if(n == "monitor") {
         monitor::spec m;
@@ -359,6 +372,20 @@ std::string config_path() {
     if(h && *h) return std::string(h) + "/.config/juanaco/config";
 
     return "";
+}
+
+std::vector<std::string> skill_dirs(const options& o) {
+    std::vector<std::string> all;
+
+    // Not beside the config, which is closed to a model's commands: a skill may
+    // come with a script.
+    const char* const h = std::getenv("HOME");
+
+    if(h && h[0] == '/') all.push_back(std::string(h) + "/.local/lib/juanaco/skills");
+
+    all.insert(all.end(), o.skill_dirs.begin(), o.skill_dirs.end());
+
+    return all;
 }
 
 config read_config(const std::string& path, const std::string& root,

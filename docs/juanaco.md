@@ -233,6 +233,7 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | `/files` | what the last request put in front of the model, what `lay_out()` left out and why, against which budget — and how many earlier prompts went with it |
 | `/rules` | what the model may read, edit and run, and what this session has agreed to |
 | `/compact` | has the model put the conversation together in a note, and goes on from that; see [below](#a-long-conversation) |
+| `/skills`, `/NAME` | the [skills](#skills) there are, and to load one, with what is typed after it |
 | `/monitors` | what is [watched](#what-is-watched) while this runs, and how each does; `/monitors stop NAME`, `start NAME` |
 | `/undo [N]`, `/redo` | put back what the last prompt changed, or the last N; and take that back; see [below](#undo) |
 | `/new` | a fresh conversation: earlier prompts are no longer sent, and what follows is saved as a session of its own |
@@ -285,6 +286,8 @@ loop = on
 | `monitors` | `--monitors`, `--no-monitors` | on: they are run |
 | `monitor-rounds` | `--monitor-rounds` | 50: how many rounds they may have with nobody typing in between |
 | `compact` | `--compact`, `--no-compact` | on: a long conversation is [put together in a note](#a-long-conversation) by itself |
+| `skills` | `--skills`, `--no-skills` | on: there are [skills](#skills), where there are any |
+| `skill-dir` | `--skill-dir` | none; another directory of them, once for each |
 | `commands` | `--commands`, `--no-commands` | on: the model may [run commands](#running-commands) |
 | `sandbox` | `--sandbox`, `--no-sandbox` | on, see [below](#where-a-build-runs) |
 | `sandbox-read`, `sandbox-write` | the same | none; a path, once for each |
@@ -680,6 +683,30 @@ key-command = security find-generic-password -a me -s anthropic-api-key -w
 ```
 
 `CLAUDE.md` stays the long version, for agents with the context to read it.
+
+## Skills
+
+**A skill is instructions for one kind of task, in the context when that task comes up and not before** (#532). `AGENTS.md` goes with every request, so each thing added to it is paid for whether it is needed or not. Of a skill only the name and a line about it are always there.
+
+**The format is Claude Code's**, so that one already written can be used as it is: a directory whose name is the skill's, and in it a `SKILL.md`.
+
+```
+---
+description: For reviewing a change before it is committed
+---
+Read the whole diff first. Then, for $ARGUMENTS, ...
+```
+
+- **`/review the last two` loads one**, with what is typed after it in the place of `$ARGUMENTS`, or at the end when there is none. The transcript, Up and a resumed session have what was typed. `/skills` lists them, those that cannot be used with the reason, and Tab knows them. A command of the same name wins.
+- **The model can ask for one**, by the tool `skill`, whose description has the name and `description` of each. They are cut to keep to a twentieth of the context. One with `disable-model-invocation: true` is only for the user. With no skills there is no tool.
+- **It stays**, in the conversation, where what a tool reads is taken out when its prompt has ended. It goes when the oldest prompts do, or into the note that [a long conversation](#a-long-conversation) becomes. A resumed session has it as it was, and a new `/review` as the file is now.
+- **One that does not fit is refused, with its size**, and not cut: half of some instructions are others. The user's may have half of the context, and the model's a quarter.
+
+**They are looked for in this order, and the first of a name is the one:** `~/.local/lib/juanaco/skills`, then each `skill-dir`, then the project's `.claude/skills`. So a clone cannot put its own in the place of the user's. Claude Code's own, in `~/.claude/skills`, are not looked at unless `skill-dir = ~/.claude/skills` says so, since many are about tools that juanaco has not got. `skills = off` has none at all.
+
+**A skill gives no leave.** A project's is text that came with a clone, as its `AGENTS.md` is, and nothing can check what it says. What holds is that all that comes of it goes through [the rules](#what-a-model-may-do) as if there were no skill. `allowed-tools` is not read, and a line that has Claude Code run a command as it loads the skill is given to the model as it stands. One that is a link to outside of the project is not used, or a clone could have a file of the user's sent. And an edit to anything in a project's `.claude/` is asked about, as one to `AGENTS.md` is, and closed to commands.
+
+**What a skill has beside its `SKILL.md`** a model gets by the same tool, with `file`, and a script it can run as any other command. For that the user's directories of skills are open to commands for reading, as by `sandbox-read`, and not for writing. It is also why they are not in `~/.config`, which is closed to a model.
 
 ## How it is tested
 

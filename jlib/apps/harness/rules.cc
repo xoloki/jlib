@@ -415,6 +415,11 @@ gate::gate() : m_private(own_directories()) {
 
     for(const char* const instructions : { "AGENTS.md", "CLAUDE.md" })
         hold(act::edit, instructions, "it is instructions to every later session");
+
+    // The project's skills (#532), and what else is there for another harness:
+    // a hook is a command that nobody is asked about. **All of the directory**,
+    // or one that was made ready elsewhere is moved to where it is.
+    hold(act::edit, ".claude/", "it is instructions to later sessions, or runs in them");
 }
 
 void gate::hold(act what, const std::string& pattern, const std::string& why) {

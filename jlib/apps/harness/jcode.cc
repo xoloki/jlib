@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
@@ -1642,12 +1643,26 @@ tool command_tool(const std::string& root, const guard& may) {
             }
         }
         else {
-            // **All of it is seen by whoever says yes.** It is on the screen as
-            // the call that was made, see say_call(), and a question has a few
-            // rows, so a long one is not there again.
-            if(command.size() > 4000 || std::count(command.begin(), command.end(), '\n') > 40)
-                return "error: nothing of it was run, no line and no file that it would have written: it is too "
-                       "long to ask the user about. Put it in a file, as an edit, and run that.";
+            // Opened by the user in the config, and so for every command: it is
+            // named again by a model that cannot know that. But not a secret in
+            // it, which nobody has said that it may see.
+            const auto opened = [&](const std::string& path, bool to_write) {
+                for(const std::vector<std::string>* const given : { &may.how.box.write, &may.how.box.read }) {
+                    if(to_write && given == &may.how.box.read) continue;
+
+                    for(const std::string& g : *given) {
+                        std::error_code failed;
+                        const std::string at = std::filesystem::weakly_canonical(g, failed).string();
+
+                        if(!failed && (path == at || path.compare(0, at.size() + 1, at + "/") == 0)) return !secret(path);
+                    }
+                }
+
+                return false;
+            };
+
+            reads.erase(std::remove_if(reads.begin(), reads.end(), [&](const std::string& p) { return opened(p, false); }), reads.end());
+            makes.erase(std::remove_if(makes.begin(), makes.end(), [&](const std::string& p) { return opened(p, true); }), makes.end());
 
             const bool here = shown.size() <= 160 && command.find('\n') == std::string::npos;
 
@@ -1670,6 +1685,14 @@ tool command_tool(const std::string& root, const guard& may) {
                 r = { rules::answer::ask, "it has git change something that could be lost, which auto does not cover" };
             else if(!given.empty() && r.says == rules::answer::allow)
                 r = { rules::answer::ask, r.why == rules::BY_LEAVE ? "it goes outside of the project, which auto does not cover" : "" };
+
+            // **All of it is seen by whoever says yes.** It is on the screen as
+            // the call that was made, see say_call(), and a question has a few
+            // rows, so a long one is not there again. Where nobody is asked it
+            // may be as long as it likes.
+            if(r.says == rules::answer::ask && (command.size() > 4000 || std::count(command.begin(), command.end(), '\n') > 40))
+                return "error: nothing of it was run, no line and no file that it would have written: it is too "
+                       "long to ask the user about. Put it in a file, as an edit, and run that.";
 
             const std::string no = refused(may, rules::act::run, shown + given, r, (here ? shown :
                 shown.substr(0, whole_characters(shown, 100)) + " ... (all of it is above)") + given);
@@ -3053,7 +3076,8 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
             k.content = elide(m.content, written, known);
         // **A refusal is kept**: it is a line, it does not go stale the way a
         // file does, and without it the same thing is asked for again.
-        else if(m.role == "tool" && !(k.content.compare(0, 7, "error: ") == 0 && k.content.size() < 500))
+        else if(m.role == "tool" && m.content.compare(0, STAYS.size(), STAYS) != 0 &&
+                !(k.content.compare(0, 7, "error: ") == 0 && k.content.size() < 500))
             k.content = result_note(std::to_string(k.content.size()),
                                     std::size_t(&m - &ended[0]) < unread);
 

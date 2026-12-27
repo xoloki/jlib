@@ -170,6 +170,8 @@ struct job {
     std::shared_ptr<sys::cutoff> cut;
 
     double density = 1;             ///< see state::density
+    bool skills = false;            ///< see options::skills
+    std::vector<std::string> skill_dirs;   ///< the user's, see skill_dirs()
     bool compact = false;           ///< a note is wanted of it all, and nothing else (#600)
 
     unsigned int rounds = 0;        ///< 0 for no limit; see state::rounds
