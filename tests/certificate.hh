@@ -46,19 +46,22 @@
  *
  * @param cn   the common name
  * @param san  the subject alternative names, in X509V3_EXT_conf_nid syntax
+ * @param lasts how many seconds from now, which may be some that have gone by
+ * @param curve an ECDSA key and not an RSA one
  */
 inline bool make_cert(const std::string& cert_path, const std::string& key_path,
                       const std::string& cn = "localhost",
-                      const std::string& san = "DNS:localhost") {
-    EVP_PKEY* key = EVP_RSA_gen(2048);
+                      const std::string& san = "DNS:localhost",
+                      long lasts = 60 * 60, bool curve = false) {
+    EVP_PKEY* key = curve ? EVP_EC_gen("P-256") : EVP_RSA_gen(2048);
     if(key == 0) return false;
 
     X509* x = X509_new();
     if(x == 0) { EVP_PKEY_free(key); return false; }
 
     ASN1_INTEGER_set(X509_get_serialNumber(x), 1);
-    X509_gmtime_adj(X509_getm_notBefore(x), 0);
-    X509_gmtime_adj(X509_getm_notAfter(x), 60 * 60);
+    X509_gmtime_adj(X509_getm_notBefore(x), lasts < 0 ? 2 * lasts : 0);
+    X509_gmtime_adj(X509_getm_notAfter(x), lasts);
     X509_set_pubkey(x, key);
 
     // A name of its own, which both setters copy, rather than the

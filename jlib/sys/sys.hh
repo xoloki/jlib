@@ -182,6 +182,9 @@ namespace jlib {
          */
         std::string absolute_path(const std::string& path);
 
+        /** As absolute_path(), against a directory that was the current one once. */
+        std::string absolute_path(const std::string& path, const std::string& here);
+
         /**
          * Who a process should become, resolved from names.
          *

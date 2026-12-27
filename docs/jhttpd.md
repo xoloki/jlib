@@ -133,8 +133,23 @@ The library above, plus everything an init system needs.
 - **`--test`** parses the config, checks every root is a directory, and reports certificate expiry. It runs as `ExecStartPre`, so a bad config fails the unit rather than the site.
 - **Privilege**: binds first, drops after. The unit deliberately has **no `User=`** — setting it at all, even to `root`, makes systemd take its change-identity path and strip `CAP_SETUID`, and the failure reads as `setuid() failed: Operation not permitted` with nothing pointing at the unit.
 - **`Type=forking`** with a pidfile, because a `Type=simple` daemon that forks is a restart loop with a working website — systemd reaps the parent, the child keeps serving, and `--test` cannot see it (#334).
-- **Reload** on SIGHUP re-reads the file into a *default* options object, so what comes back is what the file says rather than the file laid over what is running. A config with a typo leaves the server exactly as it was. The certificate is re-read, which incidentally rotates the TLS session ticket keys — see the note in `sys/tls.cc`.
+- **Reload** on SIGHUP re-reads the file into a *default* options object, so what comes back is what the file says rather than the file laid over what is running, and then the flags over that, as at the start. A config with a mistake in it leaves the server as it was. The certificate, the password files, the rate and the log's level change; what cannot is named, and wants a restart. **Something that could not be read again is an error in the error log**, and the last line says "reloaded, but not" it.
 - **Logs** reopen on SIGHUP for rotation, and recover on their own from a full disk: a failed stream is reopened rather than left with a sticky `badbit` silently discarding everything after.
+
+## A certificate that has been renewed
+
+**It needs a restart, unless the user that jhttpd runs as may read the key.** jhttpd reads the key as root and then stops being root, so a reload cannot read one that only root can. It goes on serving the old certificate, and says so in the error log. That is on purpose: the other way is a process that stays root for good.
+
+So whatever renews it has to finish the job. Certbot runs what is in `/etc/letsencrypt/renewal-hooks/deploy/` after each renewal:
+
+```sh
+#!/bin/sh
+systemctl restart jhttpd
+```
+
+If the config names copies and not certbot's own files, copy both of them first, the chain and the key, since the key is a new one too.
+
+**How long it has is in the error log**, at the start and at each reload, which is each night if the logs are rotated: `certificate expires in 74 day(s)`. It is a warning from two weeks on, and an error once it has expired. It is of the certificate that is being served, whatever has become of the file.
 
 ## What it is still not
 
