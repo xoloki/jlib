@@ -39,7 +39,7 @@ The newest is on top, and a dot is before those that have not been read. The tim
 | Enter | open the mail |
 | `/` | the mails that have some words in them. The server does the looking |
 | `o` | the folders |
-| `r` | look for new mail. jicama does not do that by itself |
+| `c` | check for new mail. jicama does not do that by itself |
 | `d` | to the trash |
 | `a` | to the archive |
 | `U` | bring back the last one that went to either, and then the one before it |
@@ -72,7 +72,7 @@ A mail that you open is marked as read on the server, so every other program tha
 
 **Nothing is ever erased.** `d` moves a mail to the trash and `a` to the archive, whichever folders the server says are for that, whatever they are called. What is in the trash stays there until the server empties it, and `d` in the trash does nothing. At Gmail, what is archived is only in All Mail.
 
-A change is on the screen at once, and on the server a moment later. If the server does not do it, the mail is back in the list and the bottom line says why. Nothing that you press stops a change that is on its way, and `q` waits for the last of them. If the connection breaks in the middle of one, jicama does not try it again, since it cannot know whether it was done: `r` shows what is there.
+A change is on the screen at once, and on the server a moment later. If the server does not do it, the mail is back in the list and the bottom line says why. Nothing that you press stops a change that is on its way, and `q` waits for the last of them. If the connection breaks in the middle of one, jicama does not try it again, since it cannot know whether it was done: `c` shows what is there.
 
 A server that cannot move one mail alone is not asked to. The old way of deleting takes away everything that any program has marked as deleted.
 

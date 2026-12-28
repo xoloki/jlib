@@ -235,7 +235,9 @@ static void the_list(imapserver::server& s, bool keychain) {
 
     s.put("INBOX", { 900, false, "27-Dec-2026 12:00:00 +0000", mail("eve@x.example", "Just now", "\r\nhi\r\n") });
     j.keys("r");
-    ok("r has what is new", j.row(0, "Just now") && j.row(1, "Newest") && j.titled("3 unread"), j.dump());
+    ok("r is kept for a reply, and says what checks now", j.says("c checks for new mail") && j.row(0, "Newest"), j.dump());
+    j.keys("c");
+    ok("c has what is new", j.row(0, "Just now") && j.row(1, "Newest") && j.titled("3 unread"), j.dump());
 
     j.keys("q");
     ok("q leaves", j.ended() == 0);
@@ -410,7 +412,7 @@ static void changes(imapserver::server& s, bool keychain) {
     j.keys("g");
     j.keys("ddd");
     ok("three at once are three", soon([&] { return s.size() == all && s.in("Bin").size() == 14; }) && j.row(0, "three") && j.row(1, "two") && j.row(2, "one"), s.in("Bin") + " | " + s.in("Zoo") + "\n" + j.dump());
-    j.keys("r");
+    j.keys("c");
     ok("and are not there when it is fetched again", j.until([](const tests::vt& v) { return has(v.row(0), "1 unread") && has(v.row(23), "1 of 3"); }) && j.row(0, "three"), j.dump());
 
     // -- What does not work
@@ -449,7 +451,7 @@ static void changes(imapserver::server& s, bool keychain) {
     j.keys("gd");
     ok("a folder that was made again has other mails by these numbers, and none is moved",
        j.says("Not deleted: this folder is not what it was") && s.in("Zoo") == as_it_is && s.in("Bin").find("5") == 0, s.in("Zoo") + "\n" + j.dump());
-    j.keys("r");
+    j.keys("c");
     j.until([](const tests::vt& v) { return !has(v.row(23), "Not deleted"); });
 
     // -- To bring one back is to open the trash, on the connection that the next one goes by
@@ -479,7 +481,7 @@ static void changes(imapserver::server& s, bool keychain) {
     j.keys(ESCAPE);
     j.keys(LEFT);
     j.titled("unread");
-    j.keys("r");
+    j.keys("c");
     ok("nor on the list, fetched before it has gone", j.until([](const tests::vt& v) { return has(v.row(2), "two") && has(v.row(23), "of 2"); }), j.dump());
     s.when("", "");
     ok("and nothing that is pressed stops it", soon([&] { return s.in("Zoo").find("702") == std::string::npos && s.size() == all; }), s.in("Zoo"));
@@ -603,7 +605,7 @@ static void trouble(imapserver::server& s, bool keychain) {
     s.hang_up = true;
     j.keys(ENTER);
     ok("a number of another time is not taken for this one", j.says("is not what it was"), j.dump());
-    j.keys("r");
+    j.keys("c");
     j.titled("unread");
     j.until([](const tests::vt& v) { return !has(v.row(23), "is not what it was"); });
     j.keys(ENTER);
