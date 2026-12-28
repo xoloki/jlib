@@ -20,11 +20,12 @@
 #include <jlib/net/compose.hh>
 
 #include <jlib/net/address.hh>
-#include <jlib/net/oauth.hh>
 
 #include <jlib/util/Headers.hh>
 #include <jlib/util/utf8.hh>
 #include <jlib/util/util.hh>
+
+#include <openssl/rand.h>
 
 #include <algorithm>
 
@@ -132,6 +133,19 @@ std::vector<std::string> ids(const std::string& s) {
     return all;
 }
 
+/**
+ * Something that nobody has had before, nor can guess.
+ *
+ * There is one in oauth.hh, and with it would come a client for HTTP and a
+ * parser for JSON, which a mail has no use for.
+ */
+std::string nobodys(std::size_t bytes) {
+    std::string raw(bytes, '\0');
+    if(RAND_bytes(reinterpret_cast<unsigned char*>(raw.data()), int(bytes)) != 1) throw compose_error("there are no random numbers to be had");
+
+    return util::base64url::encode(raw);
+}
+
 /** 3.3, by the clock on the wall here. */
 std::string date(std::time_t t) {
     static const char* const DAYS[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
@@ -224,7 +238,7 @@ std::string compose(const draft& d) {
     if(!d.cc.empty()) h.set("Cc", listed(d.cc));
     h.set_text("Subject", one_line(d.subject, "the subject"));
     h.set("Date", date(d.date ? d.date : std::time(nullptr)));
-    h.set("Message-ID", "<" + oauth::random_token(18) + "@" + from.domain() + ">");
+    h.set("Message-ID", "<" + nobodys(18) + "@" + from.domain() + ">");
 
     // 3.6.4: what that one went back to, and then that one.
     if(const std::vector<std::string> one = ids(d.answers); one.size() == 1) {
@@ -251,7 +265,7 @@ std::string compose(const draft& d) {
     }
 
     // Nothing that is in it can have this in it.
-    const std::string between = "=_" + oauth::random_token(18);
+    const std::string between = "=_" + nobodys(18);
     h.set("Content-Type", "multipart/mixed; boundary=\"" + between + "\"");
 
     util::Headers of_text;
