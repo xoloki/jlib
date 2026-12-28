@@ -121,18 +121,26 @@ terminal::terminal(bool mouse, bool clicks, bool text)
     for(const char* k : { "\033f", "\033[1;3C", "\033[1;5C" }) define_key(k, WORD_RIGHT);
     for(const char* k : { "\033\177", "\033\010" }) define_key(k, WORD_RUBOUT);
 
-#ifdef VDSUSP
-    // On macOS Ctrl-Y stops the program, as Ctrl-Z does but later, and
-    // cbreak() leaves that alone. def_prog_mode() so that curses knows it
-    // was meant; endwin() puts back what was there before either.
+    // def_prog_mode() so that curses knows that these were meant; endwin()
+    // puts back what was there before either.
     struct termios tty;
 
     if(::tcgetattr(STDIN_FILENO, &tty) == 0) {
+        // **Ctrl-C throws away no key that has not been read yet.** curses
+        // looks whether there is one and then reads it, and if it is thrown
+        // away between the two it waits for another, for as long as that
+        // takes: the program was told to leave and did not. 2 times in 300,
+        // with two keys right before the Ctrl-C.
+        tty.c_lflag |= NOFLSH;
+
+#ifdef VDSUSP
+        // On macOS Ctrl-Y stops the program, as Ctrl-Z does but later, and
+        // cbreak() leaves that alone.
         tty.c_cc[VDSUSP] = _POSIX_VDISABLE;
+#endif
 
         if(::tcsetattr(STDIN_FILENO, TCSANOW, &tty) == 0) def_prog_mode();
     }
-#endif
     curs_set(1);
 
     // **A key read that gives up, which is what makes the worker

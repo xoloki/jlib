@@ -43,14 +43,17 @@ struct known {
     const char* domain;
     const char* imap;
     bool whole;                 ///< whether the name is all of the address, or what is before the @
+
+    const char* smtp;           ///< where it is sent from, and there it is all of the address
+    bool keeps;                 ///< whether that puts what is sent with the rest
 };
 
 const known KNOWN[] = {
-    { "gmail.com", "imap.gmail.com", true },
-    { "googlemail.com", "imap.gmail.com", true },
-    { "icloud.com", "imap.mail.me.com", false },
-    { "me.com", "imap.mail.me.com", false },
-    { "mac.com", "imap.mail.me.com", false }
+    { "gmail.com", "imap.gmail.com", true, "smtps://smtp.gmail.com/", true },
+    { "googlemail.com", "imap.gmail.com", true, "smtps://smtp.gmail.com/", true },
+    { "icloud.com", "imap.mail.me.com", false, "smtp://smtp.mail.me.com:587/?tls=starttls", false },
+    { "me.com", "imap.mail.me.com", false, "smtp://smtp.mail.me.com:587/?tls=starttls", false },
+    { "mac.com", "imap.mail.me.com", false, "smtp://smtp.mail.me.com:587/?tls=starttls", false }
 };
 
 /** "27-Dec-2026 10:14:08 +0100" as "2026-12-27 10:14", and when that was; or "" if it is not that. */
@@ -117,6 +120,34 @@ util::URL server_of(const std::string& account) {
     if(u.get_host().empty()) throw std::runtime_error("there is no server in that URL");
 
     return u;
+}
+
+outgoing outgoing_of(const std::string& account) {
+    outgoing o;
+
+    if(account.find("://") == std::string::npos) {
+        const net::address a = net::address::parse(account);
+
+        for(const known& k : KNOWN)
+            if(util::lower(a.domain()) == k.domain) return { util::URL(k.smtp), a.str(), a.str(), k.keeps };
+
+        throw std::runtime_error("where the mail of " + a.domain() + " is sent from is not known here");
+    }
+
+    const util::URL u = server_of(account);
+    const std::string server = u["send"], from = u["from"];
+
+    if(server.empty() || from.empty()) throw std::runtime_error("to send, the account wants ?send=SERVER&from=ADDRESS at its end");
+    if(!net::address::valid(from)) throw std::runtime_error("from= in the account is no address");
+
+    const std::size_t colon = server.rfind(':');
+    const bool later = colon != std::string::npos && server.substr(colon) == ":587";
+
+    o.where = util::URL((later ? "smtp://" : "smtps://") + server + "/" + (later ? "?tls=starttls" : ""));
+    o.user = u.get_user();
+    o.address = from;
+
+    return o;
 }
 
 account::account(const util::URL& where, const std::shared_ptr<sys::cutoff>& cut) : m_imap(where), m_user(where.get_user()) {
@@ -239,12 +270,20 @@ void account::mark_seen(unsigned long uid, bool seen) {
     m_imap.uid(*m_sock, "STORE", std::to_string(uid) + (seen ? " +" : " -") + "FLAGS.SILENT (\\Seen)");
 }
 
+void account::mark_answered(unsigned long uid) {
+    m_imap.uid(*m_sock, "STORE", std::to_string(uid) + " +FLAGS.SILENT (\\Answered)");
+}
+
+void account::keep(const std::string& folder, const std::string& mail) { m_imap.append(*m_sock, folder, mail, "\\Seen"); }
+
 std::string account::place_for(use what) {
     if(const auto i = m_places.find(what); i != m_places.end()) return i->second;
 
     // RFC 6154. Gmail has everything in one folder, and what is archived is
     // what is in no other.
-    const std::vector<std::string> wanted = what == use::trash ? std::vector<std::string>{ "\\TRASH" } : std::vector<std::string>{ "\\ARCHIVE", "\\ALL" };
+    typedef std::vector<std::string> several;
+
+    const several wanted = what == use::trash ? several{ "\\TRASH" } : what == use::sent ? several{ "\\SENT" } : several{ "\\ARCHIVE", "\\ALL" };
 
     // Many say it when they are asked for a list, and some only if they are
     // asked for this.
@@ -269,13 +308,13 @@ std::string account::place_for(use what) {
 
     // By its name only where the server says of none what it is for.
     if(!says) {
-        const std::vector<std::string> usual = what == use::trash ? std::vector<std::string>{ "Trash", "Deleted Messages", "Deleted Items", "INBOX.Trash" }
-            : std::vector<std::string>{ "Archive", "INBOX.Archive" };
+        const several usual = what == use::trash ? several{ "Trash", "Deleted Messages", "Deleted Items", "INBOX.Trash" }
+            : what == use::sent ? several{ "Sent", "Sent Messages", "Sent Items", "INBOX.Sent" } : several{ "Archive", "INBOX.Archive" };
 
         for(const std::string& u : usual) if(std::find(names.begin(), names.end(), u) != names.end()) return m_places[what] = u;
     }
 
-    throw std::runtime_error(std::string("the server does not say which folder is for ") + (what == use::trash ? "the trash" : "what is archived"));
+    throw std::runtime_error(std::string("the server does not say which folder is for ") + (what == use::trash ? "the trash" : what == use::sent ? "what was sent" : "what is archived"));
 }
 
 account::moved account::move(unsigned long uid, const std::string& to) {

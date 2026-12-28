@@ -315,6 +315,19 @@ UTF8-tail       =  %x80-BF
        !g.at("addr-spec").try_parse("a\xc0\x80@example.com", o));
 }
 
+/** What is in a From that nobody encoded, and what somebody types. */
+static void utf8_as_it_is() {
+    std::cout << "\nUTF-8 as it is, where it is lenient:\n";
+
+    const auto all = mailbox::parse_header("\"Hans, M\xc3\xbcller\" <a@b.c>, Jos\xc3\xa9 <d@e.f> (\xc3\xa9), \xe5\xb1\xb1\xe7\x94\xb0 <x@y.z>", jlib::net::lenient());
+
+    ok("three names", all.size() == 3 && all[0].name() == "Hans, M\xc3\xbcller" && all[1].name() == "Jos\xc3\xa9" && all[2].name() == "\xe5\xb1\xb1\xe7\x94\xb0" &&
+       all[1].addr().str() == "d@e.f");
+    ok("and an address", address::valid("Pel\xc3\xa9@example.com", jlib::net::lenient()));
+    ok("but not what is no UTF-8", !address::valid("Pel\x80@example.com", jlib::net::lenient()) && !address::valid("a\xc0\x80@example.com", jlib::net::lenient()));
+    ok("nor where it is strict", !address::valid("Pel\xc3\xa9@example.com", jlib::net::strict()));
+}
+
 static void a_hostile_header() {
     std::cout << "\ninput from a stranger:\n";
 
@@ -386,6 +399,7 @@ int main() {
     strict_and_obsolete();
     groups();
     extending_the_grammar();
+    utf8_as_it_is();
     a_hostile_header();
     the_grammar_itself();
 

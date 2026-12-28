@@ -33,7 +33,7 @@ The programs it is built for:
 | --- | --- |
 | [juanaco](docs/juanaco.md) | a coding agent for the terminal, over a model on this machine or somebody's API |
 | [jynx](docs/jynx.md) | a web browser for the terminal, which also prints a page as text or Markdown |
-| [jicama](docs/jicama.md) | mail in the terminal, over IMAP |
+| [jicama](docs/jicama.md) | mail in the terminal: reading, answering and putting away |
 | [jhttpd](docs/jhttpd.md) | a static web server with TLS and virtual hosts |
 | `jhardhyper` | 4-D hypercubes and tori as solid 3-D geometry |
 

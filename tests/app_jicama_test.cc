@@ -28,6 +28,7 @@
 #include "imapserver.hh"
 #include "keychain.hh"
 #include "pty.hh"
+#include "smtpserver.hh"
 #include "vt.hh"
 
 #include <jlib/sys/keychain.hh>
@@ -36,8 +37,11 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
@@ -234,8 +238,6 @@ static void the_list(imapserver::server& s, bool keychain) {
     ok("and back", j.titled("INBOX") && j.row(0, "Newest"), j.dump());
 
     s.put("INBOX", { 900, false, "27-Dec-2026 12:00:00 +0000", mail("eve@x.example", "Just now", "\r\nhi\r\n") });
-    j.keys("r");
-    ok("r is kept for a reply, and says what checks now", j.says("c checks for new mail") && j.row(0, "Newest"), j.dump());
     j.keys("c");
     ok("c has what is new", j.row(0, "Just now") && j.row(1, "Newest") && j.titled("3 unread"), j.dump());
 
@@ -495,6 +497,192 @@ static void changes(imapserver::server& s, bool keychain) {
     ok("which it is", s.in("Zoo").find("701") == std::string::npos && s.size() == all, s.in("Zoo"));
 }
 
+static std::string slurp(const std::string& name) {
+    std::ifstream in(name, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), {});
+}
+
+/**
+ * An editor: it keeps what it was given, where that was and who could read it,
+ * and has something else be there instead.
+ */
+class editor {
+public:
+    editor() {
+        const std::string here = std::filesystem::current_path().string() + "/app_jicama_test";
+        m_script = here + ".editor";
+        m_given = here + ".given";
+        m_next = here + ".next";
+        m_where = here + ".where";
+
+        std::ofstream(m_script) << "cp \"$1\" '" << m_given << "'; ls -ld \"$1\" \"$(dirname \"$1\")\" > '" << m_where << "'; echo \"$1\" >> '" << m_where << "'\n"
+            "touch \"$1~\"\n[ -f '" << m_next << "' ] && cp '" << m_next << "' \"$1\" && rm '" << m_next << "'\n[ -f '" << m_next << ".fail' ] && rm '" << m_next << ".fail' && exit 3\nexit 0\n";
+        ::setenv("EDITOR", ("/bin/sh " + m_script).c_str(), 1);
+    }
+
+    ~editor() {
+        for(const std::string& f : { m_script, m_given, m_next, m_where }) std::remove(f.c_str());
+        ::setenv("EDITOR", "/usr/bin/false", 1);
+    }
+
+    void writes(const std::string& s) { std::remove(m_given.c_str()); std::ofstream(m_next, std::ios::binary) << s; }
+    void leaves_it() { std::remove(m_given.c_str()); std::remove(m_next.c_str()); }
+    void fails() { leaves_it(); std::ofstream(m_next + ".fail") << "x"; }
+
+    std::string given() const { return slurp(m_given); }
+    std::string where() const { return slurp(m_where); }
+
+private:
+    std::string m_script, m_given, m_next, m_where;
+};
+
+static void writing(imapserver::server& s, const std::string& cert, const std::string& key) {
+    std::cout << "writing:\n";
+
+    smtpserver::server out(smtpserver::server::encryption::from_the_start, cert, key);
+    out.user = "joe";
+    out.password = s.password;
+
+    s.can(" MOVE UIDPLUS SPECIAL-USE");
+    s.purpose("Bin", "\\Trash");
+    s.purpose("Outbox", "\\Sent");
+    s.put("Outbox", { 1, true, "01-Dec-2026 10:00:00 +0000", mail("Joe Bloggs <joe@example.com>", "before", "\r\nx\r\n") });
+    s.put("INBOX", { 950, false, "28-Dec-2026 11:00:00 +0000", "From: Ann <ann@x.example>\r\nTo: joe@example.com, bob@x.example\r\nSubject: Lunch\r\nMessage-ID: <950@x.example>\r\n\r\nAt one?\r\n" });
+
+    editor e;
+    const std::string account = s.url() + "?send=localhost:" + std::to_string(out.port()) + "&from=joe@example.com";
+    const auto start = [&](const std::string& who) {
+        auto p = std::make_unique<jicama>(std::vector<std::string>{ "--ask", who });
+        p->shows("password for");
+        p->keys(s.password + "\r");
+        p->row(0, "Lunch");
+        return p;
+    };
+
+    {
+        const auto p = start(s.url());
+        p->keys("m");
+        ok("an account that does not say how to send says what it wants", p->says("wants ?send=SERVER&from=ADDRESS at its end"), p->dump());
+        p->keys("q");
+        ok("and there is nothing to lose", p->ended() == 0);
+    }
+
+    const auto p = start(account);
+    jicama& j = *p;
+
+    // -- An answer
+    e.leaves_it();
+    j.keys("r");
+    ok("one that is left as it was is not sent", j.says("Nothing was written") && j.titled("INBOX"), j.dump());
+    ok("the editor has who it is to and what that said", e.given().find("From: Joe Bloggs <joe@example.com>\nTo: Ann <ann@x.example>\nCc: \nSubject: Re: Lunch\n\n\nOn 28 Dec 2026 at 11:00, ") == 0 &&
+       has(e.given(), "Ann wrote:\n> At one?\n"), e.given());
+
+    const std::string where = e.where();
+    const std::string file = where.substr(where.rfind('\n', where.size() - 2) + 1, where.size() - where.rfind('\n', where.size() - 2) - 2);
+    ok("in a file that nobody else can read", has(where, "-rw-------") && has(where, "drwx------"), where);
+    ok("which is gone after, with what the editor left there", !std::filesystem::exists(file) && !std::filesystem::exists(std::filesystem::path(file).parent_path()), file);
+
+    e.writes("From: Joe Bloggs <joe@example.com>\nTo: Ann <ann@x.example>\nBcc: eve@x.example\nSubject: Re: Lunch\n\nAt two.\n\n> At one?\n");
+    j.keys("r");
+    ok("what was written is shown, and every address", j.titled("Not sent yet") && j.shows("To: ann@x.example   (Ann)") && j.shows("Bcc: eve@x.example") && j.shows("At two.") &&
+       j.says("y sends it to these 2 addresses"), j.dump());
+    ok("and nothing is sent by that", out.mails().empty());
+
+    j.keys("q");
+    ok("q does not lose it", j.says("There is a mail to ann@x.example that is not sent"), j.dump());
+    j.keys(LEFT);
+    ok("Left puts it aside", j.titled("INBOX") && j.says("r on that mail goes on with it"), j.dump());
+    j.keys("j");
+    j.keys("qj");
+    ok("where q still knows of it", j.titled("INBOX"), j.dump());
+
+    e.leaves_it();
+    j.keys("gr");
+    ok("and r goes on with it", j.titled("Not sent yet") && has(e.given(), "At two.\n") && j.shows("At two."), e.given() + j.dump());
+    e.writes("From: joe@example.com\nTo: ann\nSubject: Re: Lunch\n\nAt two.\n");
+    j.keys("e");
+    ok("e has it again, and what is wrong is said", j.shows("This is not a list of addresses") && j.says("It cannot be sent like this"), j.dump());
+    j.keys("y");
+    ok("nor is it sent then", j.says("It cannot be sent like this") && out.mails().empty());
+
+    // Or it would go to those that are right, and nobody would know of the other.
+    e.writes("From: joe@example.com\nTo: ann@x.example\nCc: bob\nSubject: Re: Lunch\n\nAt two.\n");
+    j.keys("e");
+    j.shows("list of addresses, with a comma between each: bob");
+    j.keys("y");
+    ok("not to one either, if there is something wrong with another", !soon([&] { return !out.mails().empty(); }, 1.5) && j.titled("Not sent yet"), j.dump());
+    e.fails();
+    j.keys("e");
+    ok("an editor that fails changes nothing", j.says("ended with 3") && j.titled("Not sent yet"), j.dump());
+
+    e.writes("From: Joe Bloggs <joe@example.com>\nTo: Ann <ann@x.example>\nBcc: eve@x.example\nSubject: Re: Lunch\n\nAt two, sch\xc3\xb6n.\n");
+    j.keys("e");
+    j.says("y sends it");
+    j.keys("y");
+    ok("y sends it", j.says("Sent to ann@x.example and 1 more") && j.titled("INBOX") && out.mails().size() == 1, j.dump());
+    if(out.mails().empty()) return;
+
+    const smtpserver::delivered m = out.mails()[0];
+    ok("to both, from whom it says", m.from == "joe@example.com" && m.to == std::vector<std::string>({ "ann@x.example", "eve@x.example" }));
+    ok("as an answer to that mail, and who is in Bcc is not in it", has(m.mail, "In-Reply-To: <950@x.example>") && has(m.mail, "References: <950@x.example>") && !has(m.mail, "eve@") && has(m.mail, "At two, sch=C3=B6n."), m.mail);
+    ok("a copy is with what was sent, and has that", soon([&] { return s.in("Outbox") != "1"; }) && has(s.one("Outbox", 0).raw, "Bcc: eve@x.example") && s.one("Outbox", 0).seen && has(s.one("Outbox", 0).raw, "In-Reply-To"), s.in("Outbox"));
+    ok("and the one that it answers is marked", soon([&] { return s.one("INBOX", 950).answered; }));
+
+    // -- To everybody, out of a mail
+    e.writes("From: joe@example.com\nTo: ann@x.example\nCc: bob@x.example\nSubject: x\n\nto all\n");
+    j.keys("g\r");
+    j.opened("Lunch");
+    j.keys("R");
+    ok("R is for everybody, and not oneself", j.titled("Not sent yet") && has(e.given(), "To: Ann <ann@x.example>\nCc: bob@x.example\n"), e.given());
+
+    // -- What does not work
+    out.to("RCPT TO:<bob@", "550 no such person");
+    j.keys("y");
+    ok("one that is refused is said to be, and sent to nobody", j.says("Not sent: ") && j.says("550") && out.mails().size() == 1 && j.opened("Lunch"), j.dump());
+    out.as_usual();
+    e.leaves_it();
+    j.keys("R");
+    ok("and is not lost, and says at its top what came of it", j.titled("Not sent yet") && has(e.given(), "to all") && j.shows("Not sent: nobody has it, since <bob@x.example> was refused: 550 no such person."), e.given() + j.dump());
+
+    out.to("(mail)", "");
+    j.keys("y");
+    ok("where nobody can know, that is what is said", j.says("It may have been sent"), j.dump());
+    out.as_usual();
+
+    e.leaves_it();
+    j.keys("R");
+    j.titled("Not sent yet");
+    const std::size_t before = out.mails().size();
+    j.keys("yq");
+    ok("q right after y waits until it is sent", j.ended(10) == 0 && out.mails().size() == before + 1 && soon([&] { return has(s.one("Outbox", 0).raw, "to all"); }), std::to_string(out.mails().size()));
+
+    // -- A new one, with a file
+    {
+        const auto q = start(account);
+        std::ofstream("app_jicama_test.txt") << "in a file";
+        e.writes("From: joe@example.com\nTo: ann@x.example\nSubject: new\nAttach: " + std::filesystem::current_path().string() + "/app_jicama_test.txt\n\nsee this\n");
+        q->keys("m");
+        ok("m is a new one", q->shows("Attached: app_jicama_test.txt, 9 bytes") && has(e.given(), "From: Joe Bloggs <joe@example.com>\nTo: \nCc: \nSubject: \n"), e.given() + q->dump());
+        const std::size_t n = out.mails().size();
+        q->keys("y");
+        ok("with what goes with it", q->says("Sent to ann@x.example") && out.mails().size() == n + 1 && has(out.mails().back().mail, "filename=\"app_jicama_test.txt\"") && has(out.mails().back().mail, "aW4gYSBmaWxl") &&
+           !has(out.mails().back().mail, "In-Reply-To"), q->dump());
+        std::remove("app_jicama_test.txt");
+
+        e.writes("From: joe@example.com\nTo: ann@x.example\nSubject: never\n\nx\n");
+        q->keys("m");
+        q->titled("Not sent yet");
+        q->keys("q");
+        q->says("q again leaves without it");
+        q->keys("q");
+        ok("q twice leaves without it", q->ended() == 0 && out.mails().size() == n + 1);
+    }
+
+    bool clear = false;
+    for(const std::string& l : out.said()) clear = clear || has(l, "clear: ");
+    ok("and none of it went in the clear", !clear);
+}
+
 /** Servers that can do less, and folders with other names. */
 static void servers(imapserver::server& s, bool keychain) {
     std::cout << "other servers:\n";
@@ -674,6 +862,7 @@ static int all() {
         trouble(s, keychain);
         changes(s, keychain);
         servers(s, keychain);
+        writing(s, cert, key);
 
         if(keychain) {
             ok("--accounts has whose it is", run({ "--accounts" }).all == s.url() + "\n", run({ "--accounts" }).all);
@@ -685,8 +874,8 @@ static int all() {
 
         for(const std::string& c : s.said()) {
             // What erases more than the one mail that it names, or a folder.
-            for(const char* const w : { "EXPUNGE", "CLOSE", "DELETE", "RENAME", "CREATE", "APPEND" }) if(c.compare(0, std::strlen(w), w) == 0) wrong = c;
-            if(has(c, "STORE") && !has(c, ".SILENT (\\Seen)") && !has(c, "+FLAGS.SILENT (\\Deleted)")) wrong = c;
+            for(const char* const w : { "EXPUNGE", "CLOSE", "DELETE", "RENAME", "CREATE" }) if(c.compare(0, std::strlen(w), w) == 0) wrong = c;
+            if(has(c, "STORE") && !has(c, ".SILENT (\\Seen)") && !has(c, "+FLAGS.SILENT (\\Deleted)") && !has(c, "+FLAGS.SILENT (\\Answered)")) wrong = c;
             if(has(c, "BODY[")) wrong = c;
         }
 
@@ -702,6 +891,9 @@ static int all() {
 }
 
 int main() {
+    // An editor that one test had is not for another.
+    ::setenv("EDITOR", "/usr/bin/false", 1);
+
     try { return all(); }
     catch(std::exception& e) {
         // The program has ended, and somebody was still typing.

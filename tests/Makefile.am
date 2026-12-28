@@ -188,6 +188,7 @@ TESTS = \
 	app_jynx_run_test \
 	app_mail_test \
 	app_letter_test \
+	app_writing_test \
 	app_account_live_test \
 	app_jmail_test \
 	app_reader_test \
@@ -508,6 +509,10 @@ app_mail_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL
 
 app_account_live_test_SOURCES = app_account_live_test.cc certificate.hh mailserver.hh $(top_srcdir)/jlib/apps/mail/account.cc
 app_account_live_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+app_writing_test_SOURCES = app_writing_test.cc $(top_srcdir)/jlib/apps/mail/writing.cc $(top_srcdir)/jlib/apps/mail/letter.cc \
+                           $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc $(top_srcdir)/jlib/apps/browser/pictures.cc
+app_writing_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_letter_test_SOURCES = app_letter_test.cc $(top_srcdir)/jlib/apps/mail/account.cc $(top_srcdir)/jlib/apps/mail/letter.cc \
                           $(top_srcdir)/jlib/apps/mail/listing.cc $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc \

@@ -74,10 +74,8 @@ namespace net {
  * mail server will accept it.  There are no length limits and no LDH hostname
  * rules.
  *
- * Not RFC 6532.  atext is ASCII, so an internationalised address is rejected
- * rather than mangled.  Adding it is one line and it is spelled out in
- * tests/net_address_test.cc, because "=/" is exactly what that RFC is written
- * as.
+ * RFC 6532 only where it is lenient.  Otherwise atext is ASCII, so an
+ * internationalised address is rejected rather than mangled.
  *
  * Not RFC 2047.  An encoded word in a display name comes back as the literal
  * "=?utf-8?q?...?=" it was written as; mailbox::parse_header() decodes it.
@@ -190,6 +188,18 @@ obs-group-list  =  1*([CFWS] ",") [CFWS]
 inline const char* const LENIENT = R"ABNF(
 name-addr       =/ [display-name] [CFWS] "<" addr-spec [CFWS]
 name-addr       =/ addr-spec ">" [CFWS]
+; RFC 6532 3.1.  A name in UTF-8 that nobody has encoded is what many programs
+; send, and what anybody types.
+atext           =/ UTF8-non-ascii
+qtext           =/ UTF8-non-ascii
+ctext           =/ UTF8-non-ascii
+UTF8-non-ascii  =  UTF8-2 / UTF8-3 / UTF8-4
+UTF8-2          =  %xC2-DF UTF8-tail
+UTF8-3          =  %xE0 %xA0-BF UTF8-tail / %xE1-EC 2( UTF8-tail ) /
+                   %xED %x80-9F UTF8-tail / %xEE-EF 2( UTF8-tail )
+UTF8-4          =  %xF0 %x90-BF 2( UTF8-tail ) / %xF1-F3 3( UTF8-tail ) /
+                   %xF4 %x80-8F 2( UTF8-tail )
+UTF8-tail       =  %x80-BF
 )ABNF";
 
 }

@@ -319,7 +319,7 @@ void smtp::send(const std::string& from, const std::vector<std::string>& to, con
         no = r;
     }
 
-    if(!who.empty()) { give_up(); throw refused("it was sent to nobody, as the server does not take mail for " + who, no); }
+    if(!who.empty()) { give_up(); throw refused("nobody has it, since " + who + " was refused", no); }
 
     r = command("DATA");
     if(r.code != 354) { give_up(); throw refused("the server does not want it", r); }

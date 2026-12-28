@@ -92,14 +92,14 @@ struct policy {
     /** Accept RFC 5322 section 4's obsolete syntax.  On by default. */
     bool obsolete = true;
 
-    /** Accept an angle bracket with nothing to match it. */
+    /** Accept an angle bracket with nothing to match it, and UTF-8 that is not encoded (RFC 6532). */
     bool lenient = false;
 };
 
 /** RFC 5322 section 3 only. */
 policy strict();
 
-/** Obsolete syntax, plus repair of unbalanced angle brackets. */
+/** Obsolete syntax, UTF-8 as it is, and repair of unbalanced angle brackets: whatever comes in a mail, or out of an editor. */
 policy lenient();
 
 /**

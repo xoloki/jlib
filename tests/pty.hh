@@ -299,6 +299,24 @@ public:
         return good;
     }
 
+    /**
+     * Does the program have what was typed and not read yet, after a Ctrl-C?
+     * A terminal throws that away if it is not told otherwise. Asked of the
+     * terminal, while the program has it open.
+     */
+    bool keeps_what_was_typed() const {
+        const int fd = ::open(m_slave.c_str(), O_RDWR | O_NOCTTY);
+
+        if(fd < 0) return false;
+
+        struct termios t = {};
+        const bool good = ::tcgetattr(fd, &t) == 0 && (t.c_lflag & NOFLSH);
+
+        ::close(fd);
+
+        return good;
+    }
+
     /** Type at it.  Escape is "\x1b", Return "\r" -- not "\n", which a
      *  terminal in canonical mode would not treat as submit. */
     void send(const std::string& keys) {
