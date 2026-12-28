@@ -35,7 +35,9 @@
 #include <jlib/util/json.hh>
 
 #include <algorithm>
+#include <climits>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <cstdlib>
