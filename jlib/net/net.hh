@@ -53,22 +53,9 @@ namespace jlib {
         
         
         /**
-         * Make a body safe to send inside a dot-terminated stream.
-         *
-         * RFC 5321 4.5.2, and RFC 1939 3 says the same thing from the other
-         * end: a line beginning with "." gets a second "." in front of it, so
-         * that the "." on a line by itself which ends the body can only ever
-         * be the end of the body.  Both protocols call it transparency and
-         * both mean this; it is one function because it is one mechanism.
-         *
-         * Expects CRLF line endings -- run convert_to_crlf() first.
-         *
-         * By value deliberately: data is modified and returned.
-         */
-        std::string dot_stuff(std::string data);
-
-        /**
-         * Undo dot_stuff() on a body just received.
+         * Undo what is done to a body that ends in a "." on a line by itself:
+         * RFC 1939 3 and RFC 5321 4.5.2 have a line that begins with one begin
+         * with two. on_the_wire() does it, in smtp.hh.
          *
          * The terminating "." is not part of the body and is not expected
          * here; Pop3::read_body() takes it off.
@@ -101,13 +88,6 @@ namespace jlib {
          */
         std::string extract_address(const std::string& p_addr);
 
-        /**
-         * recurse through email, building text for mime and placing it
-         * into data.
-         * 
-         */
-        void build_mime(std::string& data, Email& email, bool is_recurse=false);
-
         bool is_reserved(const std::string& ip);
 
         /**
@@ -133,30 +113,6 @@ namespace jlib {
          * ignored, so pop3s://host/?proxy=p:3128 connected direct.
          */
         bool proxy_of(const jlib::util::URL& url, std::string& host, unsigned int& port);
-
-        namespace smtp {
-            void send(const std::string& mail, const std::string& rcpt, const std::string& data, const std::string& host, unsigned int port);
-
-            void send_ssl(const std::string& mail, const std::string& rcpt, const std::string& data, const std::string& host, unsigned int port);
-
-            void send_tls(const std::string& mail, const std::string& rcpt, const std::string& data, const std::string& host,unsigned int port);
-            void send_tls_auth(const std::string& mail, const std::string& rcpt, const std::string& data, const std::string& host,unsigned int port, const std::string& user, const std::string& pass);
-            void send_ssl_auth(const std::string& mail, const std::string& rcpt, const std::string& data, const std::string& host,unsigned int port, const std::string& user, const std::string& pass);
-
-            /**
-             * Whether an EHLO reply offers a SASL mechanism.
-             *
-             * @param lines the reply, each line with its "250-" already off,
-             *              as eshake() returns it
-             * @param want  the mechanism, compared case-insensitively and whole
-             *
-             * Exposed because the scan it replaced was wrong in two ways that
-             * only a test can pin down -- it gave up at the first AUTH line,
-             * and it matched substrings -- and neither is reachable from
-             * outside without an SMTP server to answer.
-             */
-            bool has_auth_mechanism(const std::list<std::string>& lines, const std::string& want);
-        }
 
     }
 }

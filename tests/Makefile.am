@@ -95,15 +95,15 @@ TESTS = \
 	tensor_test \
 \
 	net_address_test \
-	net_email_test \
 	net_email_received_test \
-	net_email_multipart_test \
 	net_email_depth_test \
 	net_protocol_test \
 	net_imap_test \
 	net_imap_async_test \
 	net_imap_sasl_test \
 	net_imap_replies_test \
+	net_smtp_test \
+	net_compose_test \
 	net_http_test \
 	net_web_test \
 	net_cookies_test \
@@ -272,8 +272,6 @@ media_live_test_LDADD         = $(JMEDIA_LA) $(JUTIL_LA) $(JSYS_LA)
 net_address_test_SOURCES        = net_address_test.cc
 net_address_test_LDADD          = $(JNET_LA) $(JUTIL_LA)
 
-net_email_test_SOURCES          = net_email_test.cc
-net_email_test_LDADD            = $(JNET_LA)
 net_email_received_test_SOURCES = net_email_received_test.cc
 net_email_received_test_LDADD   = $(JNET_LA)
 net_mime_test_SOURCES           = net_mime_test.cc
@@ -365,6 +363,12 @@ net_imap_sasl_test_LDADD        = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LI
 net_imap_replies_test_SOURCES   = net_imap_replies_test.cc
 net_imap_replies_test_LDADD     = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
+net_smtp_test_SOURCES           = net_smtp_test.cc certificate.hh smtpserver.hh
+net_smtp_test_LDADD             = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+net_compose_test_SOURCES        = net_compose_test.cc
+net_compose_test_LDADD          = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
+
 net_protocol_test_SOURCES       = net_protocol_test.cc
 net_protocol_test_LDADD         = $(JNET_LA) $(JUTIL_LA)
 
@@ -372,8 +376,6 @@ net_protocol_test_LDADD         = $(JNET_LA) $(JUTIL_LA)
 net_same_address_test_SOURCES   = net_same_address_test.cc
 net_same_address_test_LDADD     = $(JNET_LA)
 
-net_email_multipart_test_SOURCES = net_email_multipart_test.cc
-net_email_multipart_test_LDADD   = $(JNET_LA)
 net_email_depth_test_SOURCES     = net_email_depth_test.cc
 net_email_depth_test_LDADD       = $(JNET_LA)
 

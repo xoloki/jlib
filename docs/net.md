@@ -6,7 +6,8 @@ A map. Every type named here is documented at its declaration, and where the two
 
 - `jlib/net/http.hh` — an HTTP client; `http_server.hh` has its own document
 - `jlib/net/Imap4.hh`, `imap_response.hh`, `rfc3501.hh` — IMAP
-- `jlib/net/Pop3.hh`, `net.hh` — POP3 and SMTP
+- `jlib/net/compose.hh`, `smtp.hh` — making a mail, and sending it
+- `jlib/net/Pop3.hh` — POP3
 - `jlib/net/address.hh`, `rfc5322.hh` — addresses
 - `jlib/net/oauth.hh` — OAuth2 and XOAUTH2
 - `jlib/net/Email.hh`, `jlib/util/Headers.hh` — one mail, and its headers
@@ -104,11 +105,19 @@ Gmail has wanted it since 2022 and Outlook.com has required it for personal acco
 
 **One caveat that is not a bug and cannot be fixed here**: neither Google nor Microsoft will issue a client id without the user registering an application first. This can be complete and still not work for somebody who has not done that.
 
-## SMTP, and a transform a grammar would not improve
+## Sending: `compose` and `smtp`
 
-`net.cc` sends mail. Dot-stuffing — RFC 5321 §4.5.2 — is a character scan rather than a production, correctly: it is a transport escape, not a sentence in a language.
+`compose()` makes a mail out of what somebody has written, and `smtp` hands it to a server. Both are from 2.0. What was here before had been written in 1999, nothing used it, and no test had ever sent a mail.
 
-It carries a scar. The old version did nothing for a line like `.signature` that is not a *lone* dot, which is the case the mechanism exists for: such a line ended the DATA command early and fed the rest of the message to the server as SMTP commands.
+**What a server says is read by a grammar, and what is refused is told apart from what nobody knows.** An answer may have several lines, and the old code took each for an answer of its own. `smtp::refused` has what the server said. `smtp::maybe_sent` is for when it goes away between the last byte of a mail and the answer to it: it may have the mail, and whoever is told that it was not sent sends it twice.
+
+**All of them or nobody.** If one of those that a mail is for is refused, it is sent to none, and the error says which.
+
+**A password goes only over TLS**, whatever a server offers. With `?tls=starttls` a server that does not offer to encrypt is an error, since that is also what somebody in the middle would have it say.
+
+**Dot-stuffing is a character scan and not a production** (RFC 5321 §4.5.2): it is a transport escape, not a sentence in a language. `on_the_wire()` does it, and makes every line end a CR LF, a CR that is alone as well. A server that thinks otherwise of one than the next server does can be made to see two mails in one.
+
+`compose()` writes only ASCII, in lines that any server takes. A name that is not ASCII is encoded as a whole, because in `Hans, Müller` a comma that is left bare ends one address and begins another. The Message-IDs of a mail that is answered are a stranger's, and what is not one is left out.
 
 ## One generation left
 

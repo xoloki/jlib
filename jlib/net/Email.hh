@@ -161,12 +161,6 @@ namespace jlib {
              */
             const std::string& data() const { return m_data; }
 
-            /**
-             * build the text of the email based on the data and attachments
-             * (and their data, and their...)
-             */
-            void build();
-
             iterator begin() { return m_attach.begin(); }
             const_iterator begin() const { return m_attach.begin(); }
             iterator end() { return m_attach.end(); }

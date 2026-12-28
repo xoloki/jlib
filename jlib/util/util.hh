@@ -132,16 +132,7 @@ namespace jlib {
          * @return s between d1 and d2, or unchanged if s doesn't contain d1 and d2
          */
         std::string slice(const std::string& s, const std::string& d1, const std::string& d2);
-                                
-        /**
-         * Tell if t is a substd::string of s
-         *
-         * @param s haystack
-         * @param t needle
-         * @return true if s contains t, ow false
-         */
-        bool icontains(const std::string& s, const std::string& t);
-                
+                                                
         /**
          * Tell if s equals t, case insensitive.
          *
