@@ -3,6 +3,6 @@
 # here and runs.
 ai_gguf_test       there is no model to read
 ai_tokenizer_test  the same, for the part that wants its vocabulary
-app_lend_test      commands are not confined here, so there is nothing to lend through
-app_undo_test      the same: no snapshots without it
+app_lend_test      juanaco confines commands only on macOS so far, so there is nothing to lend through (#520)
+app_undo_test      snapshots are made by clonefile, which only macOS has
 x_window_test      there is no display
