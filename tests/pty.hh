@@ -404,7 +404,16 @@ public:
             int status = 0;
             const pid_t r = ::waitpid(m_child, &status, WNOHANG);
 
-            if(r == m_child) { m_reaped = true; return status; }
+            if(r == m_child) {
+                m_reaped = true;
+
+                // What it said last may not have been read yet: on Linux it can
+                // say that and be gone between one look and the next. macOS has
+                // it wait until somebody has read all of it.
+                for(std::size_t had = m_seen.size(); pump(0.1) && m_seen.size() > had; had = m_seen.size()) {}
+
+                return status;
+            }
 
             const double left = deadline - now();
 
