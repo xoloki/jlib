@@ -47,6 +47,8 @@
 #include <iostream>
 #include <memory>
 #include <string>
+
+#include <unistd.h>
 #include <vector>
 
 namespace tests = jlib::tests;
@@ -160,6 +162,23 @@ int main(int argc, char** argv) {
         const int status = p.wait_for_exit(10.0);
 
         ok("  it exits on its own", status != -1, std::to_string(status));
+    }
+
+    // A program that says something and is gone before anybody looks. On Linux
+    // that was lost, now and then: for this to find it the program has to have
+    // ended before it is waited for, and so it has, every time.
+    {
+        int lost = 0;
+
+        for(int i = 0; i < 10; i++) {
+            tests::pty p({ "/bin/sh", "-c", "printf 'the last words'" }, 24, 80);
+
+            ::usleep(100000);
+
+            if(p.wait_for_exit(10.0) != 0 || p.seen().find("the last words") == std::string::npos) lost++;
+        }
+
+        ok("  what a program says last is read, also when it has ended by then", lost == 0, std::to_string(lost) + " of 10 lost");
     }
 
     // **What a pipe gives instead**, which is the justification for the whole

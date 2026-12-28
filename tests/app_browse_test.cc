@@ -845,7 +845,10 @@ static void other_ways_in_and_out(const httpserver::server& s) {
            j.until([](const tests::vt& v) { return v.shows("c 5") && v.shows("c 7") && !v.shows("c 30"); }), j.dump());
 
         j.keys("\x03");
-        ok("Ctrl-C leaves by the front door", j.ended() == 0 && j.terminal().seen().find("\x1b[?1049l") != std::string::npos);
+        const int status = j.ended();
+        const bool given_back = j.terminal().seen().find("\x1b[?1049l") != std::string::npos;
+        ok("Ctrl-C leaves by the front door", status == 0 && given_back,
+           "status " + std::to_string(status) + (given_back ? "" : ", and the terminal was not given back"));
     }
 
     const std::string file = "app_browse_test.html";
