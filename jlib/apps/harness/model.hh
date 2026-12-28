@@ -36,6 +36,7 @@
 #include <jlib/ai/openai.hh>
 
 #include <cstdlib>
+#include <chrono>
 #include <map>
 #include <string>
 #include <utility>
@@ -354,6 +355,12 @@ struct state {
     /** Seconds the request in flight has taken, for the status line. */
     long elapsed = 0;
 
+    /** What is being run for it, as the status line has it, or nothing (#624);
+     *  since when, and for how many seconds. */
+    std::string running;
+    std::chrono::steady_clock::time_point running_since;
+    long running_for = 0;
+
     /** Set when Escape has been pressed and the worker has not stopped yet. */
     bool cancelling = false;
 
@@ -577,6 +584,7 @@ enum class news {
     sealed,    ///< nothing more belongs to that entry
     counts,    ///< the numbers, for the status line and /stats
     ask,       ///< a question; the worker is now blocked on the answer
+    running,   ///< a command or the build is being run, or with no text has ended (#624)
     recalled,  ///< what was agreed to and read, for the next prompt (#519)
     layout,    ///< what lay_out() decided, for /files
     tally,     ///< rounds and attempts consumed, at the end of a request

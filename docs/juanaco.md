@@ -79,6 +79,7 @@ The status line's last word says what is true, not what is likely:
 | --- | --- |
 | `idle` | nothing in flight |
 | `waiting 12s` | sent, and nothing back yet |
+| `running make -j4 check 198s` | a command or the build (#624), and how long that has taken; `running a command` where the line has several |
 | `streaming 14s` | tokens arriving |
 | `asking 3s` | the worker is blocked on a write question — on you |
 | `cancelling 1s` | Escape was pressed and the work has not stopped yet |
@@ -342,6 +343,7 @@ loop = on
 | run a command that only reads | allowed, where a sandbox holds it to that; asked about each time where none does |
 | read a page from the web | asked about once for each site; with `auto`, allowed unless its address is long |
 | run one that writes | asked about; with `auto`, allowed where a sandbox holds it to the project |
+| run one [outside of the sandbox](#outside-of-the-sandbox) | asked about, with `auto` too |
 
 The files you name yourself, on the command line or with `/add`, are yours to send and are not asked about.
 
@@ -358,7 +360,7 @@ allow = edit docs/
 ask   = run make*install*
 ```
 
-A rule is `read`, `edit`, `run` or `fetch`, and then a pattern. A search is a read of each file it finds something in. A list of files (#544) leaves out what is denied and has what would be asked about: that there is a `.env` is not its secret.
+A rule is `read`, `edit`, `run`, `outside` or `fetch`, and then a pattern. A search is a read of each file it finds something in. A list of files (#544) leaves out what is denied and has what would be asked about: that there is a `.env` is not its secret.
 
 - **With no `/`, a pattern is a name, wherever it is**: `*.pem`. With one it is a path from the root: `docs/api.md`, and `./Makefile` is only the one at the top. Ending in `/` it is a directory and all that is in it.
 - **`*` and `?` stay within a name, and `**` goes through directories.** Nothing else is special, so `[id].tsx` is a file called that. For `run` the pattern is the whole command, and `*` is anything; see [below](#running-commands) for a line that is several.
@@ -501,6 +503,25 @@ network = all
 - **What is outside of the project is asked for by its path** (#568): `` ? read ~/src/models? for `ls ~/src/models` ``. Yes is for that command, and `a` is for the path, for all that come after in the session. One that writes says in its question what else it would read and write. A link is shown as what it goes to, one that may hold a secret says so, and juanaco's own config and sessions are not to be had.
 
 With no sandbox, which is Linux so far, every command is asked about, those that read as well. `commands = off` takes the tool away.
+
+### Outside of the sandbox
+
+**Some things cannot work in there** (#628): Docker, the GPU, a program that has a sandbox of its own, looking at other processes, installing, and most of the home directory. For one of those a model says in `outside` why, and you are asked:
+
+```
+? run OUTSIDE the sandbox: docker run --rm jlib-build make check? it was not tried inside; it says: Docker cannot be reached from it
+[y] yes   [a] yes, all session   [n] no   [Esc] stop asking
+```
+
+It then runs as if you had typed it, with your files, your keys and the network, but for what is [lent](#lending-a-token) to one program and no other.
+
+- **What is known comes before what the model says.** `inside it ended with 1: ... Operation not permitted` is what came of the same command in the sandbox. `it was not tried inside`, for something like `make`, is a reason to say no: a failure of any other kind is no better outside.
+- **It is asked about each time, in `auto` too**, unless a rule names it: `allow = outside docker run*`. As for `run`, one with a star in it is about one command and not several, and `a` is for that same command until `/new`. An `allow = run ...` is not about these, and a `deny = run ...` is. After a secret was read each one is asked about, whatever allows it.
+- **A rule for `make` is full trust**, and so is one for anything else that runs what is in the project: a model can write that. One for `docker run` can be, since it can give a container the whole disk. Name the one that you mean, `allow = outside docker run --rm jlib-build make check`, and not all of them.
+- **`/undo` is about the project**, and not about what else was changed.
+- **A model knows of it** from the tool's description, which has what never works inside and your rules, and from the note on a command that failed in the sandbox. What only your project knows goes in its `AGENTS.md`: "the GPU tests have to run outside". Tests that are skipped there fail nothing, so nothing says that they were, but for what they print.
+
+Where there is no sandbox, on Linux so far, all commands are outside, and such a rule lets one through there.
 
 ### Lending a token
 

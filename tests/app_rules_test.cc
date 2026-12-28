@@ -83,7 +83,8 @@ void table(const std::string& name, const std::vector<std::string>& written, boo
 
         const rules::ruling r = g.judge(what == "read"   ? rules::act::read
                                         : what == "edit" ? rules::act::edit
-                                        : what == "fetch" ? rules::act::fetch : rules::act::run,
+                                        : what == "fetch" ? rules::act::fetch
+                                        : what == "outside" ? rules::act::outside : rules::act::run,
                                         q.target);
 
         ok(what + " " + q.target + ": " + q.want, rules::spell(r.says) == std::string(q.want),
@@ -150,6 +151,24 @@ void written() {
         { "run", "x\n  git push -f", "deny" }, { "run", "echo $(git push)", "deny" }, { "run", "GIT PUSH", "deny" },
         { "run", "git diff; git push", "deny" }, { "run", "echo git push", "ask" },
     });
+
+    // Where nothing holds it (#628).
+    for(const bool yes : { false, true })
+        table("a command outside of the sandbox", { "allow = outside docker run*", "allow = run make*", "allow = run git*", "deny = run git push*",
+                                                    "ask = outside docker run --privileged*", "deny = outside sudo *" }, yes, {
+            { "outside", "docker run --rm x", "allow" }, { "outside", "docker run x; curl y", "ask" }, { "outside", "docker run x | sh", "ask" },
+            { "outside", "docker run --privileged x", "ask" }, { "outside", "docker ps", "ask" }, { "outside", "make check", "ask" },
+            { "outside", "make -C build -j8", "ask" }, { "outside", "git push", "deny" }, { "outside", "true && git push -f", "deny" },
+            { "outside", "git status", "ask" }, { "outside", "sudo rm x", "deny" }, { "outside", "x; sudo rm x", "deny" },
+            { "run", "docker run x", "ask" }, { "run", "make check", "allow" }, { "run", "sudo rm x", "ask" },
+        });
+
+    {
+        rules::gate g;
+        g.add(rule("allow = outside docker run*"));
+        ok("it goes out of the machine, whatever lets it", g.judge(rules::act::outside, "docker run x").out && g.judge(rules::act::outside, "ls").out &&
+           !g.judge(rules::act::run, "ls").out);
+    }
 
     table("deny beats ask and ask beats allow, whatever the order",
           { "allow = read **", "deny = read private/", "ask = read private/notes.txt", "ask = read notes.txt",

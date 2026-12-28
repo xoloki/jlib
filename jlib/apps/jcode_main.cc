@@ -356,7 +356,7 @@ int main(int argc, char** argv) {
     may.how.apart = false;
 
     may.ask = [](rules::act what, const std::string& target, const std::string& why, bool) {
-        return confirm(std::string("jcode: ") + rules::spell(what) + " " + target + "?" +
+        return confirm(std::string("jcode: ") + rules::in_question(what) + " " + target + "?" +
                        (why.empty() ? std::string() : " " + why))
                    ? jcode::consent::yes : jcode::consent::no;
     };

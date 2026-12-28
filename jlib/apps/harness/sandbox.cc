@@ -717,7 +717,8 @@ std::string explain(const manner& how) {
         return "[This ran in a sandbox in which it can only read the project and the system's programs, and "
                "write in $TMPDIR. It has no network, and files that may hold secrets are closed. If something "
                "was \"not permitted\", that is why. What has to write in the project is to be asked for with "
-               "\"writes\": true, and a path outside of it is to be named in \"also_reads\".]";
+               "\"writes\": true, and a path outside of it is to be named in \"also_reads\". What cannot work in "
+               "a sandbox at all is to be asked for with \"outside\".]";
 
     return std::string("[This ran in a sandbox: it can write only in the project and the temporary "
                        "directories, but not in .git (a git command that the user agrees to can, but for hooks, "
@@ -728,7 +729,8 @@ std::string explain(const manner& how) {
                                            : "can use the network") +
            ". If something was \"not permitted\" or a host was not found, that is why: no change to "
            "the code will help, so " +
-           (how.shares_scratch ? "name the paths that it needs in \"also_reads\" or \"also_writes\", or " : "") +
+           (how.shares_scratch ? "name the paths that it needs in \"also_reads\" or \"also_writes\", or, if it cannot "
+                                 "work in a sandbox at all, ask for it with \"outside\", or " : "") +
            "say what it needs.]";
 }
 

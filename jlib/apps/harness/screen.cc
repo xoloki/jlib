@@ -624,6 +624,7 @@ void ui::status(const state& s) {
         // knows it. Without it, `waiting` is still what is true.
         line += s.cancelling        ? "   cancelling "
               : !s.question.empty() ? "   asking "
+              : !s.running.empty()  ? "   running " + s.running + " "
               : s.streaming         ? "   streaming "
               : s.prefill_total     ? "   reading " +
                                           std::to_string(s.prefill_done) +
@@ -631,7 +632,8 @@ void ui::status(const state& s) {
                                           std::to_string(s.prefill_total) + " "
                                     : "   waiting ";
 
-        line += std::to_string(s.elapsed) + "s";
+        // Of a command its own, since that is what one wonders about.
+        line += std::to_string(s.question.empty() && !s.cancelling && !s.running.empty() ? s.running_for : s.elapsed) + "s";
     }
 
     // What a monitor has said that no model has been told (#591).

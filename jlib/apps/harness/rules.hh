@@ -40,6 +40,7 @@
  */
 
 #include <atomic>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -49,8 +50,9 @@ namespace jlib {
 namespace apps {
 namespace rules {
 
-/** What is to be done. A search is a read of every file it shows. */
-enum class act { read, edit, run, fetch };
+/** What is to be done. A search is a read of every file it shows, and `outside`
+ *  is to run a command where nothing holds it, which a `run` is not. */
+enum class act { read, edit, run, fetch, outside };
 
 enum class answer { allow, ask, deny };
 
@@ -71,6 +73,10 @@ extern const char* const BY_LEAVE;
 
 const char* spell(leave l);
 const char* spell(act a);
+
+/** The same at the start of a question, where nobody is to read over it. */
+const char* in_question(act a);
+
 const char* spell(answer a);
 
 /** One rule, as `deny = read secrets/` has it. */
@@ -84,7 +90,7 @@ struct rule {
 };
 
 /**
- * Read a rule: `read`, `edit`, `run` or `fetch`, and then a pattern.
+ * Read a rule: `read`, `edit`, `run`, `outside` or `fetch`, and then a pattern.
  *
  * ## Patterns for files
  *
@@ -104,6 +110,10 @@ struct rule {
  * widely here too, and `deny = run git push*` is about each part of a line. A
  * shell has more ways to say a thing than a pattern can know, so it is there to
  * be asked or not, and the sandbox is the limit (#520).
+ *
+ * For `outside` it is the same, about a command that is to run where there is no
+ * such limit. A `run` that lets through is not about those, and one that holds
+ * back is.
  *
  * ## Patterns for pages
  *
@@ -137,6 +147,10 @@ struct memory {
 
     /** The files read that may hold a secret. */
     std::vector<std::string> secrets;
+
+    /** The commands that were run in the sandbox, and in words what came of each:
+     *  for somebody who is asked whether one may run outside of it. */
+    std::map<std::string, std::string> tried;
 
     /** Whether a build has been agreed to since the last of those was read,
      *  and since a model last changed anything. */
@@ -252,6 +266,9 @@ public:
      */
     std::vector<closure> closed(act what, const std::string& root, const memory& known,
                                 bool ours = true) const;
+
+    /** The patterns of the user's own that let `what` through. */
+    std::vector<std::string> allowed(act what) const;
 
     /** The rules in force, a line for each, in the order they count. */
     std::vector<std::string> describe() const;
