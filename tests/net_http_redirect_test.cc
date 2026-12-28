@@ -206,6 +206,25 @@ static void where_an_insecure_request_is_sent(bool async) {
     }
 
     {
+        // A path, whatever is after its first slash. As a reference this is a
+        // host, and whoever followed a link to it here was sent there.
+        for(const char* const t : { "//evil.example/x", "///evil.example/x", "////evil.example/x" }) {
+            const std::string r = get(insecure, t);
+
+            ok("  a path that begins like a host goes to nobody else",
+               field_of(r, "Location") == "https://a.example/evil.example/x",
+               field_of(r, "Location"));
+        }
+
+        // This one is a host, and is what a client of a proxy sends.
+        const std::string r = get(insecure, "http://other.example/page?a=//b");
+
+        ok("  the absolute form goes to the name in it, once",
+           field_of(r, "Location") == "https://other.example/page?a=//b",
+           field_of(r, "Location"));
+    }
+
+    {
         // **#388.** HTTP/1.0 with no Host has no authority to build a Location
         // from. Not guessing a hostname was right and still is -- a Location
         // naming the wrong host is worse than none. Serving it anyway was the

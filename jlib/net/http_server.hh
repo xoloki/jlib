@@ -1137,6 +1137,12 @@ public:
     static bool authority_of(const util::http::Request& q, std::string& into,
                              std::string& why);
 
+    /**
+     * A target as something to put in a Location: a path with one slash at its
+     * front, and its query. "//name" in there would be another host.
+     */
+    static std::string origin_form(const std::string& target);
+
     /** The target as a path, or why it is not one.  See authority_of(). */
     static bool path_of(const std::string& target, std::string& path,
                         std::string& why);
