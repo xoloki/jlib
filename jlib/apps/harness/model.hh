@@ -414,6 +414,14 @@ struct state {
      *  -1 for the last undo itself. */
     int undoing = 0;
 
+    /**
+     * Whether what somebody types is done with no sandbox and no questions
+     * (#635). **Not a setting**, and not kept with a session: it is said each
+     * time, on the command line, or it is not so. And it is about what somebody
+     * typed: a prompt that a monitor woke is held as if this were off.
+     */
+    bool bypass = false;
+
     /** A prompt that was saved has had something added to it. */
     bool amended = false;
     bool unattended = false;

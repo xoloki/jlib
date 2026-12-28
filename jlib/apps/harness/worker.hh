@@ -152,6 +152,7 @@ struct job {
     fetch::when fetch = fetch::when::on;    ///< whether it may read pages (#518)
     std::vector<lend::loan> loans;          ///< what programs are lent (#580)
     bool commands = true;   ///< whether the model may run commands (#543)
+    bool bypass = false;    ///< no sandbox and no questions (#635); see state::bypass
     std::shared_ptr<undo::history> undo;   ///< to take a snapshot in (#577)
     bool resumed = false;   ///< whether the session was opened again (#573)
 

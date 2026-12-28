@@ -100,6 +100,7 @@ const char* HELP[] = {
     "Up and Down bring back what was sent, to send again or change first.",
     "Tab finishes a command, a model's name or a file's, and then lists what it can be.",
     "Shift-Tab goes from asking, to edits unasked, to auto: commands and builds too, in the sandbox.",
+    "With no sandbox and no questions at all it has to be started: --bypass.",
     "Ctrl-B and Ctrl-F, Page Up and Page Down, or the wheel read back; End returns.",
     "To select text, hold fn while dragging (or Shift, or Option: it is the terminal's).",
     "Each prompt carries the ones before it; Escape stops a reply and keeps them.",
@@ -802,7 +803,12 @@ bool command(const std::string& line, state& s, transcript& t,
     }
 
     if(c == "rules") {
-        t.add(kind::note, "what the model may do; what is higher counts first:");
+        if(s.bypass) {
+            t.add(kind::note, "BYPASS: what you type is done with no sandbox and nothing is asked about; only what says "
+                              "deny here holds");
+            t.add(kind::note, "all of it is for what a monitor wakes, which is held as it is without --bypass:");
+        }
+        else t.add(kind::note, "what the model may do; what is higher counts first:");
 
         for(const std::string& l : gate_of(o).describe()) t.add(kind::note, "  " + l);
 

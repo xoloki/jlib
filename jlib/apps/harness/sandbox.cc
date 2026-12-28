@@ -603,12 +603,13 @@ profile profile_for(const std::string& root, const manner& how, const std::strin
     // What the rules keep from a model, by what is in it and not by whether it
     // is there. Not to be renamed either, or it could be read by the new name.
     for(const rules::closure& c : how.unread)
-        line(std::string(c.open ? "(allow" : "(deny") + " file-read-data" + (how.reads_only ? "" : " file-write*") +
+        if(c.stays) { if(!how.reads_only) line("(deny file-write-unlink (regex " + name(c.regex) + "))"); }
+        else line(std::string(c.open ? "(allow" : "(deny") + " file-read-data" + (how.reads_only ? "" : " file-write*") +
              " (regex " + name(c.regex) + "))");
 
     if(!how.reads_only)
         for(const rules::closure& c : how.unwritten)
-            line(std::string(c.open ? "(allow" : "(deny") + " file-write* (regex " + name(c.regex) + "))");
+            line(std::string(c.open ? "(allow" : "(deny") + (c.stays ? " file-write-unlink" : " file-write*") + " (regex " + name(c.regex) + "))");
 
     for(const std::string& dir : rules::own_directories())
         line("(deny file-read* file-write* (subpath " + name(dir) + "))");
@@ -691,15 +692,49 @@ const std::string& missing() {
     return why;
 }
 
+namespace {
+
+/** Whether it is not confined, and some files are closed to it even so. */
+bool only_closes(const manner& how) {
+    return !how.box.on && !how.reads_only && how.closed_all_the_same && missing().empty() &&
+           !(how.unread.empty() && how.unwritten.empty());
+}
+
+/** What that takes: everything, but for those. */
+profile profile_closing(const manner& how) {
+    profile p;
+
+    p.text = "(version 1)\n(allow default)\n";
+
+    const auto close = [&p](const char* what, const std::vector<rules::closure>& all) {
+        for(const rules::closure& c : all) {
+            const std::string n = "P" + std::to_string(p.parameters.size());
+
+            p.parameters.push_back(n + "=" + c.regex);
+            p.text += std::string(c.open ? "(allow " : "(deny ") + (c.stays ? "file-write-unlink" : what) + " (regex (param \"" + n + "\")))\n";
+        }
+    };
+
+    // Not to be renamed either, or it could be read by the new name.
+    close("file-read-data file-write*", how.unread);
+    close("file-write*", how.unwritten);
+
+    return p;
+}
+
+}
+
 outcome run(const std::vector<std::string>& argv, const std::string& root, const manner& how) {
     if(argv.empty()) throw std::runtime_error("nothing to run");
 
     // One that nobody was asked about is not to run where nothing holds it.
-    if(!how.box.on && !how.reads_only) return run_as(argv, false, how);
+    const bool confined = how.box.on || how.reads_only;
+
+    if(!confined && !only_closes(how)) return run_as(argv, false, how);
 
     if(!missing().empty()) throw std::runtime_error("no sandbox: " + missing());
 
-    const profile p = profile_for(real(root), how, how.reads_only ? scratch() : "");
+    const profile p = confined ? profile_for(real(root), how, how.reads_only ? scratch() : "") : profile_closing(how);
 
     std::vector<std::string> words{ CONFINER, "-p", p.text };
 
@@ -707,11 +742,17 @@ outcome run(const std::vector<std::string>& argv, const std::string& root, const
 
     words.insert(words.end(), argv.begin(), argv.end());
 
-    return run_as(words, true, how);
+    return run_as(words, confined, how);
 }
 
 std::string explain(const manner& how) {
     const settings& s = how.box;
+
+    if(!s.on && !how.reads_only)
+        return only_closes(how) ? "[The user's rules close some files of the project to this. If something was \"not "
+                                  "permitted\", that is why, and it is not to be gone round. For that it runs where "
+                                  "sudo and ps cannot, nor a program that makes a sandbox of its own.]"
+                                : "";
 
     if(how.reads_only)
         return "[This ran in a sandbox in which it can only read the project and the system's programs, and "

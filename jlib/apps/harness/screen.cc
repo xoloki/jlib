@@ -645,20 +645,34 @@ void ui::status(const state& s) {
     // then with what.
     // That it does not ask is there for as long as anything is.
     const rules::leave leave = *s.leave;
-    const std::string unasked = leave == rules::leave::ask ? "" : std::string("  ") + rules::spell(leave);
-    const std::string how = "  " + s.mode_name() + (s.build ? "  build" : "") + "  " + rules::spell(leave);
 
-    const std::string choices[][2] = {
-        { counts + bounds + line, s.model_name() + how },
-        { counts + line, s.model_name() + how },
-        { counts + line, s.model_name() + unasked },
-        { counts + line, unasked }
+    // With nothing asked about (#635) that is about the prompts that a monitor
+    // wakes, where there is one.
+    const std::string asks = !s.bypass ? std::string("  ") + rules::spell(leave)
+                           : s.monitors && !s.monitors->empty() ? std::string("  monitors ") + rules::spell(leave) : "";
+    const std::string unasked = leave == rules::leave::ask ? "" : asks;
+    const std::string how = "  " + s.mode_name() + (s.build ? "  build" : "") + asks;
+
+    // **In front of all else and never left out**: the rest is cut where there
+    // is no room, and this is what it is not to be mistaken about.
+    const std::string loud = s.bypass ? " BYPASS: no sandbox, nothing is asked " : "";
+    const std::string terse = s.bypass ? " BYPASS " : "";
+
+    const std::string choices[][3] = {
+        { counts + bounds + line, s.model_name() + how, loud },
+        { counts + line, s.model_name() + how, loud },
+        { counts + bounds + line, s.model_name() + how, terse },
+        { counts + line, s.model_name() + how, terse },
+        { counts + line, s.model_name() + unasked, terse },
+        { counts + line, unasked, terse }
     };
+
+    std::string warning = terse;
 
     const std::size_t width = std::size_t(m_cols > 1 ? m_cols - 1 : 1);
 
-    for(const std::string (&c)[2] : choices) {
-        const std::size_t left = chars_in(c[0], c[0].size());
+    for(const std::string (&c)[3] : choices) {
+        const std::size_t left = c[2].size() + chars_in(c[0], c[0].size());
         const std::size_t right = chars_in(c[1], c[1].size());
 
         line = c[0];
@@ -666,15 +680,23 @@ void ui::status(const state& s) {
         if(left + 3 + right > width) continue;
 
         line += std::string(width - left - right, ' ') + c[1];
+        warning = c[2];
 
         break;
     }
 
-    line = head(line, width);
+    warning = warning.substr(0, width);
+    line = head(line, width - warning.size());
+
+    if(!warning.empty()) {
+        attrset(A_BOLD | A_REVERSE | (m_colour ? COLOR_PAIR(you_tone) : 0));
+        mvaddstr(m_rows - 1, 0, warning.c_str());
+        attrset(A_NORMAL);
+    }
 
     if(m_colour) attron(COLOR_PAIR(note_tone));
 
-    mvaddstr(m_rows - 1, 0, line.c_str());
+    mvaddstr(m_rows - 1, int(warning.size()), line.c_str());
 
     if(m_colour) attroff(COLOR_PAIR(note_tone));
 }

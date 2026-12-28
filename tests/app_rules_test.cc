@@ -447,7 +447,7 @@ void closing() {
                 bool open = true;
 
                 for(const rules::closure& c : closed)
-                    if(std::regex_match(root + "/" + p, std::regex(c.regex))) open = c.open;
+                    if(!c.stays && std::regex_match(root + "/" + p, std::regex(c.regex))) open = c.open;
 
                 const bool want = g.judge(what, p, root + "/" + p).says == rules::answer::allow;
 
@@ -466,7 +466,7 @@ void closing() {
 
     const auto is = [&](const std::vector<rules::closure>& closed, const std::string& path) {
         bool open = true;
-        for(const rules::closure& c : closed) if(std::regex_match(path, std::regex(c.regex))) open = c.open;
+        for(const rules::closure& c : closed) if(!c.stays && std::regex_match(path, std::regex(c.regex))) open = c.open;
         return open;
     };
 
@@ -486,6 +486,33 @@ void closing() {
 
     ok("only the user's, where ours are left out", is(g.closed(rules::act::read, "/r", rules::memory(), false), "/r/x.pem") &&
        !is(g.closed(rules::act::read, "/r", rules::memory(), false), "/r/secrets/a"));
+    // What is above it stays where it is (#636).
+    const auto kept = [&](const std::vector<rules::closure>& closed, const std::string& path) {
+        for(const rules::closure& c : closed) if(c.stays && std::regex_match(path, std::regex(c.regex))) return true;
+        return false;
+    };
+
+    {
+        rules::gate h;
+        for(const char* const l : { "deny = read a/b.c/secrets/", "ask = read d/*/e/x", "deny = edit f/", "allow = read g/h" }) h.add(rule(l));
+
+        const std::vector<rules::closure> all = h.closed(rules::act::read, "/r", rules::memory());
+        ok("what a closed one is in stays", kept(all, "/r/a") && kept(all, "/r/A/B.c") && kept(all, "/r/d"));
+        ok("  and nothing else does", !kept(all, "/r/a/b.c/secrets") && !kept(all, "/r/a/bxc") && !kept(all, "/r/a/x") && !kept(all, "/r/x/a") &&
+           !kept(all, "/r/d/y") && !kept(all, "/r/g") && !kept(all, "/r") && !kept(all, "/r/"));
+        ok("  nor is it closed", is(all, "/r/a/x") && is(all, "/r/a"));
+
+        const std::vector<rules::closure> odd = rules::keep_above("/r", "a*b/c?/.env");
+        ok("  by its name, whatever is in that", kept(odd, "/r/a*b") && kept(odd, "/r/a*b/c?") && !kept(odd, "/r/axb") && !kept(odd, "/r/a*b/cx"));
+
+        // What holds for one that nothing else holds (#635).
+        const std::vector<rules::closure> denied = h.denied(rules::act::read, "/r");
+        ok("what is denied, and only that", !is(denied, "/r/a/b.c/secrets/k") && is(denied, "/r/d/y/e/x") && is(denied, "/r/.env") && is(denied, "/r/f/x") &&
+           kept(denied, "/r/a/b.c") && !kept(denied, "/r/d"));
+        ok("  to each end by itself", !is(h.denied(rules::act::edit, "/r"), "/r/f/x") && is(h.denied(rules::act::edit, "/r"), "/r/a/b.c/secrets/k"));
+        ok("  and none where nothing is", rules::gate().denied(rules::act::read, "/r").empty());
+    }
+
     ok("one path, and what is in it", !is({ rules::close_path("/r/a.b") }, "/r/a.b/c") &&
        !is({ rules::close_path("/r/a.b") }, "/r/a.b") && is({ rules::close_path("/r/a.b") }, "/r/aab"));
 }

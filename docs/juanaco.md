@@ -315,7 +315,7 @@ loop = on
 
 **A section is a project directory**, `[~/src/jlib]`, and applies when `--root` is that directory or under it. Several can apply, and they are applied from the least specific to the most, so the most specific wins whatever order the file has them in. They exist because the setting most worth not typing, the build command, means nothing outside its project. Both sides are compared as the filesystem names them, after `realpath`, so a symlink in either path does not change the answer, and `/a/bc` is not under `/a/b`. A section for a directory that does not exist matches nothing: a project that moved should not stop juanaco starting anywhere else.
 
-**What is not a setting:** `--root`, because it picks the sections, `--resume` and `--sessions`, and `--task` and the file names, because they are what this one session is about.
+**What is not a setting:** `--root`, because it picks the sections, `--resume` and `--sessions`, and `--task` and the file names, because they are what this one session is about. And [`--bypass`](#no-sandbox-and-no-questions), which is refused in the file: it is not to be on for having been left on.
 
 **Wrong is said before curses starts**, for the reason a usage error is: once curses has the screen, a message is painted over and lost when it gives the screen back. A name that is not a setting, a value that does not parse, no rounds or no attempts (#511), a section that does not close, and a line that is not `name = value` are each refused with the file and line, and juanaco exits 1. A misspelt setting silently ignored is the usual way a config file fails, and here it cannot. A missing file is not an error, because most people never write one; a file that is there and cannot be read is.
 
@@ -472,7 +472,7 @@ network = all
 - **`network = all` leaves a little more open than the network.** No name can be looked up on macOS without speaking to `launchd`, so such a build can do that, and could turn off an agent of yours. It can still not start one. Apple's `curl` knows fewer certificates in there than outside.
 - **git has none of your settings**, because it stops altogether when it may not read `~/.gitconfig`. `sandbox-read = ~/.gitconfig` gives them back.
 - **It is macOS that says no**, and to a program that is "Operation not permitted". So when a build fails, the first line that the model gets says where it ran and what it cannot do there, or it would set about mending code that is not broken.
-- **What the rules keep from the model is kept from a build too**: your own `deny` and `ask`, for reading and for editing, and `AGENTS.md`. Of what usually holds a secret, what git ignores is closed, `.env` say, and what it does not is open, since a project's tests may well need a `.pem`; so is what a build has made in a directory that is ignored. `allow = read .env` opens it to both. In a directory that is no git repository all of it is closed by name.
+- **What the rules keep from the model is kept from a build too**: your own `deny` and `ask`, for reading and for editing, and `AGENTS.md`. Of what usually holds a secret, what git ignores is closed, `.env` say, and what it does not is open, since a project's tests may well need a `.pem`; so is what a build has made in a directory that is ignored. A directory that has something closed in it can be written in and not renamed (#636), or what is closed would have a name that is not. `allow = read .env` opens it to both. In a directory that is no git repository all of it is closed by name.
 - **A build inside of one cannot make another.** macOS does not allow it, so what has a sandbox of its own fails in there. jlib's tests of `sys::box` and of Metal say so and are skipped.
 
 **Where there is no sandbox, a build is asked about every time**, whatever allows it, and `a` is not an answer. That is Linux, so far, and juanaco run in a sandbox itself. `sandbox = off` is how you say that you accept it; then it is not asked about, and the opening notes say so each time.
@@ -520,8 +520,22 @@ It then runs as if you had typed it, with your files, your keys and the network,
 - **A rule for `make` is full trust**, and so is one for anything else that runs what is in the project: a model can write that. One for `docker run` can be, since it can give a container the whole disk. Name the one that you mean, `allow = outside docker run --rm jlib-build make check`, and not all of them.
 - **`/undo` is about the project**, and not about what else was changed.
 - **A model knows of it** from the tool's description, which has what never works inside and your rules, and from the note on a command that failed in the sandbox. What only your project knows goes in its `AGENTS.md`: "the GPU tests have to run outside". Tests that are skipped there fail nothing, so nothing says that they were, but for what they print.
+- **Your `deny` for files holds there too**, `deny = read private/`, and nothing else does; see [below](#no-sandbox-and-no-questions) for what that costs.
 
-Where there is no sandbox, on Linux so far, all commands are outside, and such a rule lets one through there.
+Where there is no sandbox, on Linux so far, all commands are outside, and such a rule lets one through there, or with `deny` does not.
+
+### No sandbox and no questions
+
+**`juanaco --bypass` is for where the machine itself is the wall** (#635): a virtual machine, or a user account of its own. A command runs as if you had typed it, and nothing is asked about, not the reading of `.env` nor an edit of `AGENTS.md`.
+
+**Do not use it in the account that has your keys.** What a model reads can have instructions in it that are not yours: a page, an issue, a review that somebody filed. With a sandbox, or with a question, such a thing has something to get past. Here it has what you have, your keys, your logins and the network, and nobody sees it before it is done. A model that is merely wrong can do as much. **`/undo` is about the project**, and brings back nothing that was changed elsewhere or was sent.
+
+- **It is a flag and nothing else.** Shift-Tab does not get to it, no command turns it on, it is refused in the config, and `--resume` does not bring it back.
+- **The bottom line begins with `BYPASS`** for as long as it is on, whatever there is no room for.
+- **What a monitor wakes is not in it.** Nobody typed that prompt, so it is held and asked about [as it would be without](#what-is-watched), and `monitors ask` on the right of the bottom line, or `edits` or `auto`, is what Shift-Tab changes. But what came of it is in the conversation that your next prompt goes on with.
+- **A `deny` holds**, for each kind of rule, and so does what is always denied to an edit or a read: `.git`, and juanaco's own. An `ask` does not, of yours or of ours.
+
+**A `deny` for files is kept from commands as well**, by a sandbox that closes those and nothing else. What that costs is that macOS then lets a command run neither `sudo` nor `ps`, nor anything that makes a sandbox of its own. With no such rule there is none, and no cost. It holds the command and what that starts, and not a program that was running already and does something for it, as Docker does. Where there is no sandbox to be had, on Linux so far, a command is not kept from them, and the opening notes say so.
 
 ### Lending a token
 

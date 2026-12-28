@@ -169,6 +169,13 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     may.gate = j.gate;
     may.how.box = j.box;
     may.commands = j.commands;
+
+    // **For this prompt**, the one after it being perhaps nobody's (#635).
+    if(j.bypass) {
+        may.bypass = true;
+        may.how.box.on = false;
+    }
+
     may.loans = j.loans;
 
     // Which nothing else is to have, the build with it.

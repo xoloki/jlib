@@ -154,6 +154,14 @@ struct manner {
     std::vector<rules::closure> unread, unwritten;
 
     /**
+     * That is closed to one that is not confined too, and nothing else is
+     * (#635). **Where there is a sandbox to do it with**, and then it can make
+     * none of its own, nor run what is run as somebody else, `sudo` and `ps`;
+     * and not to what another program does for it.
+     */
+    bool closed_all_the_same = false;
+
+    /**
      * It may write in `.git`, being a git command that somebody agreed to. **But
      * for what git takes a program from, and would run outside of this**: hooks,
      * the config, what says where those are, and a rebase that is half done,
@@ -188,7 +196,8 @@ struct manner {
  */
 outcome run(const std::vector<std::string>& argv, const std::string& root, const manner& how);
 
-/** What one that failed in there could and could not do, for a model. */
+/** What one that failed in there could and could not do, for a model; empty for
+ *  one that nothing was closed to. */
 std::string explain(const manner& how);
 
 /** The same for a person, a line for each. */

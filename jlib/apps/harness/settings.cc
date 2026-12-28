@@ -339,6 +339,9 @@ std::string apply(const setting& v, options& o, state& s) {
 
         return onoff(o.unattended);
     }
+    // Nor this, about any: it is not to be on for having been left on.
+    if(n == "bypass") return "bypass is not a setting: it is said each time, as --bypass";
+
     if(n == "stream") return onoff(o.stream);
     if(n == "color") return onoff(o.color);
     if(n == "mouse") return onoff(o.mouse);

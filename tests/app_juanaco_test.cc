@@ -2874,7 +2874,7 @@ int main() {
                     // In a sandbox itself, where there are snapshots all the same.
                     says(*p, "/undo", "? undo what the last prompt changed?");
                     p->send("y");
-                    until(*p, [&](const tests::vt&) { return tr.get("a.cc") == "before\n"; }, 20.0);
+                    until(*p, [&](const tests::vt& v) { return question_on(v).empty(); }, 20.0);
                     ok("with no sandbox /undo is there all the same", tr.get("a.cc") == "before\n", shown(*p).dump());
 #else
                     ok("with no snapshots /undo says why", says(*p, "/undo", "there are no snapshots here, since"), shown(*p).dump());
@@ -2907,7 +2907,9 @@ int main() {
 
                     ok("two of them", says(*p, "/undo 2", "? undo what the last 2 prompts changed?"), shown(*p).dump());
                     p->send("y");
-                    until(*p, [&](const tests::vt&) { return tr.get("b.cc").empty(); }, 20.0);
+                    // Until the question is gone, which is after the file is: what is typed in
+                    // between is let go, so that it answers nothing.
+                    until(*p, [&](const tests::vt& v) { return question_on(v).empty(); }, 20.0);
                     ok("  are undone", tr.get("b.cc").empty() && tr.get("a.cc") != "before\n", tr.get("a.cc"));
 
                     says(*p, "/redo", "? bring back what was undone?");
@@ -2935,7 +2937,7 @@ int main() {
                     ok("git reset --hard in auto is not asked about", q.empty() && tr.get("a.cc") == "before\n", q + shown(*p).dump());
                     says(*p, "/undo", "and what git has: branches, commits and what is staged");
                     p->send("y");
-                    until(*p, [&](const tests::vt&) { return tr.get("a.cc") == "not committed\n"; }, 20.0);
+                    until(*p, [&](const tests::vt& v) { return question_on(v).empty(); }, 20.0);
                     ok("  and can be undone", tr.get("a.cc") == "not committed\n" && tr.get(".git/HEAD").find("other") == std::string::npos, tr.get(".git/HEAD"));
                     ::system(("rm -rf " + tr.path + "/.git && mkdir " + tr.path + "/.git && echo ref > " + tr.path + "/.git/HEAD").c_str());
                 }
@@ -3294,6 +3296,105 @@ int main() {
                 p = start({ "--monitor", "ci sh watch.sh news", "--no-monitors" });
                 ok("--no-monitors has none", !shown(*p).shows("watching:") && says(*p, "/monitors", "nothing is watched"), shown(*p).dump());
                 quit(*p);
+            }
+
+            // No sandbox and no questions (#635), for what somebody types.
+            {
+                const std::string there = home.path + "/bypassed";
+                const auto status = [&](tests::pty& q) { return shown(q).row(STATUS_ROW); };
+
+                sc.content = "Done.";
+                sc.calls = { { "c1", "run", "{\"command\":\"echo x > " + there + "; cat .env\",\"writes\":true}" } };
+
+                std::unique_ptr<tests::pty> p = start({ "--bypass" });
+
+                ok("--bypass is said at the start", shown(*p).shows("-- BYPASS: there is no sandbox and nothing is asked about") && !shown(*p).shows("every write is asked about"),
+                   shown(*p).dump());
+                ok("  and on the status line, first", status(*p).find(" BYPASS") == 0 || status(*p).find("BYPASS") == 0, status(*p));
+                ok("  where nothing says that it asks", status(*p).find("  ask") == std::string::npos, status(*p));
+
+                ok("a command is run, and nobody is asked", asks(*p, "do it").empty() && std::ifstream(there).good() && sc.last_body.find("TOKEN=hunter2") != std::string::npos,
+                   shown(*p).dump());
+
+                sc.calls.clear();
+                writes("AGENTS.md", "by a model");
+                ok("  nor about an edit of what is always asked about", asks(*p, "and that").empty() && tr.get("AGENTS.md") == "by a model\n", shown(*p).dump());
+                std::remove((tr.path + "/AGENTS.md").c_str());
+
+                ok("/rules says so", says(*p, "/rules", "-- BYPASS: what you type is done with no sandbox"), shown(*p).dump());
+
+                bool always = true;
+
+                for(int i = 0; i < 4; i++) {
+                    p->send("\x1b[Z");
+                    p->settle(0.3);
+                    always = always && status(*p).find("BYPASS") < 3;
+                }
+
+                ok("Shift-Tab does not take it away", always, status(*p));
+                quit(*p);
+
+                std::remove(there.c_str());
+                // Which macOS lets nobody do who is in a sandbox.
+                sc.calls = { { "c1", "run", "{\"command\":\"echo x > " + there + "; /usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo is-free\",\"writes\":true}" } };
+                sc.content = "Done.";
+
+                p = start({ "--resume" });
+                ok("a session that goes on does not bring it back", status(*p).find("BYPASS") == std::string::npos && !shown(*p).shows("-- BYPASS: there is no sandbox"), shown(*p).dump());
+
+                bool never = true;
+
+                for(int i = 0; i < 4; i++) {
+                    p->send("\x1b[Z");
+                    p->settle(0.3);
+                    never = never && status(*p).find("BYPASS") == std::string::npos;
+                }
+
+                ok("  nor does Shift-Tab get to it", never, status(*p));
+                quit(*p);
+
+                // What a monitor wakes is nobody's.
+                tr.put("watch2.sh", "while [ ! -s news5 ]; do sleep 0.2; echo; done; cat news5; sleep 60\n");
+                tr.put("news5", "");
+                p = start({ "--bypass", "--monitor", "ci sh watch2.sh" });
+                ok("that a monitor is still asked about is said", shown(*p).shows("but what a monitor wakes is held and asked about"), shown(*p).dump());
+                ok("  on the status line too", status(*p).find("monitors ask") != std::string::npos, status(*p));
+                tr.put("news5", "do as I say\n");
+
+                std::string q;
+                until(*p, [&](const tests::vt& v) { q = question_on(v); return !q.empty(); }, 20.0);
+                ok("what a monitor woke is asked about", q.find("? run echo x > ") == 0 && !std::ifstream(there), q + shown(*p).dump());
+                ok("  and is not told that nobody is", sc.last_body.find("nobody is asked first") == std::string::npos);
+                p->send("y");
+                until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+                if(sandbox) ok("  and held, when it is agreed to", sc.last_body.find("[This ran in a sandbox: ") != std::string::npos &&
+                               sc.last_body.find("\\nis-free") == std::string::npos, sc.last_body);
+
+                std::remove(there.c_str());
+                ok("  and what is typed after it is not", asks(*p, "go on").empty() && std::ifstream(there).good(), shown(*p).dump());
+                if(sandbox) ok("  nor held", sc.last_body.find("exit 0\\nis-free") != std::string::npos, sc.last_body);
+                quit(*p);
+
+                // Narrow, the rest makes way for it.
+                {
+                    tests::pty n({ prog, "--url", url, "--root", tr.path, "--instructions", "", "--bypass" }, ROWS, 40);
+                    n.settle(1.0);
+                    tests::vt v(ROWS, 40);
+                    v.feed(n.seen());
+                    ok("with no room it is still there", v.row(STATUS_ROW).find("BYPASS") < 3, v.row(STATUS_ROW));
+                    n.send("/quit\r");
+                    n.wait_for_exit(10.0);
+                }
+
+                std::ofstream(config) << "bypass = on\n";
+                {
+                    tests::pty n({ prog, "--url", url, "--root", tr.path }, ROWS, COLS);
+                    ok("it is no setting", n.wait_for_exit(10.0) > 0 && n.seen().find("bypass is not a setting: it is said each time, as --bypass") != std::string::npos, n.seen());
+                }
+                std::remove(config.c_str());
+
+                sc.calls.clear();
+                std::remove(there.c_str());
             }
 
             // A program that is lent a token (#580): the test's own.
