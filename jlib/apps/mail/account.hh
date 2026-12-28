@@ -47,6 +47,24 @@ namespace mail {
  */
 util::URL server_of(const std::string& account);
 
+/** Where the mail of somebody is sent from. */
+struct outgoing {
+    util::URL where;            ///< for net::smtp
+    std::string user;           ///< with the same password as for reading
+    std::string address;        ///< that it is from
+    bool keeps_a_copy = false;  ///< whether the server puts one with what was sent, by itself
+};
+
+/**
+ * That of an account, as server_of() has where it is read. For a URL it says
+ * so itself, since nobody can know:
+ *
+ *     imaps://joe@mail.example.com/?send=mail.example.com&from=joe@example.com
+ *
+ * With `:587` after the server it is STARTTLS there, and else TLS.
+ */
+outgoing outgoing_of(const std::string& account);
+
 /** One that a list of them has. */
 struct entry {
     unsigned long uid = 0;
@@ -116,13 +134,19 @@ public:
     /** Mark one as read, or as not. */
     void mark_seen(unsigned long uid, bool seen);
 
-    enum class use { trash, archive };
+    enum class use { trash, archive, sent };
 
     /**
      * The folder that the account has for something: which one the server says
      * it is, whatever it is called.
      */
     std::string place_for(use what);
+
+    /** Mark one as answered. */
+    void mark_answered(unsigned long uid);
+
+    /** Put a mail that was sent with the others that were, as one that is read. */
+    void keep(const std::string& folder, const std::string& mail);
 
     /** Where a mail has gone. */
     struct moved {

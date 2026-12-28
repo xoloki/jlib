@@ -26,10 +26,15 @@
 #include <jlib/apps/mail/letter.hh>
 #include <jlib/apps/mail/listing.hh>
 #include <jlib/apps/mail/panes.hh>
+#include <jlib/apps/mail/writing.hh>
+
+#include <jlib/net/compose.hh>
+#include <jlib/net/smtp.hh>
 
 #include <jlib/sys/box.hh>
 #include <jlib/sys/cutoff.hh>
 #include <jlib/util/page.hh>
+#include <jlib/util/util.hh>
 
 #include <algorithm>
 #include <atomic>
@@ -39,8 +44,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -50,7 +58,9 @@
 #include <tuple>
 #include <vector>
 
+#include <fcntl.h>
 #include <spawn.h>
+#include <unistd.h>
 #include <sys/wait.h>
 
 extern char** environ;
@@ -75,6 +85,8 @@ const char* const HELP =
     "  d                to the trash, and a to where the account keeps what is done with\n"
     "  U                bring back the last one that went to either\n"
     "  u                mark it as not read, or as read\n"
+    "  r, R             answer who wrote it, or everybody\n"
+    "  m                write a new one\n"
     "  Left, Escape     back: from what was looked for, or from the folders\n"
     "\n"
     "  Going past the last fetches more that are older.\n"
@@ -91,8 +103,18 @@ const char* const HELP =
     "  /                words in this mail       n, N           the next, the one before\n"
     "  J, K             the next mail in the list, or the one before\n"
     "  d, a, U, u       as in the list; after d and a the next mail is opened\n"
+    "  r, R, m          as in the list\n"
     "  >, <             along, for what is too wide\n"
     "  Left, Escape     back to the list\n"
+    "\n"
+    "Writing\n"
+    "  A mail is written with $EDITOR, with who it is for and what about in the first\n"
+    "  lines. An Attach: line with the name of a file has that go with it. After that\n"
+    "  it is shown as it is going to be, with every address that it goes to.\n"
+    "\n"
+    "  y                send it\n"
+    "  e                go back to it, in the editor\n"
+    "  Left, Escape     put it aside: m has a new one again, and r an answer\n"
     "\n"
     "  ?                this                     q              leave\n"
     "\n"
@@ -116,7 +138,7 @@ std::atomic<int> g_running{0};
 
 /** An error without the names of what it came through on its way here. */
 std::string plainly(std::string s) {
-    for(const std::string& layer : { "imap4 exception: ", "jlib::net::imap::error: ", "image error: ", "box error: ", "socket exception: " })
+    for(const std::string& layer : { "imap4 exception: ", "jlib::net::imap::error: ", "image error: ", "box error: ", "smtp exception: ", "socket exception: " })
         if(s.compare(0, layer.size(), layer) == 0) s.erase(0, layer.size());
 
     // Where a stream gave up, which says nothing to anybody.
@@ -267,11 +289,33 @@ struct change {
 
     std::function<void(account&)> work;     ///< and there too
 
+    /** Instead of both, for what is no matter of a folder. */
+    std::function<void(errand&)> other;
+
     // And in the loop, one or the other.
     std::function<void()> then;
     std::function<void()> failed;
 
+    /** How long it is waited for before leaving, in seconds. */
+    int patience = 15;
+
     bool done = false;
+};
+
+/** A mail that is being written, from the first look at it until it is sent. */
+struct writing {
+    std::string text;                       ///< as the editor has it
+    std::string given;                      ///< as it was before anybody had written anything
+
+    // What it answers, if it does.
+    unsigned long uid = 0, validity = 0;
+    std::string folder;
+    std::string id, references;
+    std::string asked;                      ///< where that came from, if answers go somewhere else
+
+    written_mail read;
+    std::string before;                     ///< what came of it, if it was to be sent already
+    bool sending = false;
 };
 
 /** A mail that has gone from the list, and how to have it back. */
@@ -292,7 +336,7 @@ public:
     int run();
 
 private:
-    enum class place { list, folders, letter, help };
+    enum class place { list, folders, letter, help, review };
     enum class ask { nothing, search, words };
 
     /** Have something done, and be told. What was waited for before is not wanted any more. */
@@ -321,6 +365,15 @@ private:
     void follow();
     void look_at(int picture);
     void browse(const std::string& url);
+    int lend(std::vector<std::string> argv, std::string& wrong);
+
+    // -- Writing
+    void write(bool answers, bool everybody);
+    void edit(const std::shared_ptr<writing>& w);
+    void review(const std::shared_ptr<writing>& w);
+    void send();
+    void key_in_review(int c);
+    std::string unsent() const;
 
     void key(int c);
     bool key_anywhere(int c);
@@ -370,7 +423,16 @@ private:
     struct mark { bool seen; std::string folder; std::shared_ptr<change> by; };
     std::map<unsigned long, mark> m_marks;
     unsigned long m_keys = 0;               ///< how many have been pressed
+    std::string m_changes_say, m_changes_why;       ///< of the one that did not work
     bool m_loaded = false;
+
+    // -- What is being written, by what it answers, and "" for a new one
+    std::map<std::string, std::shared_ptr<writing> > m_writing;
+    std::shared_ptr<writing> m_draft;       ///< the one that is looked at
+    std::shared_ptr<reader> m_review;
+    place m_back = place::list;             ///< from there
+    std::optional<std::string> m_called;    ///< what they call themselves, once that is known
+    bool m_sure = false;                    ///< q was pressed, with one that was not sent
 
     // -- The mail
     std::shared_ptr<const std::string> m_raw;
@@ -599,6 +661,8 @@ void mailer::next_change() {
     m_changer.reset();
 
     launch(m_changing, [c](errand& e) {
+        if(c->other) return c->other(e);
+
         const auto [folder, validity] = c->where();
         e.change(folder, validity, c->work);
     });
@@ -615,8 +679,10 @@ void mailer::changed() {
     c->done = true;
 
     if(!e->error.empty()) {
+        m_changes_say = c->undone;
+        m_changes_why = e->error;
         if(c->failed) c->failed();
-        say(c->undone + ": " + e->error, true);
+        say(m_changes_say + ": " + e->error, true);
     }
     else if(c->then) c->then();
 
@@ -626,11 +692,11 @@ void mailer::changed() {
 /** Before leaving: what somebody has seen go from the list is to be gone. @return whether it all is */
 bool mailer::finish() {
     const auto from = std::chrono::steady_clock::now();
-    const auto most = std::chrono::seconds(g_leave ? 3 : 15);
+    const bool told = g_leave;
 
     g_leave = 0;
 
-    while(m_changing && !g_leave && std::chrono::steady_clock::now() - from < most) {
+    while(m_changing && !g_leave && std::chrono::steady_clock::now() - from < std::chrono::seconds(told ? 3 : m_changes.front()->patience)) {
         if(is_done(m_changing)) { changed(); continue; }
 
         m_view.typing = false;
@@ -870,9 +936,13 @@ void mailer::look_at(int which) {
     });
 }
 
-/** Have jynx have the terminal, until whoever it is comes back. */
-void mailer::browse(const std::string& url) {
-    std::string wrong;
+/**
+ * Have another program have the terminal, until it is done with it.
+ * @param argv its name first, which is looked for in PATH if there is no "/" in it
+ * @return its exit status, or -1 with what is wrong if it did not run or did not end by itself
+ */
+int mailer::lend(std::vector<std::string> words, std::string& wrong) {
+    int status = 0, failed = 0;
 
     m_screen.aside([&] {
         // Ctrl-C there is for there.
@@ -888,28 +958,323 @@ void mailer::browse(const std::string& url) {
         posix_spawnattr_setsigdefault(&how, &all);
         posix_spawnattr_setflags(&how, POSIX_SPAWN_SETSIGDEF);
 
-        std::string name = m_from.browser, to = url;
-        char* argv[] = { name.data(), to.data(), nullptr };
+        std::vector<char*> argv;
+        for(std::string& w : words) argv.push_back(w.data());
+        argv.push_back(nullptr);
+
         pid_t pid = -1;
 
-        // Found by PATH if it has no "/" in it.
-        const int failed = ::posix_spawnp(&pid, name.c_str(), nullptr, &how, argv, environ);
+        failed = ::posix_spawnp(&pid, argv[0], nullptr, &how, argv.data(), environ);
         posix_spawnattr_destroy(&how);
 
-        int status = 0;
-
-        if(failed) wrong = "there is no jynx to open it with: " + std::string(std::strerror(failed));
-        else {
-            while(::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-            if(WIFEXITED(status) && WEXITSTATUS(status) == 127) wrong = "there is no jynx to open it with";
-        }
+        if(!failed) while(::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
 
         sigaction(SIGINT, &was, nullptr);
     });
 
     m_screen.layout();
     size();
-    if(!wrong.empty()) say(wrong, true);
+
+    if(failed || (WIFEXITED(status) && WEXITSTATUS(status) == 127)) wrong = "there is no " + words[0] + (failed ? ": " + std::string(std::strerror(failed)) : "");
+    else if(!WIFEXITED(status)) wrong = words[0] + " did not end by itself";
+
+    return wrong.empty() ? WEXITSTATUS(status) : -1;
+}
+
+/** Have jynx have a page, until whoever it is comes back. */
+void mailer::browse(const std::string& url) {
+    std::string wrong;
+    lend({ m_from.browser, url }, wrong);
+    if(!wrong.empty()) say("The link is not opened: " + wrong, true);
+}
+
+// -- Writing
+
+namespace {
+
+/** A directory of ours, that nobody else can look into, and gone with all that is in it. */
+class nook {
+public:
+    nook() {
+        const char* const t = std::getenv("TMPDIR");
+        std::string name = std::string(t && *t ? t : "/tmp") + "/jicama-XXXXXX";
+
+        if(!::mkdtemp(name.data())) throw std::runtime_error("no temporary directory: " + std::string(std::strerror(errno)));
+        m_name = name;
+    }
+
+    ~nook() {
+        // With what an editor has left in it.
+        std::error_code e;
+        std::filesystem::remove_all(m_name, e);
+    }
+
+    nook(const nook&) = delete;
+    nook& operator=(const nook&) = delete;
+
+    const std::string& name() const { return m_name; }
+
+private:
+    std::string m_name;
+};
+
+/** One that is to go with a mail. "~/" is the home of whoever writes it. */
+std::string contents(const std::string& name) {
+    const char* const home = std::getenv("HOME");
+    const std::string path = name.compare(0, 2, "~/") == 0 && home ? home + name.substr(1) : name;
+
+    std::error_code e;
+    if(!std::filesystem::is_regular_file(path, e)) throw std::runtime_error("there is no such file");
+    if(std::filesystem::file_size(path, e) > 100000000) throw std::runtime_error("it is far too large");
+
+    std::ifstream in(path, std::ios::binary);
+    std::string s((std::istreambuf_iterator<char>(in)), {});
+    if(in.bad() || !in.is_open()) throw std::runtime_error("it cannot be read");
+
+    return s;
+}
+
+}
+
+/** @param answers the mail that is open, or chosen; or else a new one */
+void mailer::write(bool answers, bool everybody) {
+    const std::size_t at = m_at == place::letter ? find(m_uid) : m_mails.chosen();
+    if(answers && at >= m_items.size()) return say("There is nothing to answer");
+
+    outgoing out;
+    try { out = outgoing_of(m_from.name); }
+    catch(std::exception& e) { return say(plainly(e.what()), true); }
+
+    const unsigned long uid = answers ? m_items[at].is.uid : 0, validity = m_validity;
+    const std::time_t when = answers ? m_items[at].is.when : 0;
+    const std::string folder = m_folder, key = answers ? folder + "\n" + std::to_string(validity) + "\n" + std::to_string(uid) : "";
+
+    // One that was put aside is gone on with.
+    if(const auto i = m_writing.find(key); i != m_writing.end()) {
+        if(i->second->sending) return say("That one is being sent");
+        return edit(i->second);
+    }
+
+    const std::shared_ptr<const std::string> have = answers && m_at == place::letter && m_raw && uid == m_uid ? m_raw : nullptr;
+    const std::optional<std::string> known = m_called;
+
+    begin(answers ? "Making an answer" : "Making a new one", [=, this](errand& e) {
+        std::string raw;
+
+        if(answers && !have) e.at(folder, false, [&](account& a) {
+            if(a.validity() != validity) throw std::runtime_error("this folder is not what it was: c fetches the list again");
+            raw = a.raw(uid);
+        });
+
+        // What they call themselves is in what they have sent. If that is not to
+        // be had, they can write it.
+        std::string called = known.value_or("");
+
+        if(!known) try {
+            std::string sent;
+            std::vector<entry> last;
+
+            e.at("", false, [&](account& a) { sent = a.place_for(account::use::sent); });
+            e.at(sent, false, [&](account& a) { last = a.last(20); });
+
+            std::vector<std::string> heads;
+            for(const entry& x : last) heads.push_back(x.head);
+
+            for(const summary& s : summaries(heads, e.box())) if(!s.from.name.empty() && util::iequals(s.from.address, out.address)) called = s.from.name;
+        }
+        catch(std::exception&) { if(e.cut->is_cut()) throw; }
+
+        const net::party me{ called, out.address };
+        const auto w = std::make_shared<writing>();
+
+        if(answers) {
+            const origin o = origin_of(have ? *have : raw, e.box());
+
+            w->given = answer(o, me, everybody, when);
+            w->uid = uid;
+            w->validity = validity;
+            w->folder = folder;
+            w->id = o.id;
+            w->references = o.references;
+
+            const std::string from = o.from.empty() ? "nobody that it names" : o.from[0].address;
+            if(!o.reply_to.empty() && std::none_of(o.reply_to.begin(), o.reply_to.end(), [&](const net::party& p) { return util::iequals(p.address, from); })) w->asked = from;
+        }
+        else w->given = new_mail(me);
+
+        w->text = w->given;
+
+        e.then = [=, this] {
+            m_called = called;
+            m_writing[key] = w;
+            edit(w);
+        };
+    });
+}
+
+void mailer::edit(const std::shared_ptr<writing>& w) {
+    if(m_at != place::review && m_at != place::help) m_back = m_at;
+
+    std::string wrong;
+    int status = -1;
+
+    try {
+        const nook dir;
+        const std::string name = dir.name() + "/mail.eml";
+
+        const int fd = ::open(name.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if(fd < 0) throw std::runtime_error("no temporary file: " + std::string(std::strerror(errno)));
+        ::close(fd);
+
+        { std::ofstream to(name, std::ios::binary); to << w->text << std::flush; if(!to) throw std::runtime_error("the temporary file could not be written"); }
+
+        // As words, and not by a shell: "emacs -nw" is two.
+        const char* const e = std::getenv("EDITOR");
+        std::vector<std::string> argv;
+        for(const std::string& word : util::tokenize(e ? e : "")) if(!word.empty()) argv.push_back(word);
+        if(argv.empty()) argv = { "vi" };
+        argv.push_back(name);
+
+        status = lend(argv, wrong);
+
+        if(status == 0) {
+            std::ifstream from(name, std::ios::binary);
+            if(!from) throw std::runtime_error("the editor has taken the file away");
+            w->text = std::string((std::istreambuf_iterator<char>(from)), {});
+        }
+        else if(wrong.empty()) wrong = argv[0] + " ended with " + std::to_string(status);
+    }
+    catch(std::exception& e) { wrong = e.what(); }
+
+    const auto forget = [&] { for(auto i = m_writing.begin(); i != m_writing.end(); ) i = i->second == w ? m_writing.erase(i) : std::next(i); };
+
+    if(w->text == w->given) {
+        forget();
+        if(m_at == place::review) { m_at = m_back; size(); }
+        return say(wrong.empty() ? "Nothing was written, and nothing is sent" : "Nothing is sent: " + plainly(wrong), !wrong.empty());
+    }
+
+    review(w);
+    if(!wrong.empty()) say("This is how it was before: " + plainly(wrong), true);
+}
+
+void mailer::review(const std::shared_ptr<writing>& w) {
+    w->read = read_written(w->text, contents);
+
+    m_draft = w;
+    m_review = std::make_shared<reader>(std::make_shared<const util::page::content>(to_be_sent(w->read, w->asked, w->before)));
+    m_at = place::review;
+    size();
+}
+
+void mailer::send() {
+    const std::shared_ptr<writing> w = m_draft;
+    if(!w->read.problems.empty()) return say("It cannot be sent like this: e goes back to it", true);
+
+    outgoing out;
+    std::string mail, copy;
+    std::vector<std::string> to;
+
+    try {
+        out = outgoing_of(m_from.name);
+
+        net::draft d = w->read.mail;
+        d.answers = w->id;
+        d.references = w->references;
+
+        mail = copy = net::compose(d);
+        to = w->read.recipients();
+
+        // Who else it went to is in the copy, and nowhere else.
+        std::string hidden;
+        for(const net::party& p : w->read.bcc) hidden += (hidden.empty() ? "" : ", ") + p.address;
+        if(!hidden.empty()) { util::Headers h; h.set("Bcc", hidden); copy = h.str() + mail; }
+    }
+    catch(std::exception& e) { return say("It cannot be sent like this: " + plainly(e.what()), true); }
+
+    w->sending = true;
+
+    const std::string whom = to[0] + (to.size() > 1 ? " and " + std::to_string(to.size() - 1) + " more" : ""), password = m_from.password, from = w->read.mail.from.address;
+    const auto maybe = std::make_shared<bool>(false);
+
+    change c;
+    c.what = "Sending it to " + whom;
+    c.undone = "Not sent";
+    c.patience = 120;
+
+    c.other = [=](errand& e) {
+        net::smtp s(out.where);
+        s.set_cutoff(e.cut);
+        s.open(out.user, password);
+
+        try { s.send(from, to, mail); }
+        catch(net::smtp::maybe_sent&) { *maybe = true; throw; }
+
+        s.quit();
+    };
+
+    c.then = [=, this] {
+        for(auto i = m_writing.begin(); i != m_writing.end(); ) i = i->second == w ? m_writing.erase(i) : std::next(i);
+        say("Sent to " + whom);
+
+        if(!out.keeps_a_copy) {
+            change k;
+            k.what = "Keeping a copy of it";
+            k.undone = "It was sent, but there is no copy of it";
+            k.other = [copy](errand& e) {
+                std::string folder;
+                e.at("", false, [&](account& a) { folder = a.place_for(account::use::sent); });
+                e.change(folder, 0, [&](account& a) { a.keep(folder, copy); });
+            };
+            enqueue(std::move(k));
+        }
+
+        if(w->uid) {
+            change a;
+            a.what = "Marking it as answered";
+            a.undone = "It was sent, but what it answers is not marked";
+            a.where = [w] { return std::pair(w->folder, w->validity); };
+            a.work = [w](account& x) { x.mark_answered(w->uid); };
+            enqueue(std::move(a));
+        }
+    };
+
+    c.failed = [=, this] {
+        w->sending = false;
+        if(*maybe) m_changes_say = "It may have been sent, so look before you send it again";
+        w->before = m_changes_say + ": " + m_changes_why + ".";
+    };
+
+    enqueue(std::move(c));
+
+    m_at = m_back;
+    size();
+    say("Sending it to " + whom + "...");
+}
+
+/** Whom the first is for that somebody has written and not sent, or "". */
+std::string mailer::unsent() const {
+    for(const auto& [key, w] : m_writing) if(!w->sending) {
+        const written_mail r = read_written(w->text, [](const std::string&) { return std::string(); });
+        const std::vector<net::party>& to = r.mail.to.empty() ? r.mail.cc : r.mail.to;
+        return to.empty() ? "nobody yet" : to[0].address;
+    }
+
+    return "";
+}
+
+void mailer::key_in_review(int c) {
+    switch(c) {
+    case 'y': return send();
+    case 'e': return edit(m_draft);
+
+    case terminal::LEFT: case 27: case terminal::BACKSPACE: case 127: case 8:
+        m_at = m_back;
+        size();
+        return say(m_draft->uid ? "Put aside: r on that mail goes on with it" : "Put aside: m goes on with it");
+
+    default: if(c > 32 && c < 127 && c != 'q' && c != '?') say(std::string("Nothing is done by ") + char(c) + ": y sends it, e goes back to it, Escape puts it aside");
+    }
 }
 
 void mailer::follow() {
@@ -996,8 +1361,9 @@ bool mailer::key_anywhere(int c) {
         case 'a': away(account::use::archive); return true;
         case 'U': bring_back(); return true;
 
-        // Kept for that, and until then for whoever remembers it from before.
-        case 'r': say("r is to be for a reply, which jicama does not write yet: c checks for new mail"); return true;
+        case 'r': write(true, false); return true;
+        case 'R': write(true, true); return true;
+        case 'm': write(false, false); return true;
 
         case 'u':
             if(at >= m_items.size()) return true;
@@ -1008,7 +1374,16 @@ bool mailer::key_anywhere(int c) {
     }
 
     switch(c) {
-    case 'q': m_leave = true; return true;
+    case 'q':
+        // What somebody has written is nowhere else.
+        if(const std::string to = unsent(); !to.empty() && !m_sure) {
+            m_sure = true;
+            say("There is a mail to " + to + " that is not sent: q again leaves without it", true);
+            return true;
+        }
+
+        m_leave = true;
+        return true;
     case terminal::LEFT: case terminal::BACKSPACE: case 127: case 8: case 27: back(); return true;
 
     case '?':
@@ -1053,7 +1428,7 @@ void mailer::key_in_list(int c) {
 }
 
 void mailer::key_in_page(int c) {
-    reader& r = m_at == place::help ? *m_help : *m_page;
+    reader& r = m_at == place::help ? *m_help : m_at == place::review ? *m_review : *m_page;
 
     switch(c) {
     case ' ': case terminal::PAGE_ON: case 6: r.page(1); return;
@@ -1067,6 +1442,7 @@ void mailer::key_in_page(int c) {
     }
 
     if(m_at == place::help) return;
+    if(m_at == place::review) return key_in_review(c);
 
     switch(c) {
     case '\t': if(!r.next()) say("No more links"); break;
@@ -1104,7 +1480,9 @@ void mailer::key(int c) {
     }
 
     say("");
+    if(c != 'q') m_sure = false;
 
+    if(m_at == place::review && c != 'q' && c != '?') return key_in_page(c);
     if(key_anywhere(c)) return;
     if(in_list()) key_in_list(c);
     else key_in_page(c);
@@ -1128,7 +1506,7 @@ void mailer::size() {
     m_mails.size(m_screen.page_rows());
     m_folders.size(m_screen.page_rows());
 
-    for(const auto& r : { m_page, m_help }) if(r) r->size(m_screen.page_columns(false), m_screen.page_rows(), m_screen.page_room(false));
+    for(const auto& r : { m_page, m_help, m_review }) if(r) r->size(m_screen.page_columns(false), m_screen.page_rows(), m_screen.page_room(false));
 }
 
 void mailer::draw() {
@@ -1152,6 +1530,13 @@ void mailer::draw() {
         m_view.says = !m_page->link().empty() ? m_page->link() + (picture >= 0 && m_letter->pictures.at(std::size_t(picture)) >= 0 ? "   " + about_picture(picture) : "")
             : picture >= 0 ? about_picture(picture) : whose(m_letter->about.from);
     }
+    else if(m_at == place::review) {
+        const std::size_t n = m_draft->read.problems.empty() ? m_draft->read.recipients().size() : 0;
+
+        m_view.says = n ? "y sends it to " + (n == 1 ? std::string("this address") : "these " + std::to_string(n) + " addresses") + ", e goes back to it, Escape puts it aside"
+            : "It cannot be sent like this: e goes back to it, Escape puts it aside";
+        m_view.warns = !n;
+    }
     else m_view.says = m_at == place::list ? "" : "Left goes back";
 
     if(in_list()) {
@@ -1167,11 +1552,11 @@ void mailer::draw() {
         return;
     }
 
-    const reader& r = m_at == place::help ? *m_help : *m_page;
+    const reader& r = m_at == place::help ? *m_help : m_at == place::review ? *m_review : *m_page;
     const std::size_t rows = r.rows(), below = r.below();
 
     // What it is about is at the top of the mail, all of it. Here is which it is.
-    m_view.title = m_at == place::help ? "jicama" : where + "   " + std::to_string(m_mails.chosen() + 1) + " of " + std::to_string(all);
+    m_view.title = m_at == place::help ? "jicama" : m_at == place::review ? "Not sent yet" + name : where + "   " + std::to_string(m_mails.chosen() + 1) + " of " + std::to_string(all);
     m_view.at = rows <= m_screen.page_rows() ? "" : !below ? "end   " : std::to_string((rows - below) * 100 / rows) + "%   ";
     m_view.at += "? help";
 
@@ -1224,7 +1609,7 @@ int mailer::run() {
             const int by = m_screen.turned(c);
 
             if(in_list()) list().move(by);
-            else (m_at == place::help ? *m_help : *m_page).scroll(by);
+            else (m_at == place::help ? *m_help : m_at == place::review ? *m_review : *m_page).scroll(by);
         }
         else if(c == terminal::CLICK) click();
         else key(c);

@@ -43,10 +43,12 @@ Dependency direction: `sys` ← `util` ← `crypt` ← `net`; `gl` ← `glu` ←
 - `jmail` — mail for scripts, over `net::Imap4` and by UID: `list`, `search`,
   `read`, `raw`, `show`. It was `jlib-mail`. `mail/message` takes a mail apart, in
   a `sys::box`, and `mail/account` is the server; both are for `jicama` too.
-- `jicama` — mail in the terminal (#603), one view at a time: reading, marking and
-  putting away, not writing yet. What changes something on the server is in a queue
-  that no key ends, on a connection of its own; what is only fetched is cut off. `mail/letter` makes a page of a mail, in a box, for `browser/reader` to go
+- `jicama` — mail in the terminal (#603), one view at a time: reading, writing, marking
+  and putting away. What changes something on the server, and what is sent, is in a
+  queue that no key ends, on a connection of its own; what is only fetched is cut
+  off. `mail/letter` makes a page of a mail, in a box, for `browser/reader` to go
   about in; whatever that box says is held to being a page that can be shown.
+  `mail/writing` is what `$EDITOR` is given and what is made of it afterwards.
   `mail/listing` is the list without a terminal, `mail/panes` draws it over
   `browser/screen`, and `mail/tui` is the keys and what is waited for, each on a
   thread that a `sys::cutoff` ends. Passwords are in `sys::keychain`.

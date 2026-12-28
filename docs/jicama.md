@@ -7,7 +7,7 @@ jicama joe@gmail.com
 jicama
 ```
 
-It reads mail, marks it, and puts it away. Writing it is what comes next (#603). For a script there is [jmail](jmail.md), which is made of the same code.
+It reads mail, answers it, writes it, and puts it away. For a script there is [jmail](jmail.md), which is made of the same code.
 
 ## Signing in
 
@@ -44,6 +44,8 @@ The newest is on top, and a dot is before those that have not been read. The tim
 | `a` | to the archive |
 | `U` | bring back the last one that went to either, and then the one before it |
 | `u` | mark as not read, or as read |
+| `r`, `R` | answer who wrote it, or everybody that it was for |
+| `m` | write a new one |
 | Left | back, from what was looked for or from the folders |
 
 ## A mail
@@ -60,11 +62,48 @@ A mail that is HTML is shown as [jynx](jynx.md) shows a page, and most of the ke
 | `/`, `n`, `N` | look for words in it |
 | `J`, `K` | the next mail in the list, or the one before |
 | `d`, `a`, `U`, `u` | as in the list. After `d` and `a` the next mail is opened |
+| `r`, `R`, `m` | as in the list |
 | Left | back to the list |
 
 What came with the mail is listed at its end. jicama cannot save it yet; `jmail ACCOUNT raw UID` has all of a mail.
 
 Escape stops whatever is being waited for. If the server has hung up in the meantime, which they do after some minutes, jicama calls it again by itself.
+
+## Writing
+
+`r`, `R` and `m` open your `$EDITOR`, or `vi` if there is none. It has the mail as a text, with who it is for at the top, an empty line, and then what you write:
+
+```
+From: Joe <joe@example.com>
+To: Ann <ann@example.com>
+Cc:
+Subject: Re: Lunch
+
+On 27 Dec 2026 at 10:14, Ann wrote:
+> At one?
+```
+
+You can add a `Bcc:`, and an `Attach:` with the name of a file, `~/` being your home. There may be several of either. What you are called is what you were called in the last mail that you sent.
+
+**Nothing is sent by leaving the editor.** jicama shows the mail as it is going to be, with every address that it goes to, the address first and then whatever name is with it. If it answers a mail that wants its answers to go to another address than it came from, that is said too.
+
+| key | what it does |
+| --- | --- |
+| `y` | send it |
+| `e` | go back to it, in the editor |
+| Left, Escape | put it aside. `r` on the same mail goes on with an answer, and `m` with a new one |
+
+If you leave the editor without having changed anything, there is nothing to send.
+
+**It is sent to everybody or to nobody.** If the server refuses one address, nobody has it, and the bottom line says which one it was. The mail is still there to be put right, with the reason at its top.
+
+**If the server goes away in the last moment, nobody can know whether it was sent**, and jicama says just that. Look in what was sent, or ask, before you send it again.
+
+A copy goes to the folder that the server says is for what was sent; Gmail puts one there by itself. The mail that you have answered is marked as answered. Who was in `Bcc:` is in that copy and in no other.
+
+What you have put aside is nowhere but in jicama. `q` says so once, and leaves without it the second time.
+
+For an account that is a URL, jicama cannot know where to send, so the URL has to say: `imaps://NAME@SERVER/?send=SERVER&from=ADDRESS`. That is over TLS, on port 465, or with `send=SERVER:587` with STARTTLS. The password is the one for reading.
 
 ## Marking, and putting away
 
@@ -82,10 +121,12 @@ A server that cannot move one mail alone is not asked to. The old way of deletin
 
 **Nothing is fetched because a mail has it.** A picture that is on the web is a word in the text, and choosing it says where it is. So nobody learns that you have opened their mail, unless you follow a link.
 
-**Nothing is kept on disk**, and there is no cache.
+**Nothing is kept on disk**, and there is no cache. What you write is in a file for as long as the editor has it, in a directory that nobody else can look into, and both are gone after that with whatever the editor has left there.
+
+**Nothing in a mail gets into the answer but as text.** What it says is quoted, and neither its subject nor the name of who wrote it can be another address or another line at the top.
 
 **Only over TLS**, with the server's certificate checked. There is no option to have it otherwise.
 
 ## What it does not do
 
-It does not send, and does not save what came with a mail. There are no conversations, and no two panes. It has no OAuth, so it cannot read a personal Outlook account. Only the first 2 MB of the text of a mail are shown, and it says so.
+It does not save what came with a mail, and does not keep a draft on the server. There are no conversations, and no two panes. It has no OAuth, so it cannot read a personal Outlook account. Only the first 2 MB of the text of a mail are shown, and it says so.

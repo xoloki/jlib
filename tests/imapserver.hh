@@ -51,6 +51,7 @@ struct mail {
     std::string date;       ///< "27-Dec-2026 10:14:08 +0000"
     std::string raw;
     bool deleted = false;
+    bool answered = false;
 };
 
 class server {
@@ -83,6 +84,14 @@ public:
         std::string s;
         if(i != m_all.end()) for(const mail& m : i->second) s += (s.empty() ? "" : " ") + std::to_string(m.uid) + (m.seen ? "" : "*");
         return s;
+    }
+
+    /** All of one, or nothing. */
+    mail one(const std::string& folder, unsigned long uid) const {
+        std::lock_guard<std::mutex> l(m_lock);
+        const auto i = m_all.find(folder);
+        if(i != m_all.end()) for(const mail& m : i->second) if(m.uid == uid || (!uid && &m == &i->second.back())) return m;
+        return { 0, false, "", "" };
     }
 
     std::size_t size() const {
@@ -198,6 +207,17 @@ private:
                 }
             }
 
+            else if(is("APPEND")) {
+                const std::vector<std::string> a = arguments(what);
+                std::string raw(std::stoul(what.substr(what.rfind('{') + 1)), '\0');
+
+                s << "+ go ahead\r\n" << std::flush;
+                s.read(raw.data(), std::streamsize(raw.size()));
+                std::getline(s, line);
+
+                std::lock_guard<std::mutex> l(m_lock);
+                m_all[a.at(1)].push_back({ ++m_last, what.find("\\Seen") != std::string::npos, "28-Dec-2026 12:00:00 +0000", raw });
+            }
             else if(is("UID STORE") || is("UID MOVE") || is("UID COPY") || is("UID EXPUNGE")) {
                 std::lock_guard<std::mutex> l(m_lock);
                 const std::vector<std::string> a = arguments(what);
@@ -214,6 +234,7 @@ private:
                         const bool on = a.at(3)[0] == '+';
                         if(what.find("\\Seen") != std::string::npos) i->seen = on;
                         if(what.find("\\Deleted") != std::string::npos) i->deleted = on;
+                        if(what.find("\\Answered") != std::string::npos) i->answered = on;
                     }
                     else if(is("UID EXPUNGE")) {
                         if(i->deleted) { all.erase(i); out = "* " + std::to_string(number) + " EXPUNGE\r\n"; }

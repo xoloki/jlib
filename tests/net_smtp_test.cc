@@ -248,7 +248,7 @@ static void refusals() {
 
     s.to("RCPT TO:<ann@", "550 no such person");
     std::string e = wrong([&] { c->send("joe@example.com", { "bob@example.com", "ann@example.com", "eve@example.com" }, MAIL); });
-    ok("one of three that it is for, and it is sent to nobody", has(e, "refused: ") && has(e, "sent to nobody") && has(e, "<ann@example.com>") && has(e, "550 no such person") &&
+    ok("one of three that it is for, and it is sent to nobody", has(e, "refused: ") && has(e, "nobody has it") && has(e, "<ann@example.com>") && has(e, "550 no such person") &&
        !has(e, "bob@") && s.mails().empty(), e);
 
     s.as_usual();

@@ -72,7 +72,7 @@ EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/picture
              harness/session.hh harness/settings.hh harness/skill.hh harness/terminal.hh harness/undo.hh \
              harness/worker.hh \
              mail/account.hh mail/letter.hh mail/listing.hh mail/message.hh mail/panes.hh mail/parts.hh mail/password.hh \
-             mail/tui.hh \
+             mail/tui.hh mail/writing.hh \
              jhttpd.conf.example jhttpd.service.example \
              jhttpd.logrotate.example
 
@@ -141,7 +141,7 @@ endif
 
 if HAVE_CURSES
 jicama_SOURCES  = jicama.cc mail/account.cc mail/letter.cc mail/listing.cc mail/message.cc mail/panes.cc \
-                  mail/parts.cc mail/password.cc mail/tui.cc \
+                  mail/parts.cc mail/password.cc mail/tui.cc mail/writing.cc \
                   browser/pictures.cc browser/reader.cc browser/screen.cc browser/typing.cc \
                   harness/input.cc harness/terminal.cc
 jicama_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)

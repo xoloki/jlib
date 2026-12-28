@@ -31,6 +31,7 @@
 #include <jlib/apps/mail/message.hh>
 #include <jlib/apps/mail/password.hh>
 #include <jlib/apps/mail/tui.hh>
+#include <jlib/apps/mail/writing.hh>
 
 #include <jlib/sys/box.hh>
 #include <jlib/sys/keychain.hh>
@@ -92,9 +93,12 @@ void usage(std::ostream& to) {
           "  --no-mouse          leave the mouse to the terminal: dragging selects\n"
           "  --help\n"
           "\n"
+          "A mail is written with $EDITOR. To send from an account that is a URL it has\n"
+          "to say how: imaps://NAME@SERVER/?send=SERVER&from=ADDRESS\n"
+          "\n"
           "A mail that is opened is marked as read. Nothing is ever erased, only moved\n"
-          "to the trash. Nothing is kept on disk, and nothing that a mail has somewhere\n"
-          "else is fetched.\n";
+          "to the trash. Nothing is kept on disk but what is being written, for as long\n"
+          "as the editor has it, and nothing that a mail has somewhere else is fetched.\n";
 }
 
 options read_options(int argc, char** argv) {
@@ -217,7 +221,8 @@ int run(const options& o, const std::string& self) {
 int main(int argc, char** argv) {
     // First of all: in a box this is where it goes another way.
     sys::box::serve(argc, argv, { { mail::LETTER, mail::letter_in_a_box }, { mail::SUMMARIES, mail::summaries_in_a_box },
-                                  { mail::PICTURE, mail::picture_in_a_box } });
+                                  { mail::PICTURE, mail::picture_in_a_box }, { mail::ORIGIN, mail::origin_in_a_box },
+                                  { mail::MESSAGE, mail::message_in_a_box } });
 
     for(int i = 1; i < argc; i++) if(std::string(argv[i]) == "--help") { usage(std::cout); return FINE; }
 
