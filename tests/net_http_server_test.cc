@@ -339,6 +339,25 @@ static void what_it_refuses() {
         ok("origin-form is unaffected",
            jlib::net::http::server::path_of("/a/b", path, why) &&
                path == "/a/b", path);
+
+        path.clear();
+        why.clear();
+
+        ok("and is a path if it has two slashes at its front",
+           jlib::net::http::server::path_of("//evil.example/a", path, why) &&
+               path == "/evil.example/a", path);
+
+        const auto whose = [&why](const std::string& target) {
+            std::string into;
+            const auto q = jlib::util::http::parse_request_head("GET " + target + " HTTP/1.1\r\nHost: a.example\r\n\r\n");
+
+            return jlib::net::http::server::authority_of(q, into, why) ? into : "refused";
+        };
+
+        ok("so whose it is, is what Host says",
+           whose("//evil.example/a") == "a.example", whose("//evil.example/a"));
+        ok("and what it says itself, if it is in the absolute form",
+           whose("http://b.example/a") == "b.example", whose("http://b.example/a"));
     }
 
     // A handler that throws is answered with a 500, because nothing has reached

@@ -43,6 +43,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         // the root is a containment question answered by string arithmetic
         // somewhere else, and this is where it would begin.
         JLIB_FUZZ_CHECK(path.empty() || path[0] == '/', target);
+
+        // What a redirect says stays here: to a browser, "//name" is a host,
+        // and so is a "\\" in the place of either.
+        const std::string to = jlib::net::http::server::origin_form(target);
+
+        JLIB_FUZZ_CHECK(!to.empty() && to[0] == '/', target);
+        JLIB_FUZZ_CHECK(to.size() < 2 || (to[1] != '/' && to[1] != '\\'), target);
     }
     else {
         // Refused. The reason is what an operator reads and what the client

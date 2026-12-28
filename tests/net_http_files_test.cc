@@ -988,6 +988,21 @@ static void a_directory_is_served_by_its_index(http::server& s, const tree& t) {
     }
 
     {
+        // Two slashes at the front of a Location are another host.
+        const util::http::Response r = ask(s, "GET", "//static/sub");
+
+        ok("  with two slashes at its front it is moved to itself, with one",
+           r.status() == 301 && r.fields().get("Location") == "/static/sub/",
+           std::to_string(r.status()) + " " + r.fields().get("Location"));
+
+        const util::http::Response e = ask(s, "GET", "//evil.example/static/sub");
+
+        ok("  and what looks like a host is a directory that is not there",
+           e.status() == 404 && !e.fields().has("Location"),
+           std::to_string(e.status()) + " " + e.fields().get("Location"));
+    }
+
+    {
         // The query belongs to the request, not to the Location: the client
         // puts it back.  Carrying it would reflect chosen bytes into a header.
         const util::http::Response r = ask(s, "GET", "/static/sub?a=1&b=2");

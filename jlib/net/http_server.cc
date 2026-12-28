@@ -965,9 +965,13 @@ namespace {
         // and the client puts it back on the redirected one.  Carrying it
         // would reflect attacker-chosen bytes into a header, which is the
         // shape #240 spent a round removing.
-        const std::string::size_type q = target.find('?');
-        const std::string asked = q == std::string::npos ? target
-                                                         : target.substr(0, q);
+        //
+        // And with one slash at its front, or "//evil.example" would be a
+        // Location on another host.
+        const std::string here = server::origin_form(target);
+        const std::string::size_type q = here.find('?');
+        const std::string asked = q == std::string::npos ? here
+                                                         : here.substr(0, q);
 
         if(asked.empty() || asked[asked.size() - 1] != '/') {
             moved = asked + "/";
@@ -1435,7 +1439,7 @@ server::redirect server::redirected(const sys::peer& from,
     if(i->second != 443) where += ":" + std::to_string(i->second);
 
     out.what = redirect::answer::moved;
-    out.where = where + target;
+    out.where = where + origin_form(target);
 
     return out;
 }
@@ -1915,7 +1919,9 @@ bool server::authority_of(const util::http::Request& q, std::string& into,
     try {
         util::URL u;
 
-        u.parse_reference(q.target());
+        const std::string& t = q.target();
+
+        u.parse_reference(!t.empty() && t[0] == '/' ? origin_form(t) : t);
 
         const std::string from_target = util::http::fold(u.get_host());
 
@@ -1982,6 +1988,30 @@ bool server::authority_of(const util::http::Request& q, std::string& into,
     return true;
 }
 
+/**
+ * A target that begins with "/" is a path, whatever follows (RFC 9112 3.2.1).
+ *
+ * As a *reference*, which is what URL reads and what a browser makes of a
+ * Location, "//evil.example/x" is something else: the host evil.example. So
+ * `GET //evil.example/x` was a request for that site, and both redirects this
+ * server makes sent whoever had followed such a link there.
+ */
+std::string server::origin_form(const std::string& target) {
+    std::string::size_type at = 0;
+
+    // Any other has something before its path: a scheme, and an authority if
+    // there are two slashes after that.
+    if(target.empty() || target[0] != '/') {
+        const std::string::size_type scheme = target.find("://");
+
+        at = std::min(target.find_first_of("/?#", scheme == std::string::npos ? 0 : scheme + 3), target.size());
+    }
+
+    while(at < target.size() && target[at] == '/') at++;
+
+    return "/" + target.substr(at);
+}
+
 bool server::path_of(const std::string& target, std::string& path,
                      std::string& why)
 {
@@ -1990,7 +2020,7 @@ bool server::path_of(const std::string& target, std::string& path,
     try {
         util::URL u;
 
-        u.parse_reference(target);
+        u.parse_reference(!target.empty() && target[0] == '/' ? origin_form(target) : target);
 
         encoded = u.get_path();
     }
