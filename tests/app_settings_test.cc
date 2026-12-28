@@ -93,6 +93,9 @@ void rules_written() {
        set("deny", "private/", o, s) == "deny is read, edit, run, outside or fetch and then a pattern, not 'private/'",
        set("deny", "private/", o, s));
 
+    ok("nor is there one that has nothing asked about (#635)",
+       set("bypass", "on", o, s) == "bypass is not a setting: it is said each time, as --bypass" && !s.bypass, set("bypass", "on", o, s));
+
     ok("  and one that would keep nothing back",
        set("deny", "read ~/.ssh/", o, s).find("would match none") != std::string::npos && o.rules.size() == 3);
 }

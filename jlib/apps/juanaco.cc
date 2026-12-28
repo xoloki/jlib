@@ -341,6 +341,11 @@ void usage(std::ostream& o, const char* me) {
       << "  --no-sandbox    let the build do anything that you can; without it\n"
       << "                  it runs confined, or is asked about each time where\n"
       << "                  there is no sandbox; --sandbox confines it\n"
+      << "  --bypass        no sandbox, and nothing is asked about: what you\n"
+      << "                  type is done as you would do it yourself, and only\n"
+      << "                  a `deny` of yours holds. For a virtual machine or\n"
+      << "                  an account with no keys in it. What a monitor wakes\n"
+      << "                  is held and asked about as ever\n"
       << "  --sandbox-read PATH, --sandbox-write PATH\n"
       << "                  open this to it as well; as often as there are\n"
       << "                  paths. It has the project and the temporary\n"
@@ -382,8 +387,8 @@ void usage(std::ostream& o, const char* me) {
       << "  --task TEXT     what the top line says\n"
       << "  --help\n"
       << "\n"
-      << "  Every option but --root, --resume, --sessions, --task and\n"
-      << "  --help can be set in $XDG_CONFIG_HOME/juanaco/config\n"
+      << "  Every option but --root, --resume, --sessions, --task, --bypass\n"
+      << "  and --help can be set in $XDG_CONFIG_HOME/juanaco/config\n"
       << "  (~/.config/juanaco/config) as\n"
       << "  `name = value`, without the dashes: `yes = on`, `format = whole`.\n"
       << "  Lines under `[DIR]` apply when --root is in DIR, the most\n"
@@ -465,6 +470,10 @@ int main(int argc, char** argv) {
         }
 
         else if(a == "--sessions") list_sessions = true;
+
+        // It is also more than an answer to whether a model may write code and
+        // run it, which is then not asked.
+        else if(a == "--bypass") s.bypass = s.unattended = true;
 
         else if(!a.empty() && a[0] == '-') {
             // **Before initscr, and that is the point.** A usage error from
@@ -676,11 +685,25 @@ int main(int argc, char** argv) {
         t.add(kind::note, "with a key from " + words(o.key_command)[0] +
                           ", sent with every request");
 
-    if(*o.leave == jlib::apps::rules::leave::ask)
+    // With no sandbox and no questions there is no more to say of either.
+    if(s.bypass) {
+        t.add(kind::note, "BYPASS: there is no sandbox and nothing is asked about, so the model can do whatever you can. "
+                          "It is for a virtual machine, or an account with no keys in it");
+
+        if(o.watch && !o.monitors.empty())
+            t.add(kind::note, "  but what a monitor wakes is held and asked about as it is without --bypass");
+
+        const jlib::apps::rules::gate g = gate_of(o);
+
+        if(!jlib::apps::sandbox::missing().empty() &&
+           !(g.denied(jlib::apps::rules::act::read, "").empty() && g.denied(jlib::apps::rules::act::edit, "").empty()))
+            t.add(kind::note, "  and your `deny` for files does not hold a command here, which takes a sandbox: " + jlib::apps::sandbox::missing());
+    }
+    else if(*o.leave == jlib::apps::rules::leave::ask)
         t.add(kind::note, "every write is asked about first; Shift-Tab changes that");
 
     // Only when it is not as one would expect; /rules has it either way.
-    if((!o.build.empty() || o.commands) && (!o.box.on || !jlib::apps::sandbox::missing().empty()))
+    if(!s.bypass && (!o.build.empty() || o.commands) && (!o.box.on || !jlib::apps::sandbox::missing().empty()))
         for(const std::string& l : jlib::apps::sandbox::describe(o.box)) t.add(kind::note, l);
 
     for(const std::string& l : jlib::apps::lend::missing(o.loans)) t.add(kind::note, l);
@@ -816,6 +839,10 @@ int main(int argc, char** argv) {
             j.compact = true;
             j.names.clear();
         }
+
+        // **Nobody typed what a monitor woke**, and what woke it may be a file
+        // that somebody else wrote (#635).
+        j.bypass = s.bypass && !woken;
 
         // What is left of what they may have. Reaching it ends the prompt as
         // reaching `rounds` does, and says so.
@@ -1139,7 +1166,7 @@ int main(int argc, char** argv) {
             if(next == leave::automatic) {
                 s.unattended = true;
 
-                if(!o.box.on || !jlib::apps::sandbox::missing().empty())
+                if(!s.bypass && (!o.box.on || !jlib::apps::sandbox::missing().empty()))
                     t.add(kind::note, "auto is for edits here: with no sandbox, commands are asked about all the same");
             }
 

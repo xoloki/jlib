@@ -175,6 +175,14 @@ std::string literal(const std::string& text) {
     return out;
 }
 
+/** A letter in a regular expression, for a rule that takes no notice of case. */
+std::string either(char c, bool careful) {
+    if(careful && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
+        return std::string("[") + lower(c) + char(lower(c) - 'a' + 'A') + "]";
+
+    return literal(std::string(1, c));
+}
+
 /** What covers() says, for paths under `root`, as a regular expression. */
 std::string regex_for(const rule& r, const std::string& root) {
     std::string p = r.pattern;
@@ -202,12 +210,25 @@ std::string regex_for(const rule& r, const std::string& root) {
         }
         else if(c == '*') out += "[^/]*";
         else if(c == '?') out += "[^/]";
-        else if(careful && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
-            out += std::string("[") + lower(c) + char(lower(c) - 'a' + 'A') + "]";
-        else out += literal(std::string(1, c));
+        else out += either(c, careful);
     }
 
     return out + (careful ? "(/.*)?$" : directory ? "/.*$" : "$");
+}
+
+/**
+ * Close what `r` is about, and have what is above that stay where it is (#636).
+ *
+ * As far as the pattern says which that is. A name is closed wherever it goes,
+ * and to hold all that a star could be would be to hold what is no part of it:
+ * one is taken for a name with a star in it, which most likely nothing has.
+ */
+void close_all_of(const rule& r, const std::string& root, std::vector<closure>& into) {
+    into.push_back({ false, regex_for(r, root) });
+
+    const std::string p = r.pattern.compare(0, 2, "./") == 0 ? r.pattern.substr(2) : r.pattern;
+
+    for(const closure& c : keep_above(root, p.substr(0, p.find_last_not_of('/') + 1))) into.push_back(c);
 }
 
 /** Whether a shell would take all of `command` for one, with nothing in it that
@@ -502,10 +523,24 @@ closure close_path(const std::string& path) {
     return { false, "^" + literal(path) + "(/.*)?$" };
 }
 
+std::vector<closure> keep_above(const std::string& root, const std::string& path) {
+    std::vector<closure> out;
+
+    std::string at = "^" + literal(root == "/" ? "" : root) + "/";
+
+    for(const char c : path) {
+        if(c == '/') out.push_back({ false, at + "$", true });
+
+        at += either(c, true);
+    }
+
+    return out;
+}
+
 std::vector<closure> gate::closed(act what, const std::string& root, const memory& known, bool ours) const {
     std::vector<closure> out;
 
-    const auto close = [&](const rule& r) { out.push_back({ false, regex_for(r, root) }); };
+    const auto close = [&](const rule& r) { close_all_of(r, root, out); };
     const auto open = [&](const std::string& pattern) {
         rule r;
 
@@ -550,7 +585,16 @@ std::vector<closure> gate::closed(act what, const std::string& root, const memor
             out.push_back({ true, "^" + literal(root + "/" + g.substr(one.size())) + "$" });
     }
 
-    for(const rule& r : m_rules) if(r.what == what && r.says == answer::deny) close(r);
+    for(const closure& c : denied(what, root)) out.push_back(c);
+
+    return out;
+}
+
+std::vector<closure> gate::denied(act what, const std::string& root) const {
+    std::vector<closure> out;
+
+    for(const rule& r : m_rules)
+        if(r.what == what && r.says == answer::deny) close_all_of(r, root, out);
 
     return out;
 }

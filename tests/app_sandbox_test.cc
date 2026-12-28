@@ -483,6 +483,16 @@ static int all(const std::string& self) {
                                   "hunter2"));
         ok("  by another name" + who, !has(run("mv .env b; cat b; cp .env c; cat c; ln .env d; cat d").output, "hunter2") &&
            fs::exists(project + "/.env"));
+        // Nor by where it is (#636).
+        put(project + "/in/the/deep/id_rsa", "hunter2\n");
+        const std::vector<jlib::apps::rules::closure> before = m->unread;
+        m->unread = { jlib::apps::rules::close_path(project + "/in/the/deep/id_rsa") };
+        for(const auto& c : jlib::apps::rules::keep_above(project, "in/the/deep/id_rsa")) m->unread.push_back(c);
+        ok("  by the name of what it is in" + who, !has(run("mv in/the/deep x; cat x/id_rsa; mv in/the y; cat y/deep/id_rsa; mv in z; cat z/the/deep/id_rsa").output, "hunter2") &&
+           fs::exists(project + "/in/the/deep/id_rsa"));
+        if(!m->reads_only) ok("  where all else can be done", run("echo x > in/the/deep/b && mv in/the/deep/b in/the/c && rm in/the/c && mkdir in/d && mv in/d in/e && rmdir in/e").status == 0);
+        m->unread = before;
+        fs::remove_all(project + "/in");
         ok("  and not what is only like one" + who, has(run("cat .env.example").output, "KEY="));
         put(project + "/.claude/skills/a/SKILL.md", "do this\n");
         ok("a project's skills are read and not written" + who, run("cat .claude/skills/a/SKILL.md").output == "do this\n" &&
@@ -493,6 +503,33 @@ static int all(const std::string& self) {
         ok("the instructions are read and not written" + who, run("cat AGENTS.md").output == "read this\n" &&
            run("echo x >> AGENTS.md").status != 0 && run("rm AGENTS.md").status != 0 && run("mv AGENTS.md e").status != 0);
         ok("  and what is no secret is" + who, run("cat a.cc").status == 0);
+    }
+
+    // For one that is held to nothing else (#635).
+    {
+        put(project + "/deny/me/a", "hunter2\n");
+        put(project + "/made/b", "b\n");
+
+        sandbox::manner only;
+        only.box.on = false;
+        only.unread = { jlib::apps::rules::close_path(project + "/deny/me") };
+        for(const auto& c : jlib::apps::rules::keep_above(project, "deny/me")) only.unread.push_back(c);
+        only.unwritten = { jlib::apps::rules::close_path(project + "/made") };
+        const auto run = [&](const std::string& c) { return sh(c, project, only); };
+
+        ok("one that is not confined has nothing closed to it", run("cat deny/me/a").output == "hunter2\n" && sandbox::explain(only).empty());
+        only.closed_all_the_same = true;
+        ok("  unless it is to be all the same", !has(run("cat deny/me/a; mv deny/me x; cat x/a; mv deny y; cat y/me/a; cp -R deny z; cat z/me/a").output, "hunter2") &&
+           fs::exists(project + "/deny/me/a"));
+        ok("  or to be written", run("cat made/b").output == "b\n" && run("echo x >> made/b").status != 0 && run("mv made m").status != 0);
+        ok("  and that is all: it writes where it likes", run("echo x > " + home + "/made-there && echo x > .git/made-there && cat .env").output == "hunter2\n" &&
+           fs::exists(home + "/made-there"));
+        ok("  which it is told", has(sandbox::explain(only), "The user's rules close some files"));
+        fs::remove(home + "/made-there");
+        fs::remove(project + "/.git/made-there");
+        fs::remove_all(project + "/deny");
+        fs::remove_all(project + "/z");
+        fs::remove_all(project + "/made");
     }
 
     confined.unread.clear();

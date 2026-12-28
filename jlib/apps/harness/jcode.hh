@@ -506,6 +506,13 @@ struct guard {
     /** Whether a model may run commands (#543), and not only the build. */
     bool commands = false;
 
+    /**
+     * Nobody is asked about anything (#635), for somebody to whom the machine
+     * itself is the wall. **What is denied is denied here as well.** It says
+     * nothing of the sandbox, which is `how`.
+     */
+    bool bypass = false;
+
     /** What programs in them are lent (#580). */
     std::vector<lend::loan> loans;
 

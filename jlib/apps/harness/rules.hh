@@ -181,11 +181,19 @@ struct closure {
     bool open = false;
     std::string regex;
 
+    /** It is not closed, and is only to stay where it is: what is in it would
+     *  have another name if it had. */
+    bool stays = false;
+
     bool operator==(const closure&) const = default;
 };
 
 /** One for a file or a directory by its path, and all that is in it. */
 closure close_path(const std::string& path);
+
+/** The directories that `path` is in, from `root` down and without it, each to
+ *  stay where it is. */
+std::vector<closure> keep_above(const std::string& root, const std::string& path);
 
 /**
  * The rules in force.
@@ -266,6 +274,10 @@ public:
      */
     std::vector<closure> closed(act what, const std::string& root, const memory& known,
                                 bool ours = true) const;
+
+    /** What a `deny` of the user's closes, and nothing else: for a program that
+     *  is held to no more than that (#635). */
+    std::vector<closure> denied(act what, const std::string& root) const;
 
     /** The patterns of the user's own that let `what` through. */
     std::vector<std::string> allowed(act what) const;

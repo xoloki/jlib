@@ -3935,6 +3935,126 @@ static void rules_held() {
                 yes = false;
             }
 
+            // A secret that git ignores, by the name of what it is in (#636).
+            if(sandbox && std::system(("git init -q " + root + "/repo 2>/dev/null").c_str()) == 0) {
+                put("repo/.gitignore", ".env\n");
+                std::filesystem::create_directory(root + "/repo/deploy");
+                put("repo/deploy/.env", "KEY=hunter2\n");
+
+                jcode::guard there = may;
+                there.gate.follow(std::make_shared<std::atomic<rules::leave> >(rules::leave::automatic));
+
+                for(const jcode::tool& t : jcode::toolbox(root + "/repo", "", 64 * 1024, there))
+                    if(t.name == "run") {
+                        asked.clear();
+                        r = t.run("{\"writes\":true,\"command\":\"mv deploy d2; cat deploy/.env d2/.env\"}");
+                        ok("a secret is not read by moving what it is in", r.find("hunter2") == std::string::npos && asked.empty() &&
+                           get("repo/deploy/.env") == "KEY=hunter2\n", r);
+                        r = t.run("{\"writes\":true,\"command\":\"echo x > deploy/new && mv deploy/new new && cat new\"}");
+                        ok("  and all else there can be moved", r.find("exit 0\nx\n") == 0, r);
+                    }
+
+                std::filesystem::remove_all(root + "/repo");
+            }
+
+            // Nobody is asked about anything (#635), and nothing holds it but a deny.
+            {
+                const jcode::guard was = may;
+                const std::string there = base + "/unheld";
+
+                may.bypass = true;
+                may.how.box.on = false;
+                yes = false;
+
+                r = run("echo x > " + there + " && cat .env");
+                ok("with bypass a command is run, wherever it writes", asked.empty() && std::ifstream(there).good() && r.find("exit 0\nTOKEN=") == 0, r);
+                if(sandbox) {
+                    r = run("/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo free");
+                    ok("  in no sandbox", r == "exit 0\nfree\n", r);
+                }
+                r = run("exit 3");
+                ok("  and is told of none", r == "exit 3\n", r);
+                r = run("echo " + std::string(5000, 'x'));
+                ok("  however long it is", r.find("exit 0\nxxx") == 0 && asked.empty(), r.substr(0, 80));
+                ok("  which is what the model is told", tool("run").description.find("nobody is asked first") != std::string::npos &&
+                   tool("run").description.find("The user is asked") == std::string::npos && tool("run").parameters.find("the user is asked") == std::string::npos,
+                   tool("run").description + tool("run").parameters);
+                ok("  what would not be seen as it is still is not", run("echo a\033[2K").find("error: ") == 0);
+
+                asked.clear();
+                r = tool("read_file").run(R"({"path":".env"})");
+                ok("a secret is read", r.find("TOKEN=") != std::string::npos && asked.empty(), r);
+                ok("  and it is known that it was, for a prompt that asks", !may.memory->secrets.empty());
+                run("true");
+                ok("  after which nothing is asked either", build() && asked.empty());
+                ok("  and nothing was agreed to by it", !may.memory->built && may.memory->granted == was.memory->granted);
+                may.bypass = false;
+                build();
+                ok("  so that the next one that asks does", asked.size() == 1 && asked[0].find("was read in this session") != std::string::npos, asked.empty() ? "" : asked[0]);
+                may.bypass = true;
+
+                // An edit, of one that is always asked about.
+                {
+                    jcode::reply e;
+                    e.edits.resize(1);
+                    e.edits[0].name = "AGENTS.md";
+                    e.edits[0].content = "by a model\n";
+                    int times = 0;
+                    const auto no = [&](const jcode::result&) { times++; return jcode::consent::no; };
+                    jcode::deliver(e, root, [](const std::string&) {}, no, false, 0, may);
+                    ok("an edit is made", times == 0 && get("AGENTS.md") == "by a model\n", get("AGENTS.md"));
+                    e.edits[0].name = ".git/config";
+                    jcode::deliver(e, root, [](const std::string&) {}, no, false, 0, may);
+                    ok("  but none in .git", get(".git/config") != "by a model\n");
+
+                    for(const char* const l : { "read secrets/", "edit kept/", "run *forbidden*", "outside *not-there*", "outside echo built" }) {
+                        rules::rule d;
+                        rules::parse(rules::answer::deny, l, "here", d);
+                        may.gate.add(d);
+                    }
+
+                    std::filesystem::create_directories(root + "/secrets");
+                    std::filesystem::create_directories(root + "/kept");
+                    put("secrets/a", "swordfish\n");
+                    put("kept/a", "as it was\n");
+                    e.edits[0].name = "kept/a";
+                    jcode::deliver(e, root, [](const std::string&) {}, no, false, 0, may);
+                    ok("what is denied is denied: an edit", get("kept/a") == "as it was\n");
+                }
+
+                ok("  a read", tool("read_file").run(R"({"path":"secrets/a"})").find("is not allowed here") != std::string::npos);
+                ok("  a command", run("true; echo forbidden").find("is not allowed here") != std::string::npos);
+                ok("  one that is not to be run outside", run("echo not-there").find("is not allowed here") != std::string::npos);
+                ok("  a build that is not", tool("build", "echo built").name.empty());
+
+                if(sandbox) {
+                    r = run("cat secrets/a; mv secrets s; cat s/a; echo x >> kept/a; echo and on");
+                    ok("  and by a command too", r.find("swordfish") == std::string::npos && get("kept/a") == "as it was\n" && r.find("and on\n") != std::string::npos, r);
+                    r = run("cat secrets/a");
+                    ok("  which is told why", r.find("exit 1\n[The user's rules close some files") == 0, r);
+                    std::remove(there.c_str());
+                    run("echo x > " + there);
+                    ok("  and is held to nothing else", std::ifstream(there).good());
+
+                    // Where somebody says yes to one outside it is the same.
+                    may.bypass = false;
+                    may.how.box.on = true;
+                    yes = true;
+                    r = run("cat secrets/a", ", \"outside\": \"why not\"");
+                    ok("  nor when it is agreed to outside", asked.size() == 1 && r.find("swordfish") == std::string::npos, r);
+                    yes = false;
+                }
+
+                ok("nobody was asked", sandbox || asked.empty());
+
+                may = was;
+                may.memory->secrets.clear();
+                may.memory->built = false;
+                std::filesystem::remove_all(root + "/secrets");
+                std::filesystem::remove_all(root + "/kept");
+                std::remove((root + "/AGENTS.md").c_str());
+            }
+
             r = run("echo x > made", W);
             ok("one that writes is asked about, and no is no", r.find("error: the user was asked, and said no to running") == 0 &&
                get("made").empty() && asked.size() == 1 && lasting == sandbox, r);

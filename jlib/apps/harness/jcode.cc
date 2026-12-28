@@ -879,6 +879,10 @@ std::string refused(const guard& may, rules::act what, const std::string& target
     if(r.says == rules::answer::deny)
         return "error: " + doing + " is not allowed here (" + r.why + "). Go on without it.";
 
+    // **And nothing is remembered as agreed to**: the next prompt may be one that
+    // asks.
+    if(may.bypass) return std::string();
+
     rules::memory& known = *may.memory;
 
     // **A build can send out what a model has read**, so once it has read
@@ -1333,8 +1337,11 @@ void close_to(sandbox::manner& how, const guard& may, const std::string& root, b
                     if(!f.empty() && f.back() == '/') f.pop_back();
 
                     // One that was agreed to is opened again below.
-                    if(may.gate.judge(rules::act::read, f, top + "/" + f).says != rules::answer::allow)
-                        how.unread.push_back(rules::close_path(top + "/" + f));
+                    if(may.gate.judge(rules::act::read, f, top + "/" + f).says == rules::answer::allow) continue;
+
+                    how.unread.push_back(rules::close_path(top + "/" + f));
+
+                    for(const rules::closure& c : rules::keep_above(top, f)) how.unread.push_back(c);
                 }
             }
         }
@@ -1346,6 +1353,24 @@ void close_to(sandbox::manner& how, const guard& may, const std::string& root, b
         how.unread.push_back(c);
 
     how.unwritten = may.gate.closed(rules::act::edit, top, *may.memory);
+}
+
+/** What is closed to one that nothing confines: **what a `deny` of the user's
+ *  names, and that whatever else is let go** (#635). */
+void close_denied(sandbox::manner& how, const guard& may, const std::string& root) {
+    const std::string top = under(root, ".");
+
+    how.unread = may.gate.denied(rules::act::read, top);
+    how.unwritten = may.gate.denied(rules::act::edit, top);
+    how.closed_all_the_same = true;
+}
+
+/** What a model is told of where one that failed was run, on a line of its own,
+ *  or nothing. */
+std::string where_it_ran(const sandbox::manner& how) {
+    const std::string said = sandbox::explain(how);
+
+    return said.empty() ? said : said + "\n";
 }
 
 /** `text` in at most `cap` bytes, and of a longer one the end as well: that is
@@ -1652,7 +1677,7 @@ std::string perform(const std::string& command, const std::string& root, sandbox
 
         return "exit " + std::to_string(o.status) + "\n" +
                (o.late ? "[It was stopped after " + std::to_string(how.most.count()) + " seconds]\n" : "") +
-               (o.status && !o.late && confined ? sandbox::explain(how) + "\n" : "") +
+               (o.status && !o.late ? where_it_ran(how) : "") +
                both_ends(o.output, 32 * 1024);
     }
     catch(std::exception& e) {
@@ -1686,18 +1711,21 @@ tool command_tool(const std::string& root, const guard& may) {
         (held ? "It runs in a sandbox with no network. Unless writes is true it can change nothing, except in "
                 "$TMPDIR, and runs without the user being asked. Set writes to true for what has to change "
                 "files, build, run tests, or stage or switch branches with git: the user is then asked first."
+              : may.bypass ? "It runs as the user would run it: in no sandbox, with the network and all of the user's "
+                             "files, and nobody is asked first. What it does outside of the project cannot be undone, so "
+                             "change nothing there that was not asked for."
               : "The user is asked first.") +
         lent(may, held) + (held ? about_outside(may) : "") +
         " For reading a file or finding a string, read_file and search are better.";
     t.parameters = std::string(
         R"({"type":"object","properties":{"command":{"type":"string",)"
         R"("description":"the command, as it would be typed"},)"
-        R"("writes":{"type":"boolean","description":"it changes files, builds, or runs tests; default false"},)"
-        R"("also_reads":{"type":"array","items":{"type":"string"},"description":)"
-        R"("paths outside of the project that it has to read; the user is asked"},)"
-        R"("also_writes":{"type":"array","items":{"type":"string"},"description":)"
-        R"("paths outside of the project that it has to write; the user is asked"},)") +
-        (held ? R"("outside":{"type":"string","description":"why it has to run outside of the sandbox, in a few words"},)" : "") +
+        R"("writes":{"type":"boolean","description":"it changes files, builds, or runs tests; default false"},)") +
+        (held ? R"("also_reads":{"type":"array","items":{"type":"string"},"description":)"
+                R"("paths outside of the project that it has to read; the user is asked"},)"
+                R"("also_writes":{"type":"array","items":{"type":"string"},"description":)"
+                R"("paths outside of the project that it has to write; the user is asked"},)"
+                R"("outside":{"type":"string","description":"why it has to run outside of the sandbox, in a few words"},)" : "") +
         R"("seconds":{"type":"integer","description":"the most it may take, 120 if not given, at most 3600"}},)"
         R"("required":["command"]})";
 
@@ -1722,7 +1750,8 @@ tool command_tool(const std::string& root, const guard& may) {
 
         const bool here = shown.size() <= 160 && command.find('\n') == std::string::npos;
         const std::string brief = here ? shown : shown.substr(0, whole_characters(shown, 100)) + " ... (all of it is above)";
-        const bool too_long = command.size() > 4000 || std::count(command.begin(), command.end(), '\n') > 40;
+        // Which nobody has to see where nobody is asked.
+        const bool too_long = !may.bypass && (command.size() > 4000 || std::count(command.begin(), command.end(), '\n') > 40);
 
         const std::string TOO_LONG = "error: nothing of it was run, no line and no file that it would have written: it is too "
                                      "long to ask the user about. Put it in a file, as an edit, and run that.";
@@ -1754,6 +1783,7 @@ tool command_tool(const std::string& root, const guard& may) {
             sandbox::manner how = may.how;
 
             how.box.on = false;
+            close_denied(how, may, root);
             how.where = top;
             how.most = std::chrono::seconds(std::min<std::size_t>(seconds, 3600));
 
@@ -1783,7 +1813,7 @@ tool command_tool(const std::string& root, const guard& may) {
 
         // Leave to do what can only change the project is none where nothing
         // holds it to that.
-        if(as == rules::act::outside) r = loose;
+        if(as == rules::act::outside || (!held && loose.says == rules::answer::deny)) r = loose;
         else if(!held && r.says == rules::answer::allow && r.why == rules::BY_LEAVE)
             r = { rules::answer::ask, "nothing would confine it, and auto is only for what is confined" };
 
@@ -1900,8 +1930,11 @@ tool command_tool(const std::string& root, const guard& may) {
         how.shares_scratch = true;
         how.most = std::chrono::seconds(std::min<std::size_t>(seconds, 3600));
 
-        if(!held) how.box.on = false;
-        else close_to(how, may, root, !writes);
+        if(held) close_to(how, may, root, !writes);
+        else {
+            how.box.on = false;
+            close_denied(how, may, root);
+        }
 
         // With nothing to hold it there is no telling the two apart.
         if(!held) how.kept_back.clear();
@@ -2249,8 +2282,11 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
             while(words >> one) argv.push_back(one);
         }
 
+        const bool held = may.how.box.on && sandbox::missing().empty();
+
         if(!argv.empty() &&
-           may.gate.judge(rules::act::run, build).says != rules::answer::deny) {
+           may.gate.judge(rules::act::run, build).says != rules::answer::deny &&
+           (held || may.gate.judge(rules::act::outside, build).says != rules::answer::deny)) {
             tool t;
 
             t.name = "build";
@@ -2258,7 +2294,7 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                             ") and answer with its output.";
             t.parameters = R"({"type":"object","properties":{}})";
 
-            t.run = [argv, build, cap, may, root](const std::string&) -> std::string {
+            t.run = [argv, build, cap, may, root, held](const std::string&) -> std::string {
                 const std::string no = refused(may, rules::act::run, build,
                                                may.gate.judge(rules::act::run, build));
 
@@ -2270,8 +2306,11 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                     // Yes to one that is not confined is yes to that.
                     sandbox::manner how = may.how;
 
-                    if(!sandbox::missing().empty()) how.box.on = false;
-                    else if(how.box.on) close_to(how, may, root, false);
+                    if(held) close_to(how, may, root, false);
+                    else {
+                        how.box.on = false;
+                        close_denied(how, may, root);
+                    }
 
                     const being_run now(may, build);
 
@@ -2282,7 +2321,7 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                     // would try to mend what is not broken: at the top, where
                     // it is not what is cut off.
                     return capped("exit " + std::to_string(o.status) + "\n" +
-                                  (o.status && how.box.on ? sandbox::explain(how) + "\n" : "") +
+                                  (o.status ? where_it_ran(how) : "") +
                                   o.output, cap);
                 }
                 catch(std::exception& e) {
@@ -4274,7 +4313,7 @@ delivered deliver(const reply& r, const std::string& root, const teller& say,
 
         const std::string one = std::string(rules::spell(rules::act::edit)) + " " + real;
 
-        if(said.says == rules::answer::ask && !may.memory->granted.count(one)) {
+        if(said.says == rules::answer::ask && !may.bypass && !may.memory->granted.count(one)) {
             const consent c = ask ? ask(d) : consent::no;
 
             if(c == consent::stop) stopped = true;
