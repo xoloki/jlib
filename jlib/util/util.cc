@@ -187,13 +187,6 @@ namespace jlib {
             return ret;
         }
 
-        bool icontains(const std::string& s, const std::string& t) {
-            // Compared against npos, not cast to int.  This used to read
-            // `(int)upper(s).find(...) != -1`, which truncates npos on a
-            // 64-bit size_type and reported a match for every string.
-            return (s.size() >= t.size() && upper(s).find(upper(t)) != std::string::npos);
-        }
-        
         
         bool iequals(const std::string& s, const std::string& t) {
             return ( upper(s) == upper(t) );
@@ -487,6 +480,13 @@ namespace jlib {
                         continue;
                     }
 
+                    // The end of a line, as a mail on its way has them. Its CR
+                    // was encoded, and so there were two at the other end.
+                    if(c == '\r' && i + 1 < s.size() && s[i + 1] == '\n') {
+                        out += '\r';
+                        continue;
+                    }
+
                     // Rule 3: whitespace may stand for itself, but not at the
                     // end of a line, where transport would strip it.
                     const bool trailing = (c == ' ' || c == '\t') &&
@@ -507,7 +507,7 @@ namespace jlib {
                         out += static_cast<char>(c);
                     }
                     else if(c == '\r') {
-                        // A bare CR, since CRLF was handled above.
+                        // Alone: with an LF after it, it was handled above.
                         out += "=0D";
                     }
                     else {

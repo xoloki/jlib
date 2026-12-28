@@ -139,10 +139,6 @@ namespace jlib {
             return m_attach;
         }
 
-        void Email::build() {
-            build_mime(m_raw, *this);
-        }
-
         std::string Email::operator[](const std::string& key) const {
             return m_headers[key];
         }

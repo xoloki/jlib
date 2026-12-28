@@ -21,9 +21,9 @@
 // Framing: where a message ends, and how a byte that looks like the end is
 // kept from being mistaken for one.
 //
-// SMTP and POP3 both terminate a body with a "." on a line by itself and both
-// call the escaping that makes that safe "transparency"; IMAP does not, and
-// counts octets instead.  All three were wrong here in the same way -- each
+// POP3 terminates a body with a "." on a line by itself, and calls the escaping
+// that makes that safe "transparency"; IMAP does not, and counts octets instead.
+// SMTP does as POP3, and is in net_smtp_test.  All three were wrong here in the same way -- each
 // trusted something that is not the framing to tell it where the framing was.
 
 #include <jlib/net/net.hh>
@@ -35,8 +35,6 @@
 #include <sstream>
 #include <string>
 
-using jlib::net::dot_stuff;
-using jlib::net::dot_unstuff;
 using jlib::net::Pop3;
 namespace imap = jlib::net::imap;
 
@@ -60,85 +58,6 @@ static std::string show(const std::string& s) {
     }
 
     return out;
-}
-
-static void smtp_auth_mechanisms() {
-    std::cout << "\nwhich SASL mechanisms an EHLO reply offers:\n";
-
-    using jlib::net::smtp::has_auth_mechanism;
-
-    // The shape that was rejected outright.  RFC 4954 4 does not say the
-    // mechanisms come on one line, and a server is free to spread them; the
-    // scan here stopped at the first AUTH line and threw if PLAIN was not on
-    // that one, so this server -- which does offer PLAIN -- could not be
-    // authenticated to at all.
-    const std::list<std::string> split = { "PIPELINING", "AUTH GSSAPI",
-                                           "AUTH PLAIN LOGIN", "STARTTLS" };
-
-    ok("a mechanism on the second of two AUTH lines is found",
-       has_auth_mechanism(split, "PLAIN"));
-    ok("and one on the first still is", has_auth_mechanism(split, "GSSAPI"));
-    ok("one that is not there is not found", has_auth_mechanism(split, "CRAM-MD5") == false);
-
-    // The other half: find() matched anywhere in the line, so a mechanism
-    // whose name merely contains PLAIN counted as PLAIN.  Comparing whole
-    // tokens is the fix, and this is the case that tells the two apart.
-    ok("a longer name that contains the wanted one does not count",
-       has_auth_mechanism({ "AUTH XPLAINTEXT NTLM" }, "PLAIN") == false);
-
-    ok("the comparison ignores case",
-       has_auth_mechanism({ "auth plain" }, "PLAIN"));
-
-    // Not in the RFC; emitted for years by servers humouring a broken client
-    // of the day, and still emitted by some.  Reading it costs nothing.
-    ok("the old AUTH=PLAIN spelling is read too",
-       has_auth_mechanism({ "AUTH=PLAIN" }, "PLAIN"));
-
-    ok("a reply with no AUTH at all offers nothing",
-       has_auth_mechanism({ "PIPELINING", "STARTTLS" }, "PLAIN") == false);
-}
-
-static void smtp_transparency() {
-    std::cout << "dot-stuffing, RFC 5321 4.5.2:\n";
-
-    // The case the whole mechanism exists for, and the one the old code did
-    // nothing about.  ".signature" is a line that starts with a dot and is not
-    // a lone dot; unstuffed, the server sees ".signature" mid-body, which is
-    // not the terminator, so this one is only *half* the story --
-    ok("a line beginning with a dot gets another",
-       dot_stuff("hello\r\n.signature\r\n") == "hello\r\n..signature\r\n",
-       show(dot_stuff("hello\r\n.signature\r\n")));
-
-    // -- and this is the other half.  A lone "." inside the body ends the
-    // DATA command where it stands, and everything after it is read by the
-    // server as SMTP commands.
-    ok("and so does a line that is only a dot",
-       dot_stuff("hello\r\n.\r\nworld\r\n") == "hello\r\n..\r\nworld\r\n",
-       show(dot_stuff("hello\r\n.\r\nworld\r\n")));
-
-    // The first line is a line.
-    ok("including the first line",
-       dot_stuff(".hello\r\nworld\r\n") == "..hello\r\nworld\r\n",
-       show(dot_stuff(".hello\r\nworld\r\n")));
-
-    // And a line with no dot is left exactly alone -- this is what the old
-    // code got wrong in the other direction, rewriting "\r\n.\r\n" as
-    // "\r\n. \r\n" and putting a space into the sender's message.
-    ok("a body with no leading dots is untouched",
-       dot_stuff("hello\r\nworld. and more\r\n") == "hello\r\nworld. and more\r\n");
-
-    ok("an empty body is untouched", dot_stuff("").empty());
-
-    ok("and a final line with no CRLF still counts",
-       dot_stuff("a\r\n.b") == "a\r\n..b", show(dot_stuff("a\r\n.b")));
-
-    // The two are inverses, which is the property that matters: what the
-    // receiver reconstructs is what the sender wrote.
-    for(const char* s : { "hello\r\n.signature\r\n", ".\r\n", "..\r\n...\r\n",
-                          "a\r\n\r\n.\r\nb\r\n", "", ".", "no dots here\r\n" }) {
-        ok(std::string("round trip: \"") + show(s) + "\"",
-           dot_unstuff(dot_stuff(s)) == s, show(dot_unstuff(dot_stuff(s))));
-    }
 }
 
 static void pop3_framing() {
@@ -259,8 +178,6 @@ static void imap_literals() {
 int main() {
     std::cout << std::unitbuf;
 
-    smtp_auth_mechanisms();
-    smtp_transparency();
     pop3_framing();
     imap_literals();
 
