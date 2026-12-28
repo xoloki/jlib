@@ -157,8 +157,9 @@ protected:
         c.blocks.push_back({});
         c.blocks.back().type = page::block::kind::rule;
 
-        std::string says = "A mail in this one\nFrom: " + everybody(h, "From");
-        for(const char* const name : { "Date", "Subject" }) if(!h.text(name).empty()) says += "\n" + std::string(name) + ": " + h.text(name);
+        // Each on a line, and not on two if there is a line break in what it says.
+        std::string says = "A mail in this one\nFrom: " + clean(everybody(h, "From"));
+        for(const char* const name : { "Date", "Subject" }) if(!h.text(name).empty()) says += "\n" + std::string(name) + ": " + clean(h.text(name));
 
         c.blocks.push_back(paragraph(says));
         add(std::move(c));
@@ -308,7 +309,7 @@ public:
             b.region = m_in.index(page.regions.size());
             b.apart = m_in.number() != 0;
             b.own = m_in.number();
-            b.text = pieces();
+            b.text = pieces(b.type == page::block::kind::code);
 
             for(std::size_t rows = m_in.count(ANY); rows; rows--) {
                 b.rows.emplace_back();
@@ -321,7 +322,7 @@ public:
                     c.columns = int(std::max<std::size_t>(std::min(m_in.number(), left), 1));
                     left -= std::min(left, std::size_t(c.columns));
                     c.heading = m_in.number() != 0;
-                    c.text = pieces();
+                    c.text = pieces(false);
                     b.rows.back().push_back(std::move(c));
                 }
             }
@@ -350,12 +351,14 @@ private:
         return in;
     }
 
-    page::pieces pieces() {
+    /** @param tabs whether they are for whoever lays it out, who knows of them only in code */
+    page::pieces pieces(bool tabs) {
         page::pieces all;
 
         for(std::size_t n = m_in.count(std::size_t(-1)); n; n--) {
             page::piece p;
             p.text = clean(m_in.string(), true);
+            if(!tabs) std::replace(p.text.begin(), p.text.end(), '\t', ' ');
             p.looks = unsigned(m_in.number()) & unsigned(page::BOLD | page::ITALIC | page::CODE | page::STRUCK | page::PICTURE);
             p.link = m_in.index(page.links.size());
             p.picture = m_in.index(page.pictures.size());

@@ -1,0 +1,19 @@
+From: a@b.c
+Content-Type: multipart/mixed; boundary=B
+
+--B
+
+see this
+--B
+Content-Type: application/pdf; name="a.pdf"
+Content-Disposition: attachment; filename*=utf-8''%C3%96.pdf
+Content-Transfer-Encoding: base64
+
+aGVsbG8=
+--B
+Content-Type: message/rfc822
+
+From: in@side.examÿÿ~	§êîÓject: inner
+
+text
+--B--
