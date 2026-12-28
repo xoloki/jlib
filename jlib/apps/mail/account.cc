@@ -219,7 +219,7 @@ std::vector<entry> account::before(const std::vector<unsigned long>& known, std:
     for(const imap::response& r : m_imap.uid(*m_sock, "FETCH", set + " (UID)"))
         if(r.name() == "FETCH" && r.attributes().count("UID") && (!first || r.number() < first)) first = r.number();
 
-    if(!first) throw std::runtime_error("this list is not what is there any more: r fetches it again");
+    if(!first) throw std::runtime_error("this list is not what is there any more: c fetches it again");
     if(first == 1) return {};
 
     return entries(m_imap.command(*m_sock, "FETCH " + std::to_string(first > how_many ? first - how_many : 1) + ":" + std::to_string(first - 1) + " " + WHAT));
@@ -303,7 +303,7 @@ account::moved account::move(unsigned long uid, const std::string& to) {
         look(end);
 
         // To move what is not there is no error to a server.
-        if(!gone) throw std::runtime_error("it is not here any more, and r shows what is");
+        if(!gone) throw std::runtime_error("it is not here any more, and c shows what is");
 
         return m;
     }
@@ -313,7 +313,7 @@ account::moved account::move(unsigned long uid, const std::string& to) {
 
     for(const imap::response& r : m_imap.command(*m_sock, "UID COPY " + where, &end)) look(r);
     look(end);
-    if(!gone) throw std::runtime_error("it is not here any more, and r shows what is");
+    if(!gone) throw std::runtime_error("it is not here any more, and c shows what is");
 
     m_imap.uid(*m_sock, "STORE", which + " +FLAGS.SILENT (\\Deleted)");
     m_imap.uid(*m_sock, "EXPUNGE", which);

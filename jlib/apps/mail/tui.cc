@@ -71,7 +71,7 @@ const char* const HELP =
     "  Enter, Right     open it; so does a click\n"
     "  /                those with some words in them, which the server looks for\n"
     "  o                the folders\n"
-    "  r                look for new mail\n"
+    "  c                check for new mail\n"
     "  d                to the trash, and a to where the account keeps what is done with\n"
     "  U                bring back the last one that went to either\n"
     "  u                mark it as not read, or as read\n"
@@ -225,7 +225,7 @@ struct errand {
         }
 
         try {
-            if(validity && c->at.validity() != validity) throw std::runtime_error("this folder is not what it was: r fetches the list again");
+            if(validity && c->at.validity() != validity) throw std::runtime_error("this folder is not what it was: c fetches the list again");
             f(c->at);
         }
         catch(std::exception&) {
@@ -766,7 +766,7 @@ void mailer::bring_back() {
         item it = g->it;
         it.is.uid = now->uid;
 
-        if(!now->uid) return say("It is back: r shows it");
+        if(!now->uid) return say("It is back: c shows it");
 
         put_back(it, g->from, now->validity, keys == m_keys);
         say("It is back" + (g->from == m_folder ? std::string() : " in " + account::spelled(g->from)));
@@ -811,7 +811,7 @@ void mailer::open() {
 
         e.at(folder, false, [&](account& a) {
             // Another mail's, if the folder has been made again since.
-            if(a.validity() != validity) throw std::runtime_error("this folder is not what it was: r fetches the list again");
+            if(a.validity() != validity) throw std::runtime_error("this folder is not what it was: c fetches the list again");
             raw = a.raw(uid);
         });
 
@@ -996,6 +996,9 @@ bool mailer::key_anywhere(int c) {
         case 'a': away(account::use::archive); return true;
         case 'U': bring_back(); return true;
 
+        // Kept for that, and until then for whoever remembers it from before.
+        case 'r': say("r is to be for a reply, which jicama does not write yet: c checks for new mail"); return true;
+
         case 'u':
             if(at >= m_items.size()) return true;
             seen(m_items[at].is.uid, !m_items[at].is.seen);
@@ -1043,7 +1046,7 @@ void mailer::key_in_list(int c) {
 
     case '/': if(m_at == place::list) asking(ask::search); break;
     case 'o': if(m_at == place::list) folders(); break;
-    case 'r': if(m_at == place::list) fetch(m_folder, m_words); else folders(); break;
+    case 'c': if(m_at == place::list) fetch(m_folder, m_words); else folders(); break;
 
     default: if(c > 32 && c < 127) say(std::string("Nothing is done by ") + char(c) + ": ? says what is");
     }
@@ -1097,7 +1100,7 @@ void mailer::key(int c) {
     // Whatever else it would do, there is something to be stopped.
     if(c == 27 && m_errand) {
         drop();
-        return say(m_loaded ? "Stopped" : "Stopped: r tries again");
+        return say(m_loaded ? "Stopped" : "Stopped: c tries again");
     }
 
     say("");
