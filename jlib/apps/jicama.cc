@@ -92,8 +92,9 @@ void usage(std::ostream& to) {
           "  --no-mouse          leave the mouse to the terminal: dragging selects\n"
           "  --help\n"
           "\n"
-          "Nothing is changed on the server, not even what has been read, nothing is\n"
-          "kept on disk, and nothing that a mail has somewhere else is fetched.\n";
+          "A mail that is opened is marked as read. Nothing is ever erased, only moved\n"
+          "to the trash. Nothing is kept on disk, and nothing that a mail has somewhere\n"
+          "else is fetched.\n";
 }
 
 options read_options(int argc, char** argv) {

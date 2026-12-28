@@ -31,18 +31,23 @@
 #include <jlib/sys/cutoff.hh>
 #include <jlib/util/page.hh>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <functional>
+#include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <spawn.h>
@@ -67,6 +72,9 @@ const char* const HELP =
     "  /                those with some words in them, which the server looks for\n"
     "  o                the folders\n"
     "  r                look for new mail\n"
+    "  d                to the trash, and a to where the account keeps what is done with\n"
+    "  U                bring back the last one that went to either\n"
+    "  u                mark it as not read, or as read\n"
     "  Left, Escape     back: from what was looked for, or from the folders\n"
     "\n"
     "  Going past the last fetches more that are older.\n"
@@ -82,14 +90,16 @@ const char* const HELP =
     "  t                the plain text of it, or the page that it is\n"
     "  /                words in this mail       n, N           the next, the one before\n"
     "  J, K             the next mail in the list, or the one before\n"
+    "  d, a, U, u       as in the list; after d and a the next mail is opened\n"
     "  >, <             along, for what is too wide\n"
     "  Left, Escape     back to the list\n"
     "\n"
     "  ?                this                     q              leave\n"
     "\n"
-    "Nothing is changed on the server, not even what has been read, and nothing\n"
-    "that a mail has somewhere else is fetched. The bottom line has the address a\n"
-    "mail says it is from, whatever name is with it, and where a link goes.\n";
+    "A mail that is opened is marked as read. Nothing is ever erased: d is a move to\n"
+    "the trash, which the server empties when it likes. Nothing that a mail has\n"
+    "somewhere else is fetched. The bottom line has the address a mail says it is\n"
+    "from, whatever name is with it, and where a link goes.\n";
 
 /** How many there are at first, and how many more each time. */
 const std::size_t SOME = 100;
@@ -160,7 +170,7 @@ struct errand {
 
     /** With a folder open: on the connection there is, or on another if it is no good any more. */
     template<typename F>
-    void at(const std::string& folder, bool afresh, F f) {
+    void at(const std::string& folder, bool afresh, F f, bool to_change = false) {
         for(bool again = false; ; again = true) {
             std::shared_ptr<connection> c;
             bool old = true;
@@ -178,7 +188,7 @@ struct errand {
 
                 if(!folder.empty() && (afresh || c->folder != folder)) {
                     c->folder.clear();
-                    c->at.enter(folder);
+                    c->at.enter(folder, to_change);
                     c->folder = folder;
                 }
 
@@ -195,6 +205,36 @@ struct errand {
         }
     }
 
+    /**
+     * The same, to change something in a folder that is still the one it was.
+     * What `f` does is done once, or not at all: if the server goes away in the
+     * middle of it nobody knows which, and to do it again might be to do it
+     * twice.
+     * @param validity what it was, or 0 if that is not known
+     */
+    template<typename F>
+    void change(const std::string& folder, unsigned long validity, F f) {
+        std::shared_ptr<connection> c;
+
+        // As above, but it is asked whether it is there before anything counts.
+        at(folder, false, [&](account& a) { a.ask(); }, true);
+
+        {
+            std::lock_guard<std::mutex> hold(lock);
+            c = on;
+        }
+
+        try {
+            if(validity && c->at.validity() != validity) throw std::runtime_error("this folder is not what it was: r fetches the list again");
+            f(c->at);
+        }
+        catch(std::exception&) {
+            std::lock_guard<std::mutex> hold(lock);
+            on.reset();
+            throw;
+        }
+    }
+
     elsewhere box() const {
         return [cut = cut](const std::string& name, const std::string& input) {
             sys::box::limits most;
@@ -206,6 +246,43 @@ struct errand {
             return sys::box::run(name, input, most, cut.get());
         };
     }
+};
+
+/**
+ * Something that is to be different on the server. What is waited for ends when
+ * somebody presses the next key, and these do not: they are done one after the
+ * other, on a connection of their own, and jicama does not leave before them.
+ */
+struct change {
+    std::string what;                       ///< as it is said to who is waiting
+    std::string undone;                     ///< and if it did not work
+
+    /**
+     * Where, and which validity it is to have, or 0 if that is not known. Asked
+     * for on its thread, when what was before it is done: to bring a mail back
+     * is to go where that has put it. **Nothing else opens a folder on that
+     * connection**: a UID in another folder is another mail.
+     */
+    std::function<std::pair<std::string, unsigned long>()> where;
+
+    std::function<void(account&)> work;     ///< and there too
+
+    // And in the loop, one or the other.
+    std::function<void()> then;
+    std::function<void()> failed;
+
+    bool done = false;
+};
+
+/** A mail that has gone from the list, and how to have it back. */
+struct gone {
+    item it;
+    std::string from;                       ///< the folder that it was in
+    unsigned long from_validity = 0;
+
+    std::string to;                         ///< and is in now, once that is known
+    account::moved now;
+    bool failed = false;
 };
 
 class mailer {
@@ -223,8 +300,20 @@ private:
     void drop();
     void arrived();
 
-    void fetch(const std::string& folder, const std::string& words, std::size_t before = 0);
-    void fetched(const std::string& folder, const std::string& words, std::vector<item> found, std::size_t before);
+    void fetch(const std::string& folder, const std::string& words, bool more = false);
+    void fetched(const std::string& folder, const std::string& words, std::vector<item> found, bool more);
+    void relist(std::size_t chosen);
+
+    // -- Changes
+    void enqueue(change c);
+    void next_change();
+    void changed();
+    bool finish();
+    void seen(unsigned long uid, bool is);
+    void away(account::use where);
+    void bring_back();
+    void put_back(const item& it, const std::string& folder, unsigned long validity, bool choose);
+    std::size_t find(unsigned long uid) const;
     void folders();
     void open();
     void show(const std::shared_ptr<const std::string>& raw, unsigned long uid, bool html);
@@ -269,6 +358,18 @@ private:
     std::size_t m_there = 0;                ///< how many the folder has
     listing m_mails, m_folders;
     std::vector<std::string> m_names;       ///< of the folders, as the server has them
+
+    // -- What is being changed. The first is under way if there is an errand.
+    std::deque<std::shared_ptr<change> > m_changes;
+    std::shared_ptr<errand> m_changing;
+    std::shared_ptr<connection> m_changer;
+    std::vector<std::shared_ptr<gone> > m_gone;     ///< for U, the last at the end
+
+    /** What a list that was asked for before a change does not know of yet. */
+    std::set<std::tuple<std::string, unsigned long, unsigned long> > m_not_here;
+    struct mark { bool seen; std::string folder; std::shared_ptr<change> by; };
+    std::map<unsigned long, mark> m_marks;
+    unsigned long m_keys = 0;               ///< how many have been pressed
     bool m_loaded = false;
 
     // -- The mail
@@ -290,28 +391,15 @@ private:
 
 // -- What is waited for
 
-void mailer::begin(const std::string& what, std::function<void(errand&)> work) {
-    drop();
-    say("");
-
-    auto e = std::make_shared<errand>();
-
-    e->what = what;
-    e->on = std::move(m_on);
-    e->where = m_from.where;
-    e->password = m_from.password;
-    m_on.reset();
-
-    m_errand = e;
-    m_since = std::chrono::steady_clock::now();
-    m_waited = -1;
-    g_running++;
-
+/** Have an errand done on a thread, which it outlives any interest in. */
+void launch(const std::shared_ptr<errand>& e, std::function<void(errand&)> work) {
     const auto end = [](errand& e, const std::string& error) {
         std::lock_guard<std::mutex> hold(e.lock);
         e.error = error;
         e.done = true;
     };
+
+    g_running++;
 
     try {
         std::thread([e, end, work = std::move(work)] {
@@ -328,6 +416,30 @@ void mailer::begin(const std::string& what, std::function<void(errand&)> work) {
         g_running--;
         end(*e, x.what());
     }
+}
+
+bool is_done(const std::shared_ptr<errand>& e) {
+    std::lock_guard<std::mutex> hold(e->lock);
+    return e->done;
+}
+
+void mailer::begin(const std::string& what, std::function<void(errand&)> work) {
+    drop();
+    say("");
+
+    auto e = std::make_shared<errand>();
+
+    e->what = what;
+    e->on = std::move(m_on);
+    e->where = m_from.where;
+    e->password = m_from.password;
+    m_on.reset();
+
+    m_errand = e;
+    m_since = std::chrono::steady_clock::now();
+    m_waited = -1;
+
+    launch(e, std::move(work));
 }
 
 void mailer::drop() {
@@ -347,18 +459,29 @@ void mailer::arrived() {
     else if(e->then) e->then();
 }
 
-/** @param before so many there are already, and these are to come after them */
-void mailer::fetch(const std::string& folder, const std::string& words, std::size_t before) {
-    begin(!words.empty() ? "Looking for " + words : before ? "Fetching more" : "Fetching " + account::spelled(folder), [=, this](errand& e) {
+/** @param more those that come before what there is already */
+void mailer::fetch(const std::string& folder, const std::string& words, bool more) {
+    // What has been done by now, the server knows of when it is asked.
+    for(auto i = m_marks.begin(); i != m_marks.end(); ) i = i->second.by->done ? m_marks.erase(i) : std::next(i);
+
+    std::vector<unsigned long> known;
+
+    if(more) {
+        for(const item& i : m_items) known.push_back(i.is.uid);
+        std::sort(known.begin(), known.end());
+        if(known.size() > 50) known.resize(50);
+    }
+
+    begin(!words.empty() ? "Looking for " + words : more ? "Fetching more" : "Fetching " + account::spelled(folder), [=, this](errand& e) {
         std::vector<entry> all;
         unsigned long validity = 0;
         std::size_t unread = 0, there = 0;
 
-        e.at(folder, !before, [&](account& a) {
-            all = words.empty() ? a.last(SOME, before) : a.with(words, MOST_FOUND);
+        e.at(folder, !more, [&](account& a) {
+            all = more ? a.before(known, SOME) : words.empty() ? a.last(SOME) : a.with(words, MOST_FOUND);
             validity = a.validity();
             there = a.size();
-            if(!before) unread = a.unread();
+            if(!more) unread = a.unread();
         });
 
         std::vector<std::string> heads;
@@ -367,58 +490,292 @@ void mailer::fetch(const std::string& folder, const std::string& words, std::siz
         const std::vector<summary> says = summaries(heads, e.box());
         std::vector<item> found;
 
-        for(std::size_t i = all.size(); i-- > 0; ) found.push_back({ all[i], says[i] });
+        for(std::size_t i = 0; i < all.size(); i++) found.push_back({ all[i], says[i] });
 
         // The loop's from here on, and it is the loop that does it.
         e.then = [=, this] {
-            if(before && validity != m_validity) return fetch(folder, words);
+            if(more && validity != m_validity) return fetch(folder, words);
 
             m_validity = validity;
-            m_there = there;
-            if(!before) m_unread = unread;
-            fetched(folder, words, found, before);
+
+            if(!more) {
+                m_there = there;
+                m_unread = unread;
+            }
+
+            fetched(folder, words, found, more);
         };
     });
 }
 
-void mailer::fetched(const std::string& folder, const std::string& words, std::vector<item> found, std::size_t before) {
+void mailer::fetched(const std::string& folder, const std::string& words, std::vector<item> found, bool more) {
     const bool same = m_loaded && folder == m_folder && words == m_words;
-    const unsigned long was = same && !m_items.empty() ? m_items[m_mails.chosen()].is.uid : 0;
+    const unsigned long was = same && !m_items.empty() ? m_items[m_mails.chosen()].is.uid : 0, last = m_items.empty() ? 0 : m_items.back().is.uid;
     const std::size_t had = m_items.size();
+    const bool top = !m_mails.chosen();
 
-    if(before) {
-        std::set<unsigned long> known;
-        for(const item& i : m_items) known.insert(i.is.uid);
-        for(item& i : found) if(!known.count(i.is.uid)) m_items.push_back(std::move(i));
+    std::set<unsigned long> known;
+
+    if(more) for(const item& i : m_items) known.insert(i.is.uid);
+    else m_items.clear();
+
+    for(item& i : found) {
+        if(known.count(i.is.uid)) continue;
+
+        // One that is on its way out of here, or was when this was asked for.
+        if(m_not_here.count({ folder, m_validity, i.is.uid })) {
+            if(!more) {
+                if(m_there) m_there--;
+                if(!i.is.seen && m_unread) m_unread--;
+            }
+            continue;
+        }
+
+        if(const auto m = m_marks.find(i.is.uid); m != m_marks.end() && m->second.folder == folder && i.is.seen != m->second.seen) {
+            i.is.seen = m->second.seen;
+            if(!more) m_unread = i.is.seen ? m_unread - std::min<std::size_t>(m_unread, 1) : m_unread + 1;
+        }
+
+        m_items.push_back(std::move(i));
     }
-    else m_items = std::move(found);
 
     m_folder = folder;
     m_words = words;
     m_loaded = true;
     m_at = place::list;
 
-    std::vector<listing::row> rows;
+    // By when they came: one that is brought back has the newest number there is.
+    std::stable_sort(m_items.begin(), m_items.end(), [](const item& a, const item& b) {
+        return a.is.when != b.is.when ? a.is.when > b.is.when : a.is.uid > b.is.uid;
+    });
+
     std::size_t chosen = same ? m_mails.chosen() : 0;
+
+    // They went past the last, to the first of these.
+    if(more) {
+        chosen = std::min(find(last) + 1, m_items.empty() ? 0 : m_items.size() - 1);
+        if(m_items.size() == had) say("There are no more");
+    }
+
+    // The same mail, wherever it is now. But who is at the top stays there, to see what is new.
+    else if(was && !top && find(was) < m_items.size()) chosen = find(was);
+
+    relist(chosen);
+}
+
+std::size_t mailer::find(unsigned long uid) const {
+    return std::size_t(std::find_if(m_items.begin(), m_items.end(), [uid](const item& i) { return i.is.uid == uid; }) - m_items.begin());
+}
+
+/** The list that is shown, out of what is known. */
+void mailer::relist(std::size_t chosen) {
+    std::vector<listing::row> rows;
     const std::time_t now = std::time(nullptr);
 
-    for(std::size_t i = 0; i < m_items.size(); i++) {
-        const item& x = m_items[i];
-
+    for(const item& x : m_items)
         rows.push_back({ x.says.from.name.empty() ? x.says.from.address : x.says.from.name,
                          x.says.subject.empty() ? "(no subject)" : x.says.subject, when(x.is.when, now), !x.is.seen });
 
-        // The same mail, wherever it is now. But who is at the top stays there, to see what is new.
-        if(was && x.is.uid == was && (before || m_mails.chosen())) chosen = i;
-    }
-
-    // They went past the last, to the first of these.
-    if(before) {
-        if(m_items.size() > had) chosen = had;
-        else say("There are no more");
-    }
-
     m_mails.set(std::move(rows), chosen);
+}
+
+// -- What is changed
+
+void mailer::enqueue(change c) {
+    m_changes.push_back(std::make_shared<change>(std::move(c)));
+    next_change();
+}
+
+void mailer::next_change() {
+    if(m_changing || m_changes.empty()) return;
+
+    const std::shared_ptr<change> c = m_changes.front();
+
+    m_changing = std::make_shared<errand>();
+    m_changing->what = c->what;
+    m_changing->on = std::move(m_changer);
+    m_changing->where = m_from.where;
+    m_changing->password = m_from.password;
+    m_changer.reset();
+
+    launch(m_changing, [c](errand& e) {
+        const auto [folder, validity] = c->where();
+        e.change(folder, validity, c->work);
+    });
+}
+
+/** The first of them is done, or is not going to be. */
+void mailer::changed() {
+    const std::shared_ptr<errand> e = std::move(m_changing);
+    const std::shared_ptr<change> c = m_changes.front();
+
+    m_changing.reset();
+    m_changer = std::move(e->on);
+    m_changes.pop_front();
+    c->done = true;
+
+    if(!e->error.empty()) {
+        if(c->failed) c->failed();
+        say(c->undone + ": " + e->error, true);
+    }
+    else if(c->then) c->then();
+
+    next_change();
+}
+
+/** Before leaving: what somebody has seen go from the list is to be gone. @return whether it all is */
+bool mailer::finish() {
+    const auto from = std::chrono::steady_clock::now();
+    const auto most = std::chrono::seconds(g_leave ? 3 : 15);
+
+    g_leave = 0;
+
+    while(m_changing && !g_leave && std::chrono::steady_clock::now() - from < most) {
+        if(is_done(m_changing)) { changed(); continue; }
+
+        m_view.typing = false;
+        say("Finishing: " + m_changing->what + "... Ctrl-C leaves without");
+        draw();
+
+        m_screen.key();
+    }
+
+    return m_changes.empty();
+}
+
+/** Mark one as read, or as not, here at once and there as soon as it goes. */
+void mailer::seen(unsigned long uid, bool is) {
+    const auto set = [this](const std::string& folder, unsigned long validity, unsigned long uid, bool is) {
+        const std::size_t at = folder == m_folder && validity == m_validity ? find(uid) : m_items.size();
+        if(at == m_items.size() || m_items[at].is.seen == is) return;
+
+        m_items[at].is.seen = is;
+        m_unread = is ? m_unread - std::min<std::size_t>(m_unread, 1) : m_unread + 1;
+        relist(m_mails.chosen());
+    };
+
+    const std::string folder = m_folder;
+    const unsigned long validity = m_validity;
+
+    set(folder, validity, uid, is);
+
+    change c;
+    c.what = is ? "Marking it as read" : "Marking it as not read";
+    c.undone = "Not marked";
+    c.where = [=] { return std::pair(folder, validity); };
+    c.work = [uid, is](account& a) { a.mark_seen(uid, is); };
+    c.failed = [=, this] { m_marks.erase(uid); set(folder, validity, uid, !is); };
+
+    enqueue(std::move(c));
+    m_marks[uid] = { is, folder, m_changes.back() };
+}
+
+/** The mail that is chosen goes to the trash, or to the archive. */
+void mailer::away(account::use where) {
+    const std::size_t at = m_at == place::letter ? find(m_uid) : m_mails.chosen();
+    if(at >= m_items.size()) return say("There is nothing to move");
+
+    const auto g = std::make_shared<gone>();
+    g->it = m_items[at];
+    g->from = m_folder;
+    g->from_validity = m_validity;
+
+    m_items.erase(m_items.begin() + long(at));
+    m_not_here.insert({ g->from, g->from_validity, g->it.is.uid });
+    if(m_there) m_there--;
+    if(!g->it.is.seen && m_unread) m_unread--;
+
+    const bool older = at < m_items.size();
+    relist(at);
+
+    change c;
+    c.what = where == account::use::trash ? "Moving it to the trash" : "Archiving it";
+    c.undone = where == account::use::trash ? "Not deleted" : "Not archived";
+    c.where = [g] { return std::pair(g->from, g->from_validity); };
+
+    c.work = [g, where](account& a) {
+        const std::string to = a.place_for(where);
+
+        if(to == g->from)
+            throw std::runtime_error(where == account::use::trash ? "it is in the trash already, and jicama erases nothing" : "it is there already");
+
+        g->now = a.move(g->it.is.uid, to);
+        g->to = to;
+    };
+
+    c.failed = [=, this] {
+        g->failed = true;
+        m_not_here.erase({ g->from, g->from_validity, g->it.is.uid });
+        put_back(g->it, g->from, g->from_validity, false);
+    };
+
+    m_gone.push_back(g);
+    enqueue(std::move(c));
+
+    // Reading on goes on to the next, and it is there where this one was.
+    if(m_at == place::letter) {
+        if(older) open();
+        else { m_at = place::list; size(); }
+    }
+
+    if(!m_errand) say(where == account::use::trash ? "In the trash: U brings it back" : "Archived: U brings it back");
+}
+
+/**
+ * In the list again, if that is the list that is shown.
+ * @param choose whether to go to it, which is not for when somebody is doing
+ *               something else by now: their next key would be for this one
+ */
+void mailer::put_back(const item& it, const std::string& folder, unsigned long validity, bool choose) {
+    if(folder != m_folder || (validity && validity != m_validity) || find(it.is.uid) < m_items.size()) return;
+
+    const auto at = std::find_if(m_items.begin(), m_items.end(), [&it](const item& i) { return i.is.when < it.is.when; });
+    const std::size_t where = std::size_t(at - m_items.begin()), chosen = m_mails.chosen();
+
+    m_items.insert(at, it);
+    m_there++;
+    if(!it.is.seen) m_unread++;
+
+    relist(choose && m_at == place::list ? where : where <= chosen && m_items.size() > 1 ? chosen + 1 : chosen);
+}
+
+void mailer::bring_back() {
+    while(!m_gone.empty() && m_gone.back()->failed) m_gone.pop_back();
+    if(m_gone.empty()) return say("There is nothing to bring back");
+
+    const std::shared_ptr<gone> g = m_gone.back();
+    m_gone.pop_back();
+
+    // It is not known where to until it has gone there, which is before this.
+    const auto now = std::make_shared<account::moved>();
+
+    change c;
+    c.what = "Bringing it back";
+    c.undone = "Not brought back";
+
+    c.where = [g] {
+        if(g->failed) throw std::runtime_error("it has not gone anywhere");
+        if(!g->now.uid) throw std::runtime_error("the server did not say which it is now; it is in " + account::spelled(g->to));
+
+        return std::pair(g->to, g->now.validity);
+    };
+
+    c.work = [g, now](account& a) { *now = a.move(g->now.uid, g->from); };
+
+    c.then = [=, this, keys = m_keys] {
+        item it = g->it;
+        it.is.uid = now->uid;
+
+        if(!now->uid) return say("It is back: r shows it");
+
+        put_back(it, g->from, now->validity, keys == m_keys);
+        say("It is back" + (g->from == m_folder ? std::string() : " in " + account::spelled(g->from)));
+    };
+
+    c.failed = [=, this] { if(!g->failed) m_gone.push_back(g); };
+
+    enqueue(std::move(c));
+    say("Bringing it back...");
 }
 
 void mailer::folders() {
@@ -475,6 +832,8 @@ void mailer::show(const std::shared_ptr<const std::string>& raw, unsigned long u
 }
 
 void mailer::shown(letter l, const std::shared_ptr<const std::string>& raw, unsigned long uid, bool html) {
+    const bool is_new = raw != m_raw;
+
     m_letter = std::make_shared<letter>(std::move(l));
     m_raw = raw;
     m_uid = uid;
@@ -482,6 +841,9 @@ void mailer::shown(letter l, const std::shared_ptr<const std::string>& raw, unsi
     m_page = std::make_shared<reader>(std::shared_ptr<const util::page::content>(m_letter, &m_letter->page));
     m_at = place::letter;
     size();
+
+    // Once, and not when it is made text of, or it could not be marked as not read.
+    if(const std::size_t at = find(uid); is_new && at < m_items.size() && !m_items[at].is.seen) seen(uid, true);
 }
 
 // -- In a mail
@@ -580,7 +942,11 @@ void mailer::back() {
     say("");
 
     if(m_at == place::help) m_at = m_before;
-    else if(m_at == place::letter) m_at = place::list;
+    else if(m_at == place::letter) {
+        // Or what was still on its way would have it open again.
+        drop();
+        m_at = place::list;
+    }
     else if(m_at == place::folders) { if(m_loaded) m_at = place::list; }
     else if(!m_words.empty()) fetch(m_folder, "");
     else say("q leaves");
@@ -622,6 +988,22 @@ void mailer::key_in_line(int c) {
 }
 
 bool mailer::key_anywhere(int c) {
+    if(m_at == place::list || m_at == place::letter) {
+        const std::size_t at = m_at == place::letter ? find(m_uid) : m_mails.chosen();
+
+        switch(c) {
+        case 'd': away(account::use::trash); return true;
+        case 'a': away(account::use::archive); return true;
+        case 'U': bring_back(); return true;
+
+        case 'u':
+            if(at >= m_items.size()) return true;
+            seen(m_items[at].is.uid, !m_items[at].is.seen);
+            say(m_items[at].is.seen ? "Marked as read" : "Marked as not read");
+            return true;
+        }
+    }
+
     switch(c) {
     case 'q': m_leave = true; return true;
     case terminal::LEFT: case terminal::BACKSPACE: case 127: case 8: case 27: back(); return true;
@@ -642,7 +1024,7 @@ void mailer::key_in_list(int c) {
     // Past the last there are more, if the server has them.
     const auto on = [&](bool moved) {
         if(moved || m_at != place::list || m_items.empty()) return;
-        if(m_words.empty() && m_items.size() < m_there) fetch(m_folder, "", m_items.size());
+        if(m_words.empty() && m_items.size() < m_there) fetch(m_folder, "", true);
         else say("There are no more");
     };
 
@@ -708,6 +1090,8 @@ void mailer::key_in_page(int c) {
 }
 
 void mailer::key(int c) {
+    m_keys++;
+
     if(m_view.typing) return key_in_line(c);
 
     // Whatever else it would do, there is something to be stopped.
@@ -822,6 +1206,11 @@ int mailer::run() {
             }
         }
 
+        if(m_changing && is_done(m_changing)) {
+            changed();
+            m_dirty = true;
+        }
+
         if(c == terminal::NONE) continue;
 
         if(c == terminal::RESIZE) {
@@ -839,9 +1228,18 @@ int mailer::run() {
     }
 
     drop();
+
+    const bool all = finish();
+    const std::size_t left = m_changes.size();
+
     m_screen.leave();
 
-    return 0;
+    if(all) return 0;
+
+    if(m_changing) m_changing->drop();
+    std::cerr << "jicama: " << left << (left == 1 ? " change was" : " changes were") << " not finished, and may or may not be done\n";
+
+    return 1;
 }
 
 }

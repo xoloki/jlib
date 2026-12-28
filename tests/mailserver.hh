@@ -114,6 +114,12 @@ struct server {
      */
     unsigned int tokeninfo_port = 0;
 
+    /**
+     * Whether there is a folder for the trash, "Bin", and one for what is
+     * archived, "Kept", which say so (RFC 6154). To be set before start().
+     */
+    bool folders = false;
+
     bool running = false;
     bool proxied = false;
 
@@ -194,6 +200,11 @@ struct server {
               << (dir / "users").string() << "\n}\n"
               << "userdb {\n  driver = passwd-file\n  args = "
               << (dir / "users").string() << "\n}\n";
+
+            if(folders)
+                f << "namespace inbox {\n  inbox = yes\n"
+                  << "  mailbox Bin {\n    auto = create\n    special_use = \\Trash\n  }\n"
+                  << "  mailbox Kept {\n    auto = create\n    special_use = \\Archive\n  }\n}\n";
 
             // The oauth2 passdb, when a tokeninfo endpoint was named.  It goes
             // after the passwd-file one and is restricted to the xoauth2

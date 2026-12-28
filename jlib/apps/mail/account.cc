@@ -140,6 +140,9 @@ void account::open(const std::string& password) {
         throw std::runtime_error("the server did not let " + m_user + " in. Gmail and iCloud want a password made for this program, "
                                  "which is gone when that of the account is changed (" + util::trim(std::string(e.what())) + ")");
     }
+
+    // It has more to offer to somebody it knows. Gmail says nothing of MOVE before.
+    m_imap.capability(*m_sock);
 }
 
 std::vector<std::string> account::folders() {
@@ -157,11 +160,11 @@ std::vector<std::string> account::folders() {
     return all;
 }
 
-std::size_t account::enter(const std::string& folder) {
+std::size_t account::enter(const std::string& folder, bool to_change) {
     m_there = 0;
     m_validity = 0;
 
-    for(const imap::response& r : m_imap.command(*m_sock, "EXAMINE " + imap::quote(folder))) {
+    for(const imap::response& r : m_imap.command(*m_sock, (to_change ? "SELECT " : "EXAMINE ") + imap::quote(folder))) {
         if(r.name() == "EXISTS") m_there = r.number();
         if(r.code_name() == "UIDVALIDITY") m_validity = r.code_number();
     }
@@ -195,14 +198,31 @@ std::vector<entry> account::entries(const std::vector<imap::response>& said) con
     return all;
 }
 
-std::vector<entry> account::last(std::size_t how_many, std::size_t before) {
-    if(m_there <= before || !how_many) return {};
+std::vector<entry> account::last(std::size_t how_many) {
+    if(!m_there || !how_many) return {};
 
-    const std::size_t to = m_there - before, from = to > how_many ? to - how_many + 1 : 1;
+    const std::size_t from = m_there > how_many ? m_there - how_many + 1 : 1;
 
     // By number only to say which are the last, in the one command: what comes
     // back has its UID.
-    return entries(m_imap.command(*m_sock, "FETCH " + std::to_string(from) + ":" + (before ? std::to_string(to) : "*") + " " + WHAT));
+    return entries(m_imap.command(*m_sock, "FETCH " + std::to_string(from) + ":* " + WHAT));
+}
+
+std::vector<entry> account::before(const std::vector<unsigned long>& known, std::size_t how_many) {
+    if(known.empty() || !how_many) return {};
+
+    std::string set;
+    for(const unsigned long uid : known) set += (set.empty() ? "" : ",") + std::to_string(uid);
+
+    // Which numbers they have now, since any may have gone from before them.
+    unsigned long first = 0;
+    for(const imap::response& r : m_imap.uid(*m_sock, "FETCH", set + " (UID)"))
+        if(r.name() == "FETCH" && r.attributes().count("UID") && (!first || r.number() < first)) first = r.number();
+
+    if(!first) throw std::runtime_error("this list is not what is there any more: r fetches it again");
+    if(first == 1) return {};
+
+    return entries(m_imap.command(*m_sock, "FETCH " + std::to_string(first > how_many ? first - how_many : 1) + ":" + std::to_string(first - 1) + " " + WHAT));
 }
 
 std::size_t account::unread() {
@@ -211,6 +231,94 @@ std::size_t account::unread() {
     for(const imap::response& r : m_imap.uid(*m_sock, "SEARCH", "UNSEEN")) if(r.name() == "SEARCH") n += r.numbers().size();
 
     return n;
+}
+
+void account::ask() { m_imap.noop(*m_sock); }
+
+void account::mark_seen(unsigned long uid, bool seen) {
+    m_imap.uid(*m_sock, "STORE", std::to_string(uid) + (seen ? " +" : " -") + "FLAGS.SILENT (\\Seen)");
+}
+
+std::string account::place_for(use what) {
+    if(const auto i = m_places.find(what); i != m_places.end()) return i->second;
+
+    // RFC 6154. Gmail has everything in one folder, and what is archived is
+    // what is in no other.
+    const std::vector<std::string> wanted = what == use::trash ? std::vector<std::string>{ "\\TRASH" } : std::vector<std::string>{ "\\ARCHIVE", "\\ALL" };
+
+    // Many say it when they are asked for a list, and some only if they are
+    // asked for this.
+    std::vector<std::string> ways = { "LIST \"\" \"*\"" };
+    const bool says = m_imap.has_capability("SPECIAL-USE");
+    if(says && m_imap.has_capability("LIST-EXTENDED")) ways.push_back("LIST \"\" \"*\" RETURN (SPECIAL-USE)");
+
+    std::vector<std::string> names;
+
+    for(const std::string& way : ways) {
+        std::map<std::string, std::string> found;
+
+        for(const imap::response& r : m_imap.command(*m_sock, way)) {
+            if(r.name() != "LIST") continue;
+
+            names.push_back(r.mailbox());
+            for(const std::string& f : r.flags()) found.emplace(util::upper(f), r.mailbox());
+        }
+
+        for(const std::string& w : wanted) if(found.count(w)) return m_places[what] = found[w];
+    }
+
+    // By its name only where the server says of none what it is for.
+    if(!says) {
+        const std::vector<std::string> usual = what == use::trash ? std::vector<std::string>{ "Trash", "Deleted Messages", "Deleted Items", "INBOX.Trash" }
+            : std::vector<std::string>{ "Archive", "INBOX.Archive" };
+
+        for(const std::string& u : usual) if(std::find(names.begin(), names.end(), u) != names.end()) return m_places[what] = u;
+    }
+
+    throw std::runtime_error(std::string("the server does not say which folder is for ") + (what == use::trash ? "the trash" : "what is archived"));
+}
+
+account::moved account::move(unsigned long uid, const std::string& to) {
+    const std::string which = std::to_string(uid), where = which + " " + imap::quote(to);
+
+    moved m;
+    bool gone = false;
+
+    // RFC 4315: "COPYUID 38505 304 3956", of the one that was asked for.
+    const auto look = [&](const imap::response& r) {
+        if(r.name() == "EXPUNGE") gone = true;
+        if(r.code_name() != "COPYUID") return;
+
+        const std::vector<std::string> w = util::tokenize(r.code());
+        const auto number = [](const std::string& s) { return !s.empty() && s.size() < 11 && s.find_first_not_of("0123456789") == std::string::npos; };
+
+        gone = true;
+        if(w.size() == 4 && w[2] == which && number(w[1]) && number(w[3])) m = { std::stoul(w[1]), std::stoul(w[3]) };
+    };
+
+    imap::response end;
+
+    if(m_imap.has_capability("MOVE")) {
+        for(const imap::response& r : m_imap.command(*m_sock, "UID MOVE " + where, &end)) look(r);
+        look(end);
+
+        // To move what is not there is no error to a server.
+        if(!gone) throw std::runtime_error("it is not here any more, and r shows what is");
+
+        return m;
+    }
+
+    if(!m_imap.has_capability("UIDPLUS"))
+        throw std::runtime_error("this server cannot move one mail and no other");
+
+    for(const imap::response& r : m_imap.command(*m_sock, "UID COPY " + where, &end)) look(r);
+    look(end);
+    if(!gone) throw std::runtime_error("it is not here any more, and r shows what is");
+
+    m_imap.uid(*m_sock, "STORE", which + " +FLAGS.SILENT (\\Deleted)");
+    m_imap.uid(*m_sock, "EXPUNGE", which);
+
+    return m;
 }
 
 std::string account::spelled(const std::string& folder) {

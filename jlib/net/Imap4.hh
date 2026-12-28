@@ -574,9 +574,13 @@ namespace jlib {
              * What handshake() would be if it had existed after the grammar:
              * whole responses, parsed, with the tagged completion checked and
              * dropped.  Throws Imap4::exception on NO or BAD.
+             *
+             * @param end  the tagged completion, if it is wanted: a COPY has
+             *             where the copies are in the code of that
              */
             std::vector<imap::response> command(jlib::sys::socketstream& sock,
-                                                const std::string& data);
+                                                const std::string& data,
+                                                imap::response* end = nullptr);
 
             /**
              * SEARCH, RFC 3501 6.4.4.  The message numbers that matched.
