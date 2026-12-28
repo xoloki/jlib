@@ -96,6 +96,8 @@ typedef math::Polynomial<curve::Scalar, curve::Scalar::Power> Polynomial;
 
 `math::Plot` reduces **N to 2** and hands pixel pairs to a backend — `draw_point(std::pair<uint,uint>, uint)`. `map()` does the last step, scaling by the largest projected radius seen so far so the figure fills the window.
 
+The 2 is `set_target()` rather than a constant (#20). Two is the default and what the pixel backends need; three is what a GL backend wants, because in perspective mode each step ends with `change(d-1)`, so a plot reducing to three returns a three-dimensional vertex whose `data()` is the four values `glVertex4dv` takes. Handing that to a backend is the half that is still missing (#24), and it is the same work as removing jhardhyper's copy of `HyperPlot` (#28).
+
 jhardhyper's plot is the other arrangement: it reduces **N to 3** and gives real 3-D to GL, which then does 3-to-2 in hardware. Both walk the same chain.
 
 Which steps divide is the projection mode, and it is the thing worth understanding:

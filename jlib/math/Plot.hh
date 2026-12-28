@@ -53,12 +53,25 @@
  * `cycle_projection_mode()` exists so the three can be compared by eye while
  * the figure turns, which is the only way to see what each one costs.
  *
- * ## Where the target is fixed
+ * ## Where the chain stops
  *
- * The chain reduces to two, and the backends join pixel pairs.  jhardhyper
- * stops at three instead, because it draws solid faces and needs a surface
- * to shade -- and it forks `HyperPlot` to do it, which is issue #20: the
- * target is not a parameter here, and it should be.
+ * The chain reduces to `m_target`, which is two unless a subclass asks for
+ * something else: the backends join pixel pairs, and `map()` reads the first
+ * two coordinates of whatever comes out.
+ *
+ * A GL backend wants three instead, because it draws solid faces and needs a
+ * surface to shade.  Asking for three is one step fewer, so the last step to
+ * happen is the 4-to-3 rather than the 3-to-2, and the depth that step
+ * computed is what the vertex carries out with it.  In perspective mode that
+ * makes the vertex coming back from `transform()` three-dimensional -- from a
+ * four-cube up, since a three-cube has nowhere to reduce to -- and its
+ * `data()` is exactly the four values `glVertex4dv` takes: x, y, z, and the
+ * homogeneous 1 that `change()` writes.
+ *
+ * What is still missing is the backend half: `draw_point()` takes a pixel
+ * pair, so a plot reducing to three has to be drawn by a subclass that stops
+ * using `map()`.  That is #24, and it, this, and #28 -- jhardhyper's forked
+ * `HyperPlot` -- are one piece of work seen from three ends.
  */
 
 #ifndef JLIB_MATH_PLOT_HH
@@ -143,6 +156,24 @@ public:
      */
     projection_mode cycle_projection_mode();
 
+    /**
+     * The dimension the reduction chain stops at: two unless something changes
+     * it, because draw_point() joins pixel pairs.
+     *
+     * Three is what a GL backend wants -- jhardhyper's own copy of HyperPlot
+     * reduces N to 3 and hands the result to glVertex4dv -- and it is the
+     * parameter that lets one code path serve both, which is issue #20.  The
+     * backend side of that is #24, and until it lands a plot reducing to three
+     * has to be drawn by a subclass that does not use map().
+     *
+     * A target below two has no meaning here.  Neither does one of D or above:
+     * the walk then has no step to take at all, and all that is left is the
+     * outermost divide through the projection stack, which in perspective
+     * leaves D-1.
+     */
+    uint get_target() const;
+    void set_target(uint t);
+
     uint D;
 
     virtual void change(uint n);
@@ -164,6 +195,15 @@ protected:
     virtual math::vertex<T> transform(const math::vertex<T>& v) const;
 
     projection_mode m_projection;
+
+    /**
+     * The dimension the reduction stops at; see get_target().
+     *
+     * Defaulted to two so that every existing caller is unchanged: the loop in
+     * transform() ran `d > 2` before this was a member, and asking for two
+     * reproduces it exactly.
+     */
+    uint m_target;
 
     /**
      * Largest projected radius seen so far, used to scale map() to the window.
@@ -232,6 +272,7 @@ template<typename T>
 inline
 Plot<T>::Plot(uint n, std::vector< std::pair<T,T> > c, uint w, uint h) 
     : m_projection(projection_mode::mixed),
+      m_target(2),
       m_radius(0),
       D(n),
       clip(c),
@@ -373,7 +414,13 @@ math::vertex<T> Plot<T>::transform(const math::vertex<T>& vertex) const {
     // after the first orthographic by accident, which is now MIXED.
     build_projections();
 
-    for(int d = (D - 1); d > 2; d--) {
+    // Down to the target rather than to two; see get_target().  In perspective
+    // each step ends with change(d-1), so the result's dimensionality is the
+    // target and its data() is the target+1 values a GL vertex wants.  In the
+    // other two modes nothing resizes the vertex, so it stays D+1 long and the
+    // position is in its first `m_target` coordinates -- which is what map()
+    // has always read, and the reason it keeps working when the target is 2.
+    for(int d = (D - 1); d > static_cast<int>(m_target); d--) {
         // The temporary stays here, unlike in jhardhyper's copy of this loop.
         // change() below is conditional, so outside perspective mode ret keeps
         // its dimensionality while the steps shrink, and v is what truncates
@@ -429,6 +476,26 @@ typename Plot<T>::projection_mode Plot<T>::cycle_projection_mode() {
               << std::endl;
 
     return m_projection;
+}
+
+template<typename T>
+inline
+uint Plot<T>::get_target() const {
+    return m_target;
+}
+
+template<typename T>
+inline
+void Plot<T>::set_target(uint t) {
+    m_target = t;
+
+    // The extent changes with the target, the same way it does with the
+    // projection mode and for the same reason: one less divide means the
+    // figure lands somewhere else entirely, and a radius measured on the old
+    // chain would frame the new one off the window.  Nothing else has to be
+    // discarded -- m_project is indexed by D - d and a lower target only stops
+    // the walk early, so it still holds every matrix the loop can reach.
+    m_radius = 0;
 }
 
 template<typename T>
