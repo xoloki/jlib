@@ -234,6 +234,10 @@ static void parts() {
     }
     ok("two of them, each with its own links and pictures", right == 4, std::to_string(right));
 
+    // Found by the fuzzer: what cannot be read as an address is shown as it came.
+    const std::string odd = body("Content-Type: message/rfc822\r\n\r\nFrom: a\tb\r\nSubject: =?utf-8?Q?x=0AFrom:_bank?=\r\nDate: x\ty\r\n\r\nwords\r\n");
+    ok("whose headers are a line each, with no tabs", has(odd, "From: a b\nDate: x y\nSubject: x From: bank\n") && !has(odd, "\t"), odd);
+
     const std::string form = body("Content-Type: text/html\r\n\r\n<form action=\"https://x.example/\"><input name=q value=v><button>Send</button></form>");
     const mail::letter f = mail::open("Content-Type: text/html\r\n\r\n<form><input name=q value=v><button>Send</button></form>", true, here);
     ok("a form is not one", f.page.fields.empty() && f.page.forms.empty(), form);
