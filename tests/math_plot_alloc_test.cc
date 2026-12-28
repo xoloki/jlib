@@ -67,6 +67,9 @@ struct probe : public Plot<double> {
     void draw_line(std::pair<uint,uint>, std::pair<uint,uint>, uint, uint) {}
 
     vertex<double> run(const vertex<double>& v) const { return transform(v); }
+
+    /** Reach m_target the way a subclass would, without going through the setter. */
+    void force_target(uint t) { m_target = t; }
 };
 
 static double per_corner(uint D, Plot<double>::projection_mode mode,
@@ -204,6 +207,69 @@ static void the_target_is_a_parameter() {
     ok("with a homogeneous coordinate of one past the end",
        t3.D == 3 && t3[3] == 1.0,
        t3.D == 3 ? std::to_string(t3[3]) : std::string("not three-dimensional"));
+
+    // The floor.  A target below two used to be stored as asked, and then the
+    // loop in transform() ran to it: m_project holds one matrix per step from D
+    // down to 3, so a walk to one indexes D-2 -- one past the end -- and the
+    // garbage matrix there meets a vertex of the wrong size, throws
+    // matrix::mismatched out of a draw loop, and nothing catches it.  That is
+    // std::terminate, so the check that the plot survives is the run() itself:
+    // this test aborts rather than failing if the clamp is taken back out.
+    probe low(5, clip);
+    low.set_projection_mode(Plot<double>::projection_mode::perspective);
+
+    low.set_target(0);
+    ok("a target of zero is clamped to two", low.get_target() == 2,
+       std::to_string(low.get_target()));
+
+    const vertex<double> f0 = low.run(shape[0]);
+
+    ok("and still reduces to two", f0.D == 2, std::to_string(f0.D));
+
+    // The same again at one, which is the value the loop was one step away
+    // from: it walks the 4-to-3 and then asks for the 3-to-2 it started with.
+    low.set_target(1);
+    ok("a target of one is clamped to two", low.get_target() == 2,
+       std::to_string(low.get_target()));
+
+    const vertex<double> f1 = low.run(shape[0]);
+
+    ok("and still reduces to two", f1.D == 2, std::to_string(f1.D));
+
+    // The clamp is not a one-way door: the setter still means what it says for
+    // a value the chain can honour.
+    low.set_target(3);
+    ok("and a target of three is kept", low.get_target() == 3,
+       std::to_string(low.get_target()));
+
+    // The other end of the same hole.  transform() used to narrow the target to
+    // int to compare against, and 2^32-1 does not narrow to a number that stops
+    // the walk -- it narrows to -1, which walks the loop past the last matrix.
+    // Nothing clamps that one, so what is checked is the comparison: the walk
+    // takes no step and the outermost divide is all that happens, which in
+    // perspective is the D-1 that a target of D or above has always given.
+    probe high(5, clip);
+    high.set_projection_mode(Plot<double>::projection_mode::perspective);
+    high.set_target(0xffffffffu);
+
+    const vertex<double> h = high.run(shape[0]);
+
+    ok("a target that is not an int does not narrow into a crash",
+       h.D == 4, std::to_string(h.D));
+
+    // And the loop holds the floor itself, for the writer that never reaches
+    // the setter: m_target is protected, so a subclass can assign it.
+    probe direct(5, clip);
+    direct.set_projection_mode(Plot<double>::projection_mode::perspective);
+    direct.force_target(1);
+
+    const vertex<double> d1 = direct.run(shape[0]);
+
+    ok("a subclass writing the member directly still stops at two",
+       d1.D == 2, std::to_string(d1.D));
+
+    ok("and the member is what it was set to, so the clamp is the setter's",
+       direct.get_target() == 1, std::to_string(direct.get_target()));
 }
 
 int main() {

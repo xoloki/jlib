@@ -166,9 +166,11 @@ public:
      * backend side of that is #24, and until it lands a plot reducing to three
      * has to be drawn by a subclass that does not use map().
      *
-     * A target below two has no meaning here.  Neither does one of D or above:
-     * the walk then has no step to take at all, and all that is left is the
-     * outermost divide through the projection stack, which in perspective
+     * A target below two has no meaning here, so set_target() clamps one to
+     * two rather than storing it: the chain's last step is 4-to-3, and a walk
+     * below that asks for a matrix no one built.  Neither does a target of D or
+     * above: the walk then has no step to take at all, and all that is left is
+     * the outermost divide through the projection stack, which in perspective
      * leaves D-1.
      */
     uint get_target() const;
@@ -271,10 +273,10 @@ protected:
 template<typename T>
 inline
 Plot<T>::Plot(uint n, std::vector< std::pair<T,T> > c, uint w, uint h) 
-    : m_projection(projection_mode::mixed),
+    : D(n),
+      m_projection(projection_mode::mixed),
       m_target(2),
       m_radius(0),
-      D(n),
       clip(c),
       width(w),
       height(h)
@@ -420,7 +422,16 @@ math::vertex<T> Plot<T>::transform(const math::vertex<T>& vertex) const {
     // other two modes nothing resizes the vertex, so it stays D+1 long and the
     // position is in its first `m_target` coordinates -- which is what map()
     // has always read, and the reason it keeps working when the target is 2.
-    for(int d = (D - 1); d > static_cast<int>(m_target); d--) {
+    //
+    // The floor of two is the loop's own as well as set_target()'s, and d is
+    // widened to uint rather than m_target narrowed to int, because both are
+    // what keep the index in range.  m_project ends at D-3, the step down to
+    // two, so a step below that is one past the end; and a target of 2^31 or
+    // more does not narrow to a number that stops the walk, it narrows to a
+    // negative one, which walks straight past that last element into the same
+    // throw.  m_target is protected, so a subclass can write it without going
+    // through set_target() at all, and this is the one place that has to hold.
+    for(int d = (D - 1); d > 2 && static_cast<uint>(d) > m_target; d--) {
         // The temporary stays here, unlike in jhardhyper's copy of this loop.
         // change() below is conditional, so outside perspective mode ret keeps
         // its dimensionality while the steps shrink, and v is what truncates
@@ -487,6 +498,25 @@ uint Plot<T>::get_target() const {
 template<typename T>
 inline
 void Plot<T>::set_target(uint t) {
+    // Two is the floor, and clamping to it is the whole of the check.  A target
+    // below two does not ask for a shorter chain, it asks transform()'s loop
+    // for a step that was never built: m_project holds one matrix per d from D
+    // down to 3, so walking to one reads m_project[D-2] -- the first element
+    // past the end -- and the garbage matrix found there is then multiplied by
+    // a vertex of the wrong size, which throws matrix::mismatched out of
+    // transform().  Nothing catches that, so it is std::terminate in the middle
+    // of a draw loop: not a plot drawn oddly, a renderer that dies.
+    //
+    // Clamped rather than asserted because the two builds must not disagree
+    // about what this setter does.  An assert would abort in a debug build over
+    // a value a release build quietly accepts, so no caller could rely on
+    // either behaviour, and this is a public setter on a class whose apps reach
+    // it with numbers they were told, not numbers they computed.  get_target()
+    // then reports the value actually in force, which is what makes the clamp
+    // usable rather than merely silent.
+    if(t < 2)
+        t = 2;
+
     m_target = t;
 
     // The extent changes with the target, the same way it does with the
