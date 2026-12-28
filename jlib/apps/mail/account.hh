@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <ctime>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -61,8 +62,9 @@ struct entry {
  * All of it is by UID. The number that a mail has in its folder moves when
  * another program deletes one before it, and then it is another mail's.
  *
- * **Nothing here changes anything**: folders are opened by EXAMINE, and what is
- * fetched is not marked as read.
+ * **Reading changes nothing**: a folder is opened by EXAMINE, and what is
+ * fetched is not marked as read. What does is mark() and move(), in a folder
+ * that was opened for it, and nothing here erases a mail.
  */
 class account {
 public:
@@ -75,8 +77,11 @@ public:
     /** Those that can have mail in them, as the server spells them. */
     std::vector<std::string> folders();
 
-    /** Open one, and say how many there are in it. */
-    std::size_t enter(const std::string& folder);
+    /**
+     * Open one, and say how many there are in it.
+     * @param to_change for mark() and move(), which the server refuses if not
+     */
+    std::size_t enter(const std::string& folder, bool to_change = false);
 
     /** How many there were in it then. */
     std::size_t size() const { return m_there; }
@@ -84,13 +89,15 @@ public:
     /** What a UID in the folder is good for: if this is another than it was, all of them are. */
     unsigned long validity() const { return m_validity; }
 
+    /** The last so many, the newest at the end. */
+    std::vector<entry> last(std::size_t how_many);
+
     /**
-     * The last so many, the newest at the end.
-     * @param before so many that there are after them, for more of what was
-     *               given before. If any have come or gone since then, some may
-     *               be the same
+     * So many more, which come before some that are known.
+     * @param known the first of those, by UID; some, since any may be gone by
+     *              now. If all of them are, that is an error
      */
-    std::vector<entry> last(std::size_t how_many, std::size_t before = 0);
+    std::vector<entry> before(const std::vector<unsigned long>& known, std::size_t how_many);
 
     /** How many in the folder nobody has read. */
     std::size_t unread();
@@ -101,6 +108,38 @@ public:
     /** All of one, as it came. */
     std::string raw(unsigned long uid);
 
+    // -- What changes something
+
+    /** Whether the server is still there. It throws if not. */
+    void ask();
+
+    /** Mark one as read, or as not. */
+    void mark_seen(unsigned long uid, bool seen);
+
+    enum class use { trash, archive };
+
+    /**
+     * The folder that the account has for something: which one the server says
+     * it is, whatever it is called.
+     */
+    std::string place_for(use what);
+
+    /** Where a mail has gone. */
+    struct moved {
+        unsigned long validity = 0;
+        unsigned long uid = 0;      ///< or 0, if the server does not say
+    };
+
+    /**
+     * Put one in another folder, with all that it is marked as.
+     *
+     * By MOVE, or on a server without it by a copy, and then taking away this
+     * one and no other. A server that can only take away all that are marked as
+     * deleted, by whatever program, is not asked to: that is an error, and
+     * nothing has changed.
+     */
+    moved move(unsigned long uid, const std::string& to);
+
     /** A folder's name as somebody would write it: a server has "&AOk-" for an e with an accent. */
     static std::string spelled(const std::string& folder);
 
@@ -110,6 +149,7 @@ private:
     net::Imap4 m_imap;
     std::string m_user;
     std::unique_ptr<sys::socketstream> m_sock;
+    std::map<use, std::string> m_places;
     std::size_t m_there = 0;
     unsigned long m_validity = 0;
 };

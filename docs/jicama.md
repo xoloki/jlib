@@ -7,7 +7,7 @@ jicama joe@gmail.com
 jicama
 ```
 
-It reads, and changes nothing: not even what has been read is marked as read. Writing mail, and putting some away, is what comes next (#603). For a script there is [jmail](jmail.md), which is made of the same code.
+It reads mail, marks it, and puts it away. Writing it is what comes next (#603). For a script there is [jmail](jmail.md), which is made of the same code.
 
 ## Signing in
 
@@ -40,6 +40,10 @@ The newest is on top, and a dot is before those that have not been read. The tim
 | `/` | the mails that have some words in them. The server does the looking |
 | `o` | the folders |
 | `r` | look for new mail. jicama does not do that by itself |
+| `d` | to the trash |
+| `a` | to the archive |
+| `U` | bring back the last one that went to either, and then the one before it |
+| `u` | mark as not read, or as read |
 | Left | back, from what was looked for or from the folders |
 
 ## A mail
@@ -55,11 +59,22 @@ A mail that is HTML is shown as [jynx](jynx.md) shows a page, and most of the ke
 | `t` | the plain text of a mail that came as both, and back |
 | `/`, `n`, `N` | look for words in it |
 | `J`, `K` | the next mail in the list, or the one before |
+| `d`, `a`, `U`, `u` | as in the list. After `d` and `a` the next mail is opened |
 | Left | back to the list |
 
 What came with the mail is listed at its end. jicama cannot save it yet; `jmail ACCOUNT raw UID` has all of a mail.
 
 Escape stops whatever is being waited for. If the server has hung up in the meantime, which they do after some minutes, jicama calls it again by itself.
+
+## Marking, and putting away
+
+A mail that you open is marked as read on the server, so every other program that reads the same mail knows. Whoever sent it does not.
+
+**Nothing is ever erased.** `d` moves a mail to the trash and `a` to the archive, whichever folders the server says are for that, whatever they are called. What is in the trash stays there until the server empties it, and `d` in the trash does nothing. At Gmail, what is archived is only in All Mail.
+
+A change is on the screen at once, and on the server a moment later. If the server does not do it, the mail is back in the list and the bottom line says why. Nothing that you press stops a change that is on its way, and `q` waits for the last of them. If the connection breaks in the middle of one, jicama does not try it again, since it cannot know whether it was done: `r` shows what is there.
+
+A server that cannot move one mail alone is not asked to. The old way of deleting takes away everything that any program has marked as deleted.
 
 ## What it is careful of
 
@@ -73,4 +88,4 @@ Escape stops whatever is being waited for. If the server has hung up in the mean
 
 ## What it does not do
 
-It does not send, delete, move or mark anything. There are no conversations, and no two panes. It has no OAuth, so it cannot read a personal Outlook account. Only the first 2 MB of the text of a mail are shown, and it says so.
+It does not send, and does not save what came with a mail. There are no conversations, and no two panes. It has no OAuth, so it cannot read a personal Outlook account. Only the first 2 MB of the text of a mail are shown, and it says so.

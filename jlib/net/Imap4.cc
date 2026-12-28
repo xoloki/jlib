@@ -858,8 +858,9 @@ namespace jlib {
             handshake(sock,"EXPUNGE");
         }
 
-                std::vector<imap::response> Imap4::command(sys::socketstream& sock,
-                                                   const std::string& data)
+        std::vector<imap::response> Imap4::command(sys::socketstream& sock,
+                                                   const std::string& data,
+                                                   imap::response* end)
         {
             const std::string com = tag(1) + " " + data;
 
@@ -869,8 +870,12 @@ namespace jlib {
 
             std::vector<imap::response> ret;
 
-            for(reply& r : replies(sock))
-                if(r.is && r.is->type() == imap::response::kind::untagged) ret.push_back(std::move(*r.is));
+            for(reply& r : replies(sock)) {
+                if(!r.is) continue;
+
+                if(r.is->type() == imap::response::kind::untagged) ret.push_back(std::move(*r.is));
+                else if(end && r.is->type() == imap::response::kind::tagged) *end = std::move(*r.is);
+            }
 
             return ret;
         }

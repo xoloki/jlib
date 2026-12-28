@@ -35,6 +35,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -303,6 +304,274 @@ static void a_mail(imapserver::server& s, const httpserver::server& web, bool ke
     ok("nobody was told that it was read", !spied && !web.requests().empty());
 }
 
+/** For what is done on the server, which is after it is done on the screen. */
+static bool soon(const std::function<bool()>& is, double seconds = 5) {
+    for(int i = 0; i < int(seconds * 50); i++) {
+        if(is()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+
+    return is();
+}
+
+/** A folder of its own, where each has a number and a subject that go together. */
+static void fill(imapserver::server& s) {
+    s.purpose("Bin", "\\Trash");
+    s.purpose("Kept", "\\Archive");
+
+    const char* const names[] = { "one", "two", "three", "four", "five", "six" };
+    for(unsigned long i = 0; i < 6; i++)
+        s.put("Zoo", { 700 + i, i != 1, "2" + std::to_string(i) + "-Dec-2026 10:00:00 +0000", mail(std::string(names[i]) + "@x.example", names[i], "\r\nthis is " + std::string(names[i]) + "\r\n") });
+}
+
+static void go_to_zoo(jicama& j, const std::string& first = "six") {
+    j.keys("o");
+    j.titled("Folders");
+    j.keys("G\r");
+    j.titled("Zoo");
+    j.row(0, first);
+}
+
+/** What was moved away is there again, on the server and then here. What it says may be from the time before. */
+static void undo(imapserver::server& s, jicama& j) {
+    const auto away = [&s] { return s.in("Bin").size() + s.in("Kept").size(); };
+    const std::size_t was = away();
+
+    j.keys("U");
+    soon([&] { return away() < was; });
+    j.says("It is back");
+}
+
+static void changes(imapserver::server& s, bool keychain) {
+    std::cout << "marking and deleting:\n";
+
+    fill(s);
+    const std::size_t all = s.size();
+
+    const auto p = in(s, keychain);
+    jicama& j = *p;
+    go_to_zoo(j);
+
+    ok("what is there", s.in("Zoo") == "700 701* 702 703 704 705" && j.titled("1 unread"), s.in("Zoo") + "\n" + j.dump());
+
+    // -- Read, or not
+    j.keys("u");
+    ok("u marks one as not read", j.row(0, "  * six") && j.titled("2 unread") && soon([&] { return s.in("Zoo") == "700 701* 702 703 704 705*"; }), s.in("Zoo") + "\n" + j.dump());
+    j.keys("u");
+    ok("and as read", j.row(0, "    six") && soon([&] { return s.in("Zoo") == "700 701* 702 703 704 705"; }), s.in("Zoo"));
+
+    j.keys("GkkkkG" "k\r");
+    ok("one that is opened", j.opened("two"), j.dump());
+    ok("is read", soon([&] { return s.in("Zoo") == "700 701 702 703 704 705"; }), s.in("Zoo"));
+    j.keys("u");
+    ok("unless it is marked otherwise in there", j.says("Marked as not read") && soon([&] { return s.in("Zoo") == "700 701* 702 703 704 705"; }), s.in("Zoo"));
+    j.keys("t");
+    j.says("two@x.example");
+    j.keys("t");
+    j.says("two@x.example");
+    j.keys(LEFT);
+    ok("which its plain text does not undo", j.titled("1 unread") && j.row(4, "  * two") && s.in("Zoo") == "700 701* 702 703 704 705", s.in("Zoo") + "\n" + j.dump());
+
+    // -- To the trash, and back
+    j.keys("g" "d");
+    ok("d takes one off the list, and is on the next", j.row(0, "five") && j.says("U brings it back") && j.until([](const tests::vt& v) { return !v.shows("six"); }), j.dump());
+    ok("and it is in the trash", soon([&] { return s.in("Bin") == "5001" && s.in("Zoo") == "700 701* 702 703 704"; }), s.in("Bin") + " | " + s.in("Zoo"));
+
+    j.keys("U");
+    ok("U brings it back, to where it was", j.row(0, "six") && j.row(1, "five") && soon([&] { return s.in("Bin").empty() && s.in("Zoo") == "700 701* 702 703 704 5002"; }), s.in("Zoo") + "\n" + j.dump());
+    j.keys("g\r");
+    ok("where it can be read", j.shows("this is six"), j.dump());
+
+    // The connection has had the trash open, where there may be the same number.
+    j.keys("d");
+    ok("d in a mail opens the next", j.opened("five") && j.shows("this is five"), j.dump());
+    ok("and it is that one that went", soon([&] { return s.in("Bin") == "5003" && s.in("Zoo") == "700 701* 702 703 704"; }), s.in("Bin") + " | " + s.in("Zoo"));
+    j.keys("a");
+    ok("a archives", j.opened("four") && soon([&] { return s.in("Kept") == "5004" && s.in("Zoo") == "700 701* 702 703"; }), s.in("Kept") + " | " + s.in("Zoo"));
+    undo(s, j);
+    j.keys("U");
+    ok("U twice brings back both", soon([&] { return s.in("Bin").empty() && s.in("Kept").empty(); }) && j.opened("four"), s.in("Zoo") + "\n" + j.dump());
+    j.keys(LEFT);
+    ok("each where it was", j.row(0, "six") && j.row(1, "five") && j.row(2, "four") && j.titled("1 unread"), j.dump());
+    j.keys("U");
+    ok("and there is no more to bring back", j.says("There is nothing to bring back"), j.dump());
+
+    j.keys("g\r");
+    j.opened("six");
+    j.keys("t" + std::string(LEFT));
+    ok("Left is the list, also when something is on its way", j.titled("1 unread") && !j.until([](const tests::vt& v) { return has(v.row(3), "==="); }, 1), j.dump());
+
+    j.keys("G" "d");
+    ok("the last of the list goes too, and the one before it is chosen", j.says("two@x.example") || j.says("U brings it back"), j.dump());
+    ok("and is gone", soon([&] { return s.in("Bin") == "5007"; }), s.in("Bin"));
+    undo(s, j);
+
+    // -- As fast as somebody can press it
+    j.keys("g");
+    j.keys("ddd");
+    ok("three at once are three", soon([&] { return s.size() == all && s.in("Bin").size() == 14; }) && j.row(0, "three") && j.row(1, "two") && j.row(2, "one"), s.in("Bin") + " | " + s.in("Zoo") + "\n" + j.dump());
+    j.keys("r");
+    ok("and are not there when it is fetched again", j.until([](const tests::vt& v) { return has(v.row(0), "1 unread") && has(v.row(23), "1 of 3"); }) && j.row(0, "three"), j.dump());
+
+    // -- What does not work
+    s.when("UID MOVE", "NO");
+    j.keys("g" "d");
+    ok("one that the server refuses is on the list again, and it says why", j.says("Not deleted: ") && j.says("not today") && j.row(0, "three"), j.dump());
+    ok("with the next one still chosen, for whoever has gone on", j.says("2 of 3"), j.dump());
+    s.when("UID STORE", "NO");
+    j.keys("gu");
+    ok("and is marked as it was", j.says("Not marked: ") && j.says("not today") && j.row(0, "    three") && j.titled("1 unread"), j.dump());
+
+    s.when("UID MOVE", "HANG UP");
+    const std::string before = s.in("Zoo");
+    j.keys("d");
+    ok("one that nobody knows of is not tried twice", j.says("Not deleted: the server hung up") && j.row(0, "three") && s.in("Zoo") == before, j.dump());
+    j.keys("gd");
+    ok("but the next is done, on another connection", soon([&] { return s.in("Zoo") != before; }) && j.row(0, "two"), s.in("Zoo") + "\n" + j.dump());
+    undo(s, j);
+
+    // -- The server is not where it was, or not who
+    // With the folder open already, or it would be the opening that finds out.
+    const std::string then = s.in("Zoo");
+    j.keys("gu");
+    soon([&] { return s.in("Zoo") != then; });
+    j.keys("u");
+    soon([&] { return s.in("Zoo") == then; });
+
+    s.hang_up = true;               // at whatever comes next, and that is not to be the move
+    j.keys("gd");
+    ok("a server that has hung up in the meantime is called again first", soon([&] { return s.in("Zoo") != then; }) && s.size() == all, s.in("Zoo") + "\n" + j.dump());
+    undo(s, j);
+
+    const std::string as_it_is = s.in("Zoo");
+    s.validity = 9;
+    s.when("NOOP", "HANG UP");
+    j.keys("gd");
+    ok("a folder that was made again has other mails by these numbers, and none is moved",
+       j.says("Not deleted: this folder is not what it was") && s.in("Zoo") == as_it_is && s.in("Bin").find("5") == 0, s.in("Zoo") + "\n" + j.dump());
+    j.keys("r");
+    j.until([](const tests::vt& v) { return !has(v.row(23), "Not deleted"); });
+
+    // -- To bring one back is to open the trash, on the connection that the next one goes by
+    j.keys("o");
+    j.titled("Folders");
+    j.until([](const tests::vt& v) { return v.shows("INBOX"); });
+    j.keys("gjj\r");
+    j.titled("INBOX");
+    j.row(0, "Just now");
+    const std::string inbox = s.in("INBOX");
+    j.keys("gd");
+    j.row(0, "Newest");
+    undo(s, j);
+    j.keys("gjd");
+    ok("after one was brought back the next goes from where it is, and not out of the trash",
+       j.says("U brings it back") && soon([&] { return s.in("INBOX").find("503") == std::string::npos; }) && !j.until([](const tests::vt& v) { return has(v.row(23), "Not deleted"); }, 1),
+       inbox + " | " + s.in("INBOX") + "\n" + j.dump());
+    undo(s, j);
+    go_to_zoo(j, "three");
+
+    // -- While something else is waited for
+    s.when("UID MOVE", "WAIT");
+    j.keys("g" "d");
+    j.keys("/this is\r");
+    j.titled("found");
+    ok("one on its way out is not found by a search", !j.screen().shows("three@x.example") && j.row(0, "two"), j.dump());
+    j.keys(ESCAPE);
+    j.keys(LEFT);
+    j.titled("unread");
+    j.keys("r");
+    ok("nor on the list, fetched before it has gone", j.until([](const tests::vt& v) { return has(v.row(2), "two") && has(v.row(23), "of 2"); }), j.dump());
+    s.when("", "");
+    ok("and nothing that is pressed stops it", soon([&] { return s.in("Zoo").find("702") == std::string::npos && s.size() == all; }), s.in("Zoo"));
+
+    // -- Leaving
+    s.when("UID MOVE", "WAIT");
+    j.keys("g" "d" "q");
+    ok("q waits for it, and says so", j.says("Finishing: Moving it to the trash"), j.dump());
+    s.when("", "");
+    ok("and leaves when it is done", j.ended() == 0);
+    ok("which it is", s.in("Zoo").find("701") == std::string::npos && s.size() == all, s.in("Zoo"));
+}
+
+/** Servers that can do less, and folders with other names. */
+static void servers(imapserver::server& s, bool keychain) {
+    std::cout << "other servers:\n";
+
+    const std::size_t all = s.size();
+    s.put("Zoo", { 800, true, "20-Dec-2026 10:00:00 +0000", mail("a@x.example", "eighty", "\r\nx\r\n") });
+    s.put("Zoo", { 801, true, "21-Dec-2026 10:00:00 +0000", mail("b@x.example", "ninety", "\r\nx\r\n") });
+
+    const auto pile = [&](const std::string& with) {
+        s.can(with);
+        auto p = in(s, keychain);
+        p->keys("o");
+        p->titled("Folders");
+        p->keys("G\r");
+        p->titled("Zoo");
+        p->row(0, "ninety");
+        return p;
+    };
+
+    {
+        const auto j = pile(" UIDPLUS SPECIAL-USE");
+        j->keys("d");
+        ok("without MOVE it is a copy, and that one taken away", soon([&] { return s.in("Zoo").find("801") == std::string::npos; }) && s.size() == all + 2, s.in("Zoo"));
+        j->keys("U");
+        ok("which U can bring back", j->row(0, "ninety") && j->says("It is back"), j->dump());
+        j->keys("q");
+        j->ended();
+    }
+    {
+        const std::string was = s.in("Zoo"), bin = s.in("Bin");
+        const auto j = pile(" SPECIAL-USE");
+        j->keys("d");
+        ok("where only all can be taken away, none is", j->says("cannot move one mail and no other") && j->row(0, "ninety") && s.in("Zoo") == was && s.in("Bin") == bin, s.in("Zoo") + "\n" + j->dump());
+        j->keys("q");
+        j->ended();
+    }
+    {
+        // It says what folders are for, and of none that it is the trash.
+        s.purpose("Bin", "\\Sent");
+        s.purpose("Trash", "\\Junk");
+        const std::string was = s.in("Zoo");
+        const auto j = pile(" MOVE UIDPLUS SPECIAL-USE");
+        j->keys("d");
+        ok("no folder is taken for the trash by its name, if the server says what they are for",
+           j->says("does not say which folder is for the trash") && s.in("Zoo") == was && s.in("Trash").empty(), j->dump());
+        j->keys("q");
+        j->ended();
+    }
+    {
+        const auto j = pile(" MOVE UIDPLUS");
+        j->keys("d");
+        ok("and if it does not say, the usual one is", soon([&] { return !s.in("Trash").empty(); }), s.in("Trash"));
+        j->keys("o");
+        j->titled("Folders");
+        j->keys("Gk\r");
+        j->titled("Trash");
+        j->row(0, "ninety");
+        j->keys("d");
+        ok("what is in the trash stays there", j->says("jicama erases nothing") && j->row(0, "ninety") && !s.in("Trash").empty(), j->dump());
+        j->keys("q");
+        j->ended();
+    }
+
+    ok("in all of this no mail was lost, and there is none twice", s.size() == all + 2, std::to_string(s.size()));
+
+    {
+        // Somebody has a telephone as well.
+        s.put("Zoo", { 900, true, "28-Dec-2026 10:00:00 +0000", mail("c@x.example", "ninety", "\r\nx\r\n") });
+        const auto j = pile(" MOVE UIDPLUS SPECIAL-USE");
+        s.purpose("Bin", "\\Trash");
+        s.take("Zoo", 900);
+        const std::string bin = s.in("Bin");
+        j->keys("gd");
+        ok("one that another program has moved in the meantime is not said to have gone", j->says("Not deleted: it is not here any more") && s.in("Bin") == bin, j->dump());
+        j->keys("q");
+        j->ended();
+    }
+}
+
 static void trouble(imapserver::server& s, bool keychain) {
     std::cout << "when it goes wrong:\n";
 
@@ -313,7 +582,7 @@ static void trouble(imapserver::server& s, bool keychain) {
     const int before = s.connections;
     s.hang_up = true;
     j.keys(ENTER);
-    ok("a server that has hung up is called again", j.opened("Just now") && s.connections == before + 1, j.dump());
+    ok("a server that has hung up is called again", j.opened("Just now") && s.connections > before, j.dump());
     j.keys(LEFT);
 
     s.stall = true;
@@ -401,6 +670,8 @@ static int all() {
         the_list(s, keychain);
         a_mail(s, web, keychain);
         trouble(s, keychain);
+        changes(s, keychain);
+        servers(s, keychain);
 
         if(keychain) {
             ok("--accounts has whose it is", run({ "--accounts" }).all == s.url() + "\n", run({ "--accounts" }).all);
@@ -408,14 +679,16 @@ static int all() {
             ok("and only once", run({ "--forget", s.url() }).status == 1);
         }
 
-        std::string changed;
+        std::string wrong;
 
         for(const std::string& c : s.said()) {
-            for(const char* const w : { "SELECT", "STORE", "APPEND", "COPY", "MOVE", "EXPUNGE", "DELETE", "CREATE", "CLOSE" }) if(has(c.substr(0, 14), w)) changed = c;
-            if(has(c, "BODY[")) changed = c;
+            // What erases more than the one mail that it names, or a folder.
+            for(const char* const w : { "EXPUNGE", "CLOSE", "DELETE", "RENAME", "CREATE", "APPEND" }) if(c.compare(0, std::strlen(w), w) == 0) wrong = c;
+            if(has(c, "STORE") && !has(c, ".SILENT (\\Seen)") && !has(c, "+FLAGS.SILENT (\\Deleted)")) wrong = c;
+            if(has(c, "BODY[")) wrong = c;
         }
 
-        ok("nothing was changed on the server, nor marked as read", changed.empty(), changed);
+        ok("nothing was ever sent that erases more than it names, or marks what is only fetched", wrong.empty(), wrong);
     }
 
     std::remove(cert.c_str());
