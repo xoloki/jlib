@@ -98,7 +98,9 @@ static void headers() {
     std::set<std::string> known;
     for(int i = 0; i < 200; i++) known.insert(util::Headers(net::compose(some()))["Message-ID"]);
     ok("no two have the same Message-ID", known.size() == 200);
-    ok("and it says nothing of this machine or this program", !has(m, "jlib") && !has(m, "localhost") && !has(m, "X-") && !has(m, "User-Agent"));
+
+    // As headers: what is random in a Message-ID has an "X-" in it now and then.
+    ok("and it says nothing of this machine or this program", !has(m, "jlib") && !has(m, "localhost") && !has(m, "\nX-") && !has(m, "\nUser-Agent:"), m);
 
     ::setenv("TZ", "America/St_Johns", 1);
     ::tzset();

@@ -844,11 +844,15 @@ static void other_ways_in_and_out(const httpserver::server& s) {
         ok("where it stays when the terminal is another size",
            j.until([](const tests::vt& v) { return v.shows("c 5") && v.shows("c 7") && !v.shows("c 30"); }), j.dump());
 
+        // Or curses sees that there is a key, does not find it, and waits for
+        // another: a Ctrl-C right behind one was not heard until then.
+        ok("a Ctrl-C throws away no key that curses has seen", j.terminal().keeps_what_was_typed());
+
         j.keys("\x03");
         const int status = j.ended();
         const bool given_back = j.terminal().seen().find("\x1b[?1049l") != std::string::npos;
         ok("Ctrl-C leaves by the front door", status == 0 && given_back,
-           "status " + std::to_string(status) + (given_back ? "" : ", and the terminal was not given back"));
+           (status == -1 ? "it is still there, or was killed" : "status " + std::to_string(status)) + (given_back ? "" : ", and the terminal was not given back"));
     }
 
     const std::string file = "app_browse_test.html";
