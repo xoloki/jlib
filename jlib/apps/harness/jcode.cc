@@ -861,7 +861,7 @@ std::string from_root(const std::string& root, const std::string& path) {
  * same thing another way.
  */
 std::string refused(const guard& may, rules::act what, const std::string& target,
-                    rules::ruling r, const std::string& brief = std::string())
+                    rules::ruling r, const std::string& brief = std::string(), const std::string& note = std::string())
 {
     // Allowed to run in a sandbox is not allowed to run without one.
     const bool loose = what == rules::act::run && may.how.box.on && !sandbox::missing().empty();
@@ -873,8 +873,8 @@ std::string refused(const guard& may, rules::act what, const std::string& target
 
     const std::string doing = std::string(what == rules::act::read ? "reading " :
                                           what == rules::act::edit ? "editing " :
-                                          what == rules::act::run ? "running " : "fetching from ") +
-                              "\"" + target + "\"";
+                                          what == rules::act::fetch ? "fetching from " : "running ") +
+                              "\"" + target + "\"" + (what == rules::act::outside ? " outside of the sandbox" : "");
 
     if(r.says == rules::answer::deny)
         return "error: " + doing + " is not allowed here (" + r.why + "). Go on without it.";
@@ -906,7 +906,8 @@ std::string refused(const guard& may, rules::act what, const std::string& target
         return "error: " + doing + " needs somebody's permission, and there is nobody to ask. "
                "Go on without it.";
 
-    const consent c = may.ask(what, brief.empty() ? target : brief, r.why, !leak && !loose);
+    const consent c = may.ask(what, brief.empty() ? target : brief,
+                              r.why + (r.why.empty() || note.empty() ? "" : "; ") + note, !leak && !loose);
 
     if(c == consent::yes || c == consent::always) {
         if(leak) known.built = known.built || (what == rules::act::run && !r.out);
@@ -919,6 +920,40 @@ std::string refused(const guard& may, rules::act what, const std::string& target
 
     return "error: the user was asked, and said no to " + doing + ". Go on without it, or say "
            "what you need it for.";
+}
+
+/** For as long as it is there, something is being run. */
+struct being_run {
+    const guard& may;
+
+    being_run(const guard& g, const std::string& what) : may(g) { if(may.running) may.running(what); }
+    ~being_run() { if(may.running) may.running(""); }
+
+    being_run(const being_run&) = delete;
+    being_run& operator=(const being_run&) = delete;
+};
+
+/** `text` on one line, with nothing that a terminal obeys, and not too long. */
+std::string in_a_line(const std::string& text, std::size_t most) {
+    std::string out;
+
+    for(const char c : text) out += static_cast<unsigned char>(c) < ' ' || c == 0x7f ? ' ' : c;
+
+    const std::size_t from = out.find_first_not_of(' ');
+
+    if(from == std::string::npos) return "";
+
+    out = out.substr(from, out.find_last_not_of(' ') - from + 1);
+
+    return out.size() <= most ? out : out.substr(0, whole_characters(out, most)) + "...";
+}
+
+/** Why a command is to run outside of the sandbox, or empty where it is not to:
+ *  a model that says `false` has not given a reason. */
+std::string why_outside(const std::string& args) {
+    const std::string said = in_a_line(argument(args, "outside"), 160);
+
+    return said == "false" || said == "null" ? "" : said;
 }
 
 /** `text`, cut to `cap` and saying so when it was. */
@@ -1232,13 +1267,14 @@ std::string say_call(const ran& c) {
     if(c.name == "run" && c.known) {
         const std::string command = argument(c.arguments, "command");
 
-        const bool writes = flag_asked(c.arguments, "writes");
+        const bool out = !why_outside(c.arguments).empty();
+        const bool writes = out || flag_asked(c.arguments, "writes");
 
         // All of one that is about to be asked about: this is where it is seen.
         const std::size_t most = writes ? command.size() : std::min<std::size_t>(command.size(), 400);
 
         if(!command.empty())
-            return std::string("run ") + (writes ? "(writes) " : "") +
+            return std::string("run ") + (out ? "(OUTSIDE the sandbox) " : writes ? "(writes) " : "") +
                    command.substr(0, whole_characters(command, most)) + (most < command.size() ? " ..." : "");
     }
 
@@ -1544,6 +1580,100 @@ std::string lent(const guard& may, bool held) {
                               "and the user may be asked.";
 }
 
+/**
+ * What came of a command in the sandbox, for somebody who is then asked whether
+ * it may run outside: the one thing in that question that is not the model's
+ * word.
+ */
+std::string how_it_went(const sandbox::outcome& o) {
+    std::string told, last;
+    std::istringstream in(o.output);
+
+    for(std::string l; std::getline(in, l); ) {
+        if(l.find_first_not_of(" \t\r") == std::string::npos) continue;
+
+        std::string low = l;
+
+        for(char& c : low) if(c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+
+        for(const char* const sign : { "not permitted", "permission denied", "sandbox", "could not resolve" })
+            if(told.empty() && low.find(sign) != std::string::npos) told = l;
+
+        last = l;
+    }
+
+    if(told.empty() && o.status) told = last;
+
+    return std::string("inside it ") + (o.late ? "ran out of time" : "ended with " + std::to_string(o.status)) +
+           (told.empty() ? "" : ": " + in_a_line(told, 120));
+}
+
+/** Run it, having been agreed to, and answer as the tool does. */
+std::string perform(const std::string& command, const std::string& root, sandbox::manner how, const guard& may,
+                    bool confined)
+{
+    // As it comes, and not all of it.
+    const std::size_t enough = 12;
+
+    std::size_t lines = 0;
+    std::string line;
+
+    const auto tell = [&](const std::string& some) {
+        if(!may.show) return;
+
+        for(const char c : some) {
+            if(c != '\n') { if(line.size() < 400) line += c; continue; }
+
+            if(lines++ < enough) may.show(line);
+
+            line.clear();
+        }
+    };
+
+    how.heard = tell;
+
+    try {
+        const being_run now(may, command);
+
+        const sandbox::outcome o = sandbox::run({ "/bin/bash", "-c", command }, root, how);
+
+        if(!line.empty()) tell("\n");
+        if(may.show && lines > enough) may.show("... " + std::to_string(lines - enough) + " more lines");
+
+        if(confined) {
+            std::map<std::string, std::string>& tried = may.memory->tried;
+
+            if(tried.size() >= 64) tried.clear();
+
+            tried[command] = how_it_went(o);
+
+            if(may.remembered) may.remembered();
+        }
+
+        return "exit " + std::to_string(o.status) + "\n" +
+               (o.late ? "[It was stopped after " + std::to_string(how.most.count()) + " seconds]\n" : "") +
+               (o.status && !o.late && confined ? sandbox::explain(how) + "\n" : "") +
+               both_ends(o.output, 32 * 1024);
+    }
+    catch(std::exception& e) {
+        return std::string("error: could not run it: ") + e.what();
+    }
+}
+
+/** What a model is told of running outside. */
+std::string about_outside(const guard& may) {
+    std::string all;
+
+    for(const std::string& p : may.gate.allowed(rules::act::outside)) all += (all.empty() ? "`" : ", `") + in_a_line(p, 100) + "`";
+
+    return " Some things cannot work in there: Docker, the GPU, a program that has a sandbox of its own, looking at "
+           "other processes, installing, and most of the home directory. For one of these, or when a command failed "
+           "for being in there, set outside to why: it then runs as the user would run it, and the user is asked "
+           "first. Try it inside before, unless it is one of these. It is no help for a failure of any other kind, "
+           "and tests that were skipped for being in a sandbox are worth a mention." +
+           (all.empty() ? "" : " Not asked about, by the user's rules: " + all + ", each as a command of its own.");
+}
+
 /** The tool that runs a command (#543). */
 tool command_tool(const std::string& root, const guard& may) {
     tool t;
@@ -1557,16 +1687,17 @@ tool command_tool(const std::string& root, const guard& may) {
                 "$TMPDIR, and runs without the user being asked. Set writes to true for what has to change "
                 "files, build, run tests, or stage or switch branches with git: the user is then asked first."
               : "The user is asked first.") +
-        lent(may, held) +
+        lent(may, held) + (held ? about_outside(may) : "") +
         " For reading a file or finding a string, read_file and search are better.";
-    t.parameters =
+    t.parameters = std::string(
         R"({"type":"object","properties":{"command":{"type":"string",)"
         R"("description":"the command, as it would be typed"},)"
         R"("writes":{"type":"boolean","description":"it changes files, builds, or runs tests; default false"},)"
         R"("also_reads":{"type":"array","items":{"type":"string"},"description":)"
         R"("paths outside of the project that it has to read; the user is asked"},)"
         R"("also_writes":{"type":"array","items":{"type":"string"},"description":)"
-        R"("paths outside of the project that it has to write; the user is asked"},)"
+        R"("paths outside of the project that it has to write; the user is asked"},)") +
+        (held ? R"("outside":{"type":"string","description":"why it has to run outside of the sandbox, in a few words"},)" : "") +
         R"("seconds":{"type":"integer","description":"the most it may take, 120 if not given, at most 3600"}},)"
         R"("required":["command"]})";
 
@@ -1584,6 +1715,51 @@ tool command_tool(const std::string& root, const guard& may) {
 
         const std::string top = under(root, ".");
 
+        // On one line, for a question and for a rule in `granted`.
+        std::string shown;
+
+        for(const char c : command) shown += c == '\n' ? std::string(" \\n ") : std::string(1, c == '\t' ? ' ' : c);
+
+        const bool here = shown.size() <= 160 && command.find('\n') == std::string::npos;
+        const std::string brief = here ? shown : shown.substr(0, whole_characters(shown, 100)) + " ... (all of it is above)";
+        const bool too_long = command.size() > 4000 || std::count(command.begin(), command.end(), '\n') > 40;
+
+        const std::string TOO_LONG = "error: nothing of it was run, no line and no file that it would have written: it is too "
+                                     "long to ask the user about. Put it in a file, as an edit, and run that.";
+
+        // **Where nothing holds it** (#628): asked about each time, whatever is
+        // done without asking else, but for what a rule of the user's names.
+        const std::string reason = why_outside(args);
+
+        if(held && reason == "true")
+            return "error: outside is not a yes or no: say in it why the command cannot run in the sandbox";
+
+        if(held && !reason.empty()) {
+            const rules::ruling r = may.gate.judge(rules::act::outside, command);
+
+            if(r.says == rules::answer::ask && too_long) return TOO_LONG;
+
+            const auto before = may.memory->tried.find(command);
+
+            // What is known first, and then what the model says of it.
+            const std::string no = refused(may, rules::act::outside, shown, r, brief,
+                (before == may.memory->tried.end() ? "it was not tried inside" : before->second) + "; it says: " + reason);
+
+            if(!no.empty()) return no;
+
+            may.memory->built = false;
+
+            if(may.changing) may.changing();
+
+            sandbox::manner how = may.how;
+
+            how.box.on = false;
+            how.where = top;
+            how.most = std::chrono::seconds(std::min<std::size_t>(seconds, 3600));
+
+            return perform(command, root, how, may, false);
+        }
+
         std::vector<std::string> reads, makes;
 
         // Where nothing is closed there is nothing to open.
@@ -1598,16 +1774,17 @@ tool command_tool(const std::string& root, const guard& may) {
 
         const auto secret = [&](const std::string& path) { return may.gate.secret(path.substr(1), path); };
 
-        // On one line, for a question and for a rule in `granted`.
-        std::string shown;
-
-        for(const char c : command) shown += c == '\n' ? std::string(" \\n ") : std::string(1, c == '\t' ? ' ' : c);
+        // Where there is no sandbox all of it is outside, and a rule about that is
+        // a rule about this.
+        const rules::ruling loose = may.gate.judge(rules::act::outside, command);
+        const rules::act as = !held && loose.says == rules::answer::allow ? rules::act::outside : rules::act::run;
 
         rules::ruling r = may.gate.judge(rules::act::run, command);
 
         // Leave to do what can only change the project is none where nothing
         // holds it to that.
-        if(!held && r.says == rules::answer::allow && r.why == rules::BY_LEAVE)
+        if(as == rules::act::outside) r = loose;
+        else if(!held && r.says == rules::answer::allow && r.why == rules::BY_LEAVE)
             r = { rules::answer::ask, "nothing would confine it, and auto is only for what is confined" };
 
         if(!writes) {
@@ -1664,8 +1841,6 @@ tool command_tool(const std::string& root, const guard& may) {
             reads.erase(std::remove_if(reads.begin(), reads.end(), [&](const std::string& p) { return opened(p, false); }), reads.end());
             makes.erase(std::remove_if(makes.begin(), makes.end(), [&](const std::string& p) { return opened(p, true); }), makes.end());
 
-            const bool here = shown.size() <= 160 && command.find('\n') == std::string::npos;
-
             // What it is to be given outside is a part of what is agreed to.
             std::string given;
 
@@ -1690,12 +1865,9 @@ tool command_tool(const std::string& root, const guard& may) {
             // the call that was made, see say_call(), and a question has a few
             // rows, so a long one is not there again. Where nobody is asked it
             // may be as long as it likes.
-            if(r.says == rules::answer::ask && (command.size() > 4000 || std::count(command.begin(), command.end(), '\n') > 40))
-                return "error: nothing of it was run, no line and no file that it would have written: it is too "
-                       "long to ask the user about. Put it in a file, as an edit, and run that.";
+            if(r.says == rules::answer::ask && too_long) return TOO_LONG;
 
-            const std::string no = refused(may, rules::act::run, shown + given, r, (here ? shown :
-                shown.substr(0, whole_characters(shown, 100)) + " ... (all of it is above)") + given);
+            const std::string no = refused(may, as, shown + given, r, brief + given);
 
             if(!no.empty()) return no;
 
@@ -1730,9 +1902,6 @@ tool command_tool(const std::string& root, const guard& may) {
 
         if(!held) how.box.on = false;
         else close_to(how, may, root, !writes);
-
-        // As it comes, and not all of it.
-        const std::size_t enough = 12;
 
         // With nothing to hold it there is no telling the two apart.
         if(!held) how.kept_back.clear();
@@ -1770,37 +1939,7 @@ tool command_tool(const std::string& root, const guard& may) {
             how.meanwhile = [&desk]() { desk.serve(); };
         }
 
-        std::size_t lines = 0;
-        std::string line;
-
-        const auto tell = [&](const std::string& some) {
-            if(!may.show) return;
-
-            for(const char c : some) {
-                if(c != '\n') { if(line.size() < 400) line += c; continue; }
-
-                if(lines++ < enough) may.show(line);
-
-                line.clear();
-            }
-        };
-
-        how.heard = tell;
-
-        try {
-            const sandbox::outcome o = sandbox::run({ "/bin/bash", "-c", command }, root, how);
-
-            if(!line.empty()) tell("\n");
-            if(may.show && lines > enough) may.show("... " + std::to_string(lines - enough) + " more lines");
-
-            return "exit " + std::to_string(o.status) + "\n" +
-                   (o.late ? "[It was stopped after " + std::to_string(how.most.count()) + " seconds]\n" : "") +
-                   (o.status && !o.late && held ? sandbox::explain(how) + "\n" : "") +
-                   both_ends(o.output, 32 * 1024);
-        }
-        catch(std::exception& e) {
-            return std::string("error: could not run it: ") + e.what();
-        }
+        return perform(command, root, how, may, held);
     };
 
     return t;
@@ -2133,6 +2272,8 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
 
                     if(!sandbox::missing().empty()) how.box.on = false;
                     else if(how.box.on) close_to(how, may, root, false);
+
+                    const being_run now(may, build);
 
                     const sandbox::outcome o = sandbox::run(argv, root, how);
 

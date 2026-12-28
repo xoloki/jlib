@@ -3834,6 +3834,107 @@ static void rules_held() {
                    get("made").empty() && r.find("hunter2") == std::string::npos && asked.empty(), r);
             }
 
+            // Where nothing holds it (#628).
+            {
+                const std::string there = base + "/there", O = ", \"outside\": \"it needs\\nDocker\"";
+                const jcode::guard was = may;
+
+                std::vector<std::string> ran;
+                may.running = [&](const std::string& what) { ran.push_back(what); };
+
+                // Asked about first where there is no sandbox.
+                yes = !sandbox;
+                r = run("echo x > " + there);
+                ok("what is being run is told, and when it has ended", ran == std::vector<std::string>({ "echo x > " + there, "" }), std::to_string(ran.size()));
+                yes = false;
+                std::remove(there.c_str());
+
+                if(sandbox) {
+                    ok("one that failed in there is told of outside", r.find("is to be asked for with \"outside\"") != std::string::npos, r);
+                    ok("  and it is in the tool's description", tool("run").description.find("set outside to why") != std::string::npos &&
+                       tool("run").description.find("Not asked about") == std::string::npos && tool("run").parameters.find("\"outside\"") != std::string::npos);
+
+                    may.gate.follow(std::make_shared<std::atomic<rules::leave> >(rules::leave::automatic));
+                    r = run("echo x > " + there, O);
+                    ok("outside is asked about, in auto too, and no is no", asked.size() == 1 && lasting && !std::ifstream(there) &&
+                       r.find("error: the user was asked, and said no to running \"echo x > " + there + "\" outside of the sandbox") == 0, r);
+                    ok("  with what came of it inside, and then what the model says", asked[0].find("outside echo x > " + there + ": inside it ended with 1: ") == 0 &&
+                       asked[0].find("not permitted; it says: it needs Docker") != std::string::npos, asked[0]);
+
+                    const std::string several = "echo x > " + there + "; echo and more; exit 4";
+                    run(several);
+                    run(several, O);
+                    ok("  the line of it that says why, and not the last", asked.size() == 1 && asked[0].find("inside it ended with 4: ") != std::string::npos &&
+                       asked[0].find("not permitted; it says") != std::string::npos, asked.empty() ? "" : asked[0]);
+
+                    yes = true;
+                    // Which macOS lets nobody do who is in one.
+                    r = run("/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo free", O);
+                    ok("  it is in no sandbox", r == "exit 0\nfree\n", r);
+                    r = run("echo y > " + there + "; echo done", O);
+                    ok("  and with a yes it is done", r.find("exit 0\ndone\n") == 0 && std::ifstream(there), r);
+                    ok("  having said that it was not tried inside", asked.size() == 1 && asked[0].find("it was not tried inside; it says: ") != std::string::npos, asked[0]);
+
+                    r = run("exit 3", O);
+                    ok("  one that fails there is not told of a sandbox", r == "exit 3\n", r);
+
+                    ok("a yes that is no reason is not enough", run("true", ", \"outside\": true").find("error: outside is not a yes or no") == 0 && asked.empty());
+                    ok("  nor is a no one", run("echo z > " + there + "2", ", \"outside\": false").find("not permitted") != std::string::npos && asked.empty());
+                    ok("  nor is an empty one anything", run("echo z > " + there + "2", ", \"outside\": \"\"").find("not permitted") != std::string::npos && asked.empty());
+                    ok("one that is too long to be seen is not run", run("echo " + std::string(5000, 'x'), O).find("error: nothing of it was run") == 0 && asked.empty());
+
+                    rules::rule let, not_that;
+                    rules::parse(rules::answer::allow, "outside touch *", "here", let);
+                    rules::parse(rules::answer::deny, "run rm *", "here", not_that);
+                    may.gate.add(let);
+                    may.gate.add(not_that);
+
+                    r = run("touch " + there + "3", O);
+                    ok("a rule lets one through", asked.empty() && std::ifstream(there + "3") && r.find("exit 0") == 0, r);
+                    ok("  which the model is told", tool("run").description.find("Not asked about, by the user's rules: `touch *`") != std::string::npos);
+                    run("touch " + there + "4; true", O);
+                    ok("  and not another with it", asked.size() == 1);
+                    r = run("rm " + there + "3", O);
+                    ok("  and a deny about running holds there", asked.empty() && r.find("is not allowed here") != std::string::npos && std::ifstream(there + "3"), r);
+
+                    may.how.box.on = false;
+                    run("touch " + there + "5");
+                    ok("  as it does where the user has turned the sandbox off", asked.empty() && std::ifstream(there + "5"));
+                    run("ls");
+                    ok("  and no other", asked.size() == 1);
+                    may.how.box.on = true;
+
+                    may.memory->secrets.push_back(".env");
+                    run("touch " + there + "3", O);
+                    ok("after a secret each is asked about, whatever lets it", asked.size() == 1 && !lasting && asked[0].find("this could send it anywhere; it was not tried inside") != std::string::npos,
+                       asked.empty() ? "" : asked[0]);
+                    may.memory->secrets.clear();
+
+                    ::setenv("KEPT_FROM_IT", "hunter2", 1);
+                    may.how.kept_back.push_back("KEPT_FROM_IT");
+                    ok("  and what is lent to another is not in it", run("env", O).find("hunter2") == std::string::npos);
+                    ::unsetenv("KEPT_FROM_IT");
+                }
+                else {
+                    ok("with no sandbox there is no outside", tool("run").parameters.find("\"outside\"") == std::string::npos);
+
+                    rules::rule let;
+                    rules::parse(rules::answer::allow, "outside touch *", "here", let);
+                    may.gate.add(let);
+                    run("touch " + there + "3");
+                    ok("  and a rule about it lets one through all the same", asked.empty() && std::ifstream(there + "3"));
+                    run("ls");
+                    ok("  and no other", asked.size() == 1);
+                }
+
+                ok("the call says where", jcode::say_call({ "run", "{\"command\":\"docker ps\",\"outside\":\"x\"}", true }) == "run (OUTSIDE the sandbox) docker ps",
+                   jcode::say_call({ "run", "{\"command\":\"docker ps\",\"outside\":\"x\"}", true }));
+
+                may = was;
+                may.memory->tried.clear();
+                yes = false;
+            }
+
             r = run("echo x > made", W);
             ok("one that writes is asked about, and no is no", r.find("error: the user was asked, and said no to running") == 0 &&
                get("made").empty() && asked.size() == 1 && lasting == sandbox, r);

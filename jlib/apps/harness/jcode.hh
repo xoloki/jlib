@@ -518,6 +518,10 @@ struct guard {
      */
     std::function<bool()> changing;
 
+    /** Told what is being run, a command or the build, and when that has ended
+     *  with nothing (#624). */
+    std::function<void(const std::string&)> running;
+
     /** Shows a person what a command writes, a line at a time. */
     std::function<void(const std::string&)> show;
 };

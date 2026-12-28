@@ -90,7 +90,7 @@ void rules_written() {
            o.rules[2].where == "here");
 
     ok("one that is not a rule is refused",
-       set("deny", "private/", o, s) == "deny is read, edit, run or fetch and then a pattern, not 'private/'",
+       set("deny", "private/", o, s) == "deny is read, edit, run, outside or fetch and then a pattern, not 'private/'",
        set("deny", "private/", o, s));
 
     ok("  and one that would keep nothing back",

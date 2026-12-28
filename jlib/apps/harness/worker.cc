@@ -203,7 +203,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
         e.n = news::ask;
         e.lasting = lasting;
-        e.text = std::string(rules::spell(what)) + " " + target + "?" +
+        e.text = std::string(rules::in_question(what)) + " " + target + "?" +
                  (why.empty() ? std::string() : " " + why);
 
         r.emit(e);
@@ -212,6 +212,15 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     };
 
     may.say = [&](const std::string& line) { say(kind::note, line); };
+
+    may.running = [&](const std::string& what) {
+        event e;
+
+        e.n = news::running;
+        e.text = what;
+
+        r.emit(e);
+    };
 
     std::vector<jcode::source> files;
 

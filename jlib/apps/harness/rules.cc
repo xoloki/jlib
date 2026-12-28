@@ -313,9 +313,14 @@ const char* spell(act a) {
     case act::edit: return "edit";
     case act::run:  return "run";
     case act::fetch: return "fetch";
+    case act::outside: return "outside";
     }
 
     return "?";
+}
+
+const char* in_question(act a) {
+    return a == act::outside ? "run OUTSIDE the sandbox:" : spell(a);
 }
 
 const char* spell(answer a) {
@@ -338,15 +343,15 @@ std::string parse(answer says, const std::string& text, const std::string& where
 
     const std::size_t from = space == NONE ? NONE : text.find_first_not_of(" \t", space);
 
-    if((what != "read" && what != "edit" && what != "run" && what != "fetch") || from == NONE)
-        return name + " is read, edit, run or fetch and then a pattern, not '" + text + "'";
+    if((what != "read" && what != "edit" && what != "run" && what != "outside" && what != "fetch") || from == NONE)
+        return name + " is read, edit, run, outside or fetch and then a pattern, not '" + text + "'";
 
     into.says = says;
-    into.what = what == "read" ? act::read : what == "edit" ? act::edit : what == "run" ? act::run : act::fetch;
+    into.what = what == "read" ? act::read : what == "edit" ? act::edit : what == "run" ? act::run : what == "outside" ? act::outside : act::fetch;
     into.pattern = text.substr(from, text.find_last_not_of(" \t") - from + 1);
     into.where = where;
 
-    if(into.what == act::run) return "";
+    if(into.what == act::run || into.what == act::outside) return "";
 
     if(into.what == act::fetch) {
         std::string& p = into.pattern;
@@ -455,14 +460,18 @@ ruling gate::judge(act what, const std::string& target, const std::string& full)
     std::vector<const rule*> allowed;
 
     for(const rule& r : m_rules) {
-        if(r.what != what) continue;
+        // What is not to be run is not to be run outside either.
+        if(r.what != what && !(what == act::outside && r.what == act::run && r.says != answer::allow)) continue;
 
-        if(!(file ? covers(r, target) : what == act::run ? runs(r, target) : leads_to(r, target))) continue;
+        if(!(file ? covers(r, target) : what == act::fetch ? leads_to(r, target) : runs(r, target))) continue;
 
         if(r.says == answer::allow) allowed.push_back(&r);
 
         if(!said || int(r.says) > int(said->says)) said = &r;
     }
+
+    // Whatever is done without asking else: nothing holds it.
+    if(what == act::outside) return { said ? said->says : answer::ask, said ? in_words(*said) : "", true };
 
     if(said && said->says != answer::allow) return { said->says, in_words(*said) };
 
@@ -570,6 +579,14 @@ bool gate::secret(const std::string& target, const std::string& full) const {
         if(r.what == act::read && r.says != answer::allow && covers(r, target)) return true;
 
     return judge(act::read, target, full).says == answer::deny;
+}
+
+std::vector<std::string> gate::allowed(act what) const {
+    std::vector<std::string> out;
+
+    for(const rule& r : m_rules) if(r.what == what && r.says == answer::allow) out.push_back(r.pattern);
+
+    return out;
 }
 
 std::vector<std::string> gate::describe() const {

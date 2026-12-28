@@ -815,6 +815,10 @@ bool command(const std::string& line, state& s, transcript& t,
                   : "  and so is one that only reads, since nothing would hold it to that");
         else t.add(kind::note, "  the model may run no commands (commands = off)");
 
+        if(o.commands && o.box.on && sandbox::missing().empty())
+            t.add(kind::note, "  what cannot work in the sandbox may be asked for outside of it: each is asked about, in auto too, "
+                              "unless an `allow = outside ...` names it");
+
         for(const lend::loan& l : o.loans) {
             std::string names;
 

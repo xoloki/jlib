@@ -149,6 +149,18 @@ void absorb(const event& e, state& s, transcript& t) {
 
         return;
 
+    case news::running: {
+        // The beginning of one command is what it is. Of several it says little:
+        // it may be the last of them that takes so long.
+        const bool one = e.text.find_first_of(";|&\n") == std::string::npos;
+
+        s.running = e.text.empty() ? "" : !one ? "a command" : head(e.text, 24) + (e.text.size() > 24 ? "..." : "");
+        s.running_since = std::chrono::steady_clock::now();
+        s.running_for = 0;
+
+        return;
+    }
+
     case news::compacted:
         s.note = e.text;
 
@@ -827,6 +839,7 @@ int main(int argc, char** argv) {
         s.streaming = false;
         s.cancelling = false;
         s.elapsed = 0;
+        s.running.clear();
 
         // A new request has said nothing yet: the last one's
         // progress would be a stale number on the status line.
@@ -979,6 +992,12 @@ int main(int argc, char** argv) {
                 std::chrono::steady_clock::now() - began).count();
 
             if(now != s.elapsed) { s.elapsed = now; moved = true; }
+
+            if(!s.running.empty()) {
+                const long one = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - s.running_since).count();
+
+                if(one != s.running_for) { s.running_for = one; moved = true; }
+            }
 
             if(worker->done()) {
                 // **take() and done() are two facts about a thread that is

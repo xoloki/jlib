@@ -2983,6 +2983,59 @@ int main() {
                 quit(*p);
             }
 
+            // What is being run, and how long that takes (#624), and one that is to
+            // run where nothing holds it (#628).
+            {
+                std::unique_ptr<tests::pty> p = start({ "--auto" });
+
+                sc.content = "Done.";
+                // Late, so that its time is not that of the request.
+                sc.first_delay = 4.0;
+                sc.calls = { { "c1", "run", "{\"command\":\"sleep 5\"}" } };
+                p->send("wait\r");
+                if(!sandbox) { until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 10.0); p->send("y"); }
+
+                const auto going = [&](const std::string& what) {
+                    return until(*p, [&](const tests::vt& v) { return v.row(STATUS_ROW).find(what) != std::string::npos; }, 10.0);
+                };
+
+                // In auto somebody is asked first whether to go on at all.
+                until(*p, [](const tests::vt& v) { return !question_on(v).empty() || v.row(STATUS_ROW).find("running") != std::string::npos; }, 15.0);
+                if(!question_on(shown(*p)).empty()) p->send("y");
+
+                // Whatever second it is seen in, it is not yet one that the request has.
+                const bool seen = going("   running sleep 5 ");
+                const std::string row = shown(*p).row(STATUS_ROW);
+                const std::size_t at = row.find("running sleep 5 ");
+                ok("the status line says what is being run, and for how long", seen && at != std::string::npos && std::atoi(row.c_str() + at + 16) < 4, row);
+                sc.first_delay = 0;
+                ok("  and has ended", until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("idle") != std::string::npos; }, 15.0) &&
+                   shown(*p).row(STATUS_ROW).find("running") == std::string::npos, shown(*p).row(STATUS_ROW));
+
+                sc.calls = { { "c1", "run", "{\"command\":\"true; sleep 4\"}" } };
+                p->send("again\r");
+                if(!sandbox) { until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 10.0); p->send("y"); }
+                ok("  of several, that there is one", going("   running a command "), shown(*p).row(STATUS_ROW));
+                until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("idle") != std::string::npos; }, 15.0);
+
+                if(sandbox) {
+                    const std::string there = home.path + "/made-outside";
+
+                    sc.calls = { { "c1", "run", "{\"command\":\"echo x > " + there + "\",\"outside\":\"it is out there\"}" } };
+                    const std::string q = asks(*p, "outside");
+
+                    ok("one that is to run outside is asked about in auto", q.find("? run OUTSIDE the sandbox: echo x > ") == 0 &&
+                       q.find("it was not tried inside; it says: it is out there") != std::string::npos, q + shown(*p).dump());
+                    ok("  and is not done before", !std::ifstream(there));
+                    answer(*p, "y");
+                    ok("  and is then", std::ifstream(there).good() && shown(*p).shows(":: run (OUTSIDE the sandbox) echo x > "), shown(*p).dump());
+                    ok("  as /rules says", says(*p, "/rules", "each is asked about, in auto too"), shown(*p).dump());
+                }
+
+                sc.calls.clear();
+                quit(*p);
+            }
+
             // A prompt that juanaco does not outlive (#566).
             {
                 std::unique_ptr<tests::pty> p = start({});
