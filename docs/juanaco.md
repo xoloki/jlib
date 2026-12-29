@@ -277,7 +277,9 @@ loop = on
 | `url` | `--url` | `http://127.0.0.1:8080/v1` |
 | `model` | `--model` | the server's |
 | `context` | `--context` | 8192; everything a prompt comes to, see [below](#how-far-a-prompt-may-go) |
-| `tokens` | `--tokens` | 0, the server's |
+| `tokens` | `--tokens` | 0, the server's; to Anthropic, the most that the model can |
+| `protocol` | `--protocol` | `by-url`: `anthropic` to `api.anthropic.com`, `openai` to all others, see [below](#anthropics-own-protocol-and-what-it-keeps) |
+| `cache` | `--cache`, `--no-cache` | on: what is sent is kept for the next request, where the protocol has that |
 | `timeout` | `--timeout` | 600 |
 | `build` | `--build` | none |
 | `loop` | `--loop`, `--no-loop` | off; `/mode build` |
@@ -295,7 +297,7 @@ loop = on
 | `network` | `--network` | `loopback`; `none` or `all` |
 | `format` | `--format` | `hunks`; `/mode whole` |
 | `rounds` | `--rounds` | none, which is no limit; `/mode rounds` |
-| `price` | `--price` | none; `MODEL IN OUT`, once for each model |
+| `price` | `--price` | none; `MODEL IN OUT`, or `MODEL IN OUT WRITE READ` with what a cache costs, once for each model |
 | `attempts` | `--attempts` | 3; `/mode attempts` |
 | `yes` | `--yes`, `--auto`, `--ask` | off; `on` is edits, and `auto` [more](#asking-less) |
 | `allow`, `ask`, `deny` | none | see [the rules](#what-a-model-may-do) |
@@ -654,7 +656,7 @@ If saving fails, that is said once and juanaco carries on without it.
 
 ## A key, for an endpoint that wants one
 
-**juanaco sends a key only when a command gives it one** (#497). That is what an OpenAI-compatible endpoint other than jserve needs, such as Anthropic's [compatibility layer](https://platform.claude.com/docs/en/api/openai-sdk):
+**juanaco sends a key only when a command gives it one** (#497). That is what an endpoint other than jserve needs, such as Anthropic's:
 
 ```
 [~/src/jlib]
@@ -664,12 +666,14 @@ context = 100000
 key-command = security find-generic-password -a me -s anthropic-api-key -w
 ```
 
-**`key-command` names a program that prints the key**, as git's credential helpers do. It is run once, at startup and before curses, with no shell: split on whitespace, as the build command is. Its output, trimmed, is sent as `Authorization: Bearer KEY` on every completion and on the model listing.
+**`key-command` names a program that prints the key**, as git's credential helpers do. It is run once, at startup and before curses, with no shell: split on whitespace, as the build command is. Its output, trimmed, is sent as `Authorization: Bearer KEY`, or `x-api-key: KEY` in [their own protocol](#anthropics-own-protocol-and-what-it-keeps), on every completion and on the model listing.
 
 **A command, and not the file or a variable, for two reasons.**
 
 - The config file is readable by anything that can read the home directory. On a machine where several agents run as the same user, that is all of them. A key in the Keychain stays there until juanaco asks, and an agent cannot answer the Keychain's prompt for it.
 - juanaco runs the build command as a child, and a child inherits the environment. A key in `ANTHROPIC_API_KEY` would be handed to `make` and everything it starts. A key read from a command lives in juanaco's memory and nowhere else.
+
+**If the Keychain never asks, anything that runs as you can read the key.** macOS trusts the program that made an item, and for one that was added with `security add-generic-password` that is `security`, which any script can call. In Keychain Access, under Access Control of that item, choose "Confirm before allowing access" and take `security` off the list. A model's command in the sandbox cannot reach the Keychain at all, but one [with `--bypass`](#no-sandbox-and-no-questions) can.
 
 **When the Keychain asks, choose Allow, not Always Allow.** Always Allow gives the `security` program standing access to the item, and then any script running as you can read the key without a prompt, which is what a file would have been.
 
@@ -682,7 +686,7 @@ key-command = security find-generic-password -a me -s anthropic-api-key -w
 
 **The key is never on the screen.** The opening note says a key was read and which program gave it, and the tests check that the key appears nowhere in the bytes juanaco wrote to the terminal, from the first draw to `/quit`. What the command printed is not repeated in any refusal either.
 
-**What the compatibility layer does not give juanaco**, from its own documentation:
+**What Anthropic does not give juanaco**, or gives it otherwise than jserve, from their own documentation:
 
 - **No prefill progress**, which is jserve's (#451). The status line says `waiting`, which is true.
 - **A model list that is not jserve's.** It is Anthropic's own API at the path OpenAI's has, so to `api.anthropic.com` juanaco sends `anthropic-version`, asks for every model at once, since a page is twenty, and reads `max_input_tokens` as the context (#521). Another server's may carry neither that nor `context_length`; the ceiling is then `?` and not a guess, so set `context` in the section. A listing that is refused is said with the server's own reason, on one line.
@@ -691,11 +695,32 @@ key-command = security find-generic-password -a me -s anthropic-api-key -w
 **`header` adds a field to every request** (#521), and can be given as often as there are fields. One of the same name replaces the one before, so a section replaces the top's and a flag the file's. It refuses a line break, which would be another field, what juanaco sends itself, such as `Host` and `Content-Length`, and what is a secret, such as `Authorization` and `x-api-key`: those are `key-command`'s, for the reasons above.
 - **A `temperature` below 1 is a 400 on recent Claude models.** juanaco sends none unless asked, so nothing changes.
 
-**The first two live runs found three gaps jserve could never show** (#499). Both are fixed, and the scripted endpoint in `make check` now behaves as Anthropic's does, so the next gap of this kind fails a test instead of a paid request.
+**The first two live runs, by OpenAI's protocol, found three gaps jserve could never show** (#499). Both are fixed, and the scripted endpoint in `make check` now behaves as Anthropic's does, so the next gap of this kind fails a test instead of a paid request.
 
 - **A tool result did not say which call it answered.** The protocol requires `tool_call_id` on every `role: "tool"` turn, and jserve, which renders results in order, never asked for it. Anthropic refused the conversation: `messages.3.tool.tool_call_id: Field required`. `jcode::converse` now gives every call an id before it is recorded, the server's or one it invents unique across the conversation, and puts the same id on the call's result.
 - **A streamed call was kept from its first piece.** OpenAI's protocol streams a call as pieces, the id and name first and the arguments after, each saying which call by `index`. juanaco and jcode took each chunk's calls whole and dropped any piece without a name, so such a call ran with no arguments. `ai::openai::gather()` puts the pieces back together by index. jserve's whole calls, which carry no index, come out as they always did.
 - **A call written as text ended the conversation.** jcode's system prompt asks for `<tool_call>` markup, because Qwen's own is not stable, and jserve lifts it out of the model's text on the server side. A server that also offers the tools natively leaves the model two instructions. Claude has followed each, on the same request on consecutive runs. Only structured calls continued the loop, so the markup was printed and nothing ran. `converse()` now lifts it with the same `calls_in()` jserve uses, when a reply has no structured calls and tools were declared. Against jserve it finds nothing, the server having taken them already.
+
+## Anthropic's own protocol, and what it keeps
+
+**juanaco speaks two protocols** (#548): OpenAI's, which jserve and nearly everybody has, and Anthropic's own, `POST /v1/messages`, to `api.anthropic.com`. They answer the first as well, which is what juanaco used until this. **But only their own has a cache**, and that decides what a session costs: a prompt that uses tools sends the whole conversation again in every round, and what the server still has costs a twentieth of what it costs to send, or for some models a tenth.
+
+```
+-- 12 rounds, 641,220 in (93% from the cache), 4,310 out, $0.24
+```
+
+**That share is said after each prompt**, and `/stats` has it for the session, since a cache that has stopped working says nothing by itself.
+
+- **What is kept is the beginning, for as far as it is the same.** Within a prompt each round only adds to the one before. The next prompt has the last one in other words, its results taken out, so what the two have in common ends where the last one began, and juanaco has the server keep that too. To leave the results in would save the writing and cost more in the end: the conversation is three times as long then.
+- **It is kept for five minutes** after it was last read. After a longer pause the first round writes it all again, for a quarter more than it costs to send.
+- **The project's instructions and the tools are kept by themselves**, so that the second prompt of a session has them from there, though it is the first to say anything about an earlier one.
+- **What changes the beginning costs that once as well**: `/model`, other instructions, another skill, `/new` and `/compact`, and the oldest prompts being left out.
+- **`price` can have what it costs**: `price = claude-sonnet-5-6 2 10 2.5 0.1` is dollars for a million tokens in, out, written to the cache and read from it. With only the first two it goes by 1.25 times what goes in and a tenth of it, which is what most of their models cost, and too much for those that read for a twentieth.
+- **`cache = off`** has nothing kept, for one prompt with one round and nothing after it, where it costs a quarter more.
+
+**What a model thinks goes back to it**, encrypted, for as long as the tools that it asked for are run, and it is not shown. It is tied to all that was said before it, and their server refuses it anywhere else. So it is left out when the prompt is over, and when the oldest prompts are let go of in the middle of one.
+
+`--protocol anthropic` is for something else that speaks it, and `--protocol openai` has the other one spoken to them too.
 
 ## Project instructions
 

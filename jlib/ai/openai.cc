@@ -1069,6 +1069,10 @@ std::vector<listing> listing::parse(const std::string& body) {
 
         if(context > 0 && context <= 0xffffffffLL) l.context = unsigned(context);
 
+        const std::int64_t output = m->get("max_tokens").int_or(0);
+
+        if(output > 0 && output <= 0xffffffffLL) l.output = unsigned(output);
+
         out.push_back(l);
     }
 

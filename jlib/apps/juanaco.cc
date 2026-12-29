@@ -126,6 +126,8 @@ void absorb(const event& e, state& s, transcript& t) {
         // total is the sum. See the counts block in work().
         s.tokens_in += e.tokens_in;
         s.tokens_out += e.tokens_out;
+        s.cache_read += e.cache_read;
+        s.cache_written += e.cache_written;
 
         if(e.priced) s.spent += e.cost;
         else if(e.has_usage) s.unpriced = true;
@@ -369,7 +371,14 @@ void usage(std::ostream& o, const char* me) {
       << "                  once with no shell; sent only over https or to\n"
       << "                  this machine, and never shown\n"
       << "  --price 'M I O' what model M costs, in dollars for a million\n"
-      << "                  tokens in and out, to be shown what is spent\n"
+      << "                  tokens in and out, to be shown what is spent;\n"
+      << "                  'M I O W R' also for those written to a cache\n"
+      << "                  and read from it\n"
+      << "  --protocol P    what the endpoint speaks: openai, or anthropic,\n"
+      << "                  their own, which is what is spoken to\n"
+      << "                  api.anthropic.com when nothing is said (by-url)\n"
+      << "  --no-cache      in that, keep nothing of what is sent for the next\n"
+      << "                  request; --cache does, which costs much less\n"
       << "  --header 'N: V' a header field for every request; as often as\n"
       << "                  there are fields, and not for a key\n"
       << "  --instructions F\n"
@@ -414,7 +423,7 @@ int main(int argc, char** argv) {
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
         "rounds", "attempts", "instructions", "key-command", "header", "price",
-        "sandbox-read", "sandbox-write", "network", "fetch", "lend", "monitor", "monitor-rounds", "skill-dir", 0
+        "protocol", "sandbox-read", "sandbox-write", "network", "fetch", "lend", "monitor", "monitor-rounds", "skill-dir", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a
@@ -430,6 +439,7 @@ int main(int argc, char** argv) {
         { "--monitors", "monitors", "on" }, { "--no-monitors", "monitors", "off" },
         { "--skills", "skills", "on" }, { "--no-skills", "skills", "off" },
         { "--compact", "compact", "on" }, { "--no-compact", "compact", "off" },
+        { "--cache", "cache", "on" },   { "--no-cache", "cache", "off" },
         { "--mouse", "mouse", "on" },   { "--no-mouse", "mouse", "off" },
         { 0, 0, 0 }
     };
@@ -795,7 +805,7 @@ int main(int argc, char** argv) {
     std::shared_ptr<sys::cutoff> probe_cut;
 
     {
-        const listing_request ask = ask_for_models(o.url, o.key, o.headers);
+        const listing_request ask = ask_for_models(o.url, o.key, o.headers, native(o));
 
         probe_cut = ask.cut;
         probe->start([ask](sys::relay<event>& r) { list_models(r, ask, 5.0); });
@@ -990,7 +1000,7 @@ int main(int argc, char** argv) {
 
             probe.reset(new sys::relay<event>());
 
-            const listing_request ask = ask_for_models(o.url, o.key, o.headers);
+            const listing_request ask = ask_for_models(o.url, o.key, o.headers, native(o));
 
             probe_cut = ask.cut;
             probe->start([ask](sys::relay<event>& r) { list_models(r, ask, 5.0); });

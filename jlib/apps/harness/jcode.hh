@@ -238,11 +238,15 @@ enum class format {
  * `example` is the file to show in the format's example -- lay_out() passes
  * the file being sent when there is exactly one -- and empty shows
  * `path/to/filename.cc`, a name no file has (#465).
+ *
+ * `markup` is whether to say how a tool is asked for in text (#499), which a
+ * server that has the tools in its own protocol needs none of (#548).
  */
 std::string system_prompt(const std::vector<tool>& tools =
                               std::vector<tool>(),
                           format want = format::whole,
-                          const std::string& example = std::string());
+                          const std::string& example = std::string(),
+                          bool markup = true);
 
 /**
  * How many tokens a string is likely to be, erring high.
@@ -313,13 +317,13 @@ struct plan {
  * They are costed **after the files** and dropped whole when they do not
  * fit, with a reason, like a file: a model without the file cannot edit it
  * at all, and one without the instructions edits it without the house style.
- * An empty `content` is none.
+ * An empty `content` is none. `markup` is system_prompt()'s.
  */
 plan lay_out(const std::string& request, const std::vector<source>& files,
              std::size_t budget,
              const std::vector<tool>& tools = std::vector<tool>(),
              format want = format::whole,
-             const source& instructions = source());
+             const source& instructions = source(), bool markup = true);
 
 /**
  * How far the estimate was out, once a reply says what it really cost.

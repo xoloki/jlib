@@ -85,6 +85,7 @@ TESTS = \
 	ai_gguf_test \
 	ai_gguf_bounds_test \
 	ai_engine_test \
+	ai_anthropic_test \
 	ai_openai_test \
 	ai_model_test \
 	ai_tokenizer_test \
@@ -694,6 +695,8 @@ ai_model_test_SOURCES  = ai_model_test.cc reference_logits.hh
 ai_model_test_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
 ai_model_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
 
+ai_anthropic_test_SOURCES = ai_anthropic_test.cc scripted.hh
+ai_anthropic_test_LDADD = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 ai_openai_test_SOURCES  = ai_openai_test.cc
 ai_openai_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 

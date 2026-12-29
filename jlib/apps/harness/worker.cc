@@ -22,6 +22,7 @@
 
 #include <jlib/apps/harness/settings.hh>
 #include <jlib/apps/harness/skill.hh>
+#include <jlib/ai/anthropic.hh>
 #include <jlib/net/http.hh>
 #include <jlib/util/URL.hh>
 
@@ -88,7 +89,9 @@ job compose(const options& o, const state& s, const std::string& request) {
 
     j.context = o.context;
     j.density = s.density;
-    j.tokens = o.tokens;
+    j.tokens = most_tokens(o, s);
+    j.native = native(o);
+    j.cache = o.cache;
     j.timeout = o.timeout;
 
     j.rounds = s.rounds;
@@ -269,7 +272,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                         j.instructions);
 
     const jcode::plan plan =
-        jcode::lay_out(j.request, files, j.context, tools, j.shape, instructions);
+        jcode::lay_out(j.request, files, j.context, tools, j.shape, instructions, !j.native);
 
     for(const std::string& d : plan.dropped) say(kind::note, "left out " + d);
 
@@ -316,7 +319,16 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     unsigned int rounds = 0;
 
     // This prompt's, over all of its rounds.
-    unsigned long long read = 0, wrote = 0;
+    unsigned long long read = 0, wrote = 0, kept = 0, keeps = 0;
+
+    // What that comes to, for a person. **The share that was not sent for its
+    // full price is said each time** (#548), since a cache that has stopped
+    // working says nothing by itself.
+    const auto came_to = [&]() {
+        return grouped(read) + " in" +
+               (kept || keeps ? " (" + std::to_string(read ? (100 * kept + read / 2) / read : 0) + "% from the cache)" : std::string()) +
+               ", " + grouped(wrote) + " out" + (j.priced ? ", " + dollars(j.costs.of(read, wrote, keeps, kept)) : std::string());
+    };
 
     say(kind::note, std::to_string(plan.sent.size()) + " of " +
                     std::to_string(files.size()) + " file(s), about " +
@@ -329,7 +341,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                          : std::string()));
 
     const util::URL base(j.url);
-    const util::URL target(j.url + "/chat/completions");
+    const util::URL target(j.url + (j.native ? "/messages" : "/chat/completions"));
 
     http::options net;
 
@@ -378,24 +390,60 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
             }
         }
 
-        oa::request req;
-
-        req.model = j.model;
-        req.stream = j.stream;
-
-        // The protocol's own answer to a stream having no usage block (#450),
-        // and the only way the context number below is ever non-zero on the
-        // default path. jserve sends it only because this asks.
-        req.include_usage = j.stream;
-
         rounds++;
-        req.max_tokens = j.tokens;
-        req.tools = declared;
-        req.messages = turns;
+
+        // What is sent, by either protocol.
+        const auto body = [&]() -> std::string {
+            if(j.native) {
+                ai::anthropic::request req;
+
+                req.model = j.model;
+                req.stream = j.stream;
+                req.max_tokens = j.tokens;
+                req.tools = declared;
+                req.messages = turns;
+                req.cache = j.cache;
+
+                // The first prompt has no word about earlier ones, and the second
+                // is to find all the rest where that left it.
+                req.lasting = plan.turns.front().second.size();
+
+                // **Where the next prompt will be the same as this one**: at the
+                // end of the earlier ones, since this one is put in other words
+                // when it is over. And where the one before this had that end,
+                // which is where it is to be found now.
+                std::size_t mine = own.empty() ? 0 : turns.size();
+
+                while(mine > 0 && !(turns[mine - 1].role == "user" && turns[mine - 1].content == own)) mine--;
+
+                const std::size_t last = j.earlier.empty() ? 0 : j.earlier.back().size();
+
+                if(mine > last + 2) req.marks.push_back(mine - 2 - last);
+                if(mine > 2) req.marks.push_back(mine - 2);
+
+                return req.str();
+            }
+
+            oa::request req;
+
+            req.model = j.model;
+            req.stream = j.stream;
+
+            // The protocol's own answer to a stream having no usage block (#450),
+            // and the only way the context number below is ever non-zero on the
+            // default path. jserve sends it only because this asks.
+            req.include_usage = j.stream;
+
+            req.max_tokens = j.tokens;
+            req.tools = declared;
+            req.messages = turns;
+
+            return req.str();
+        };
 
         if(!conn) conn.reset(new http::connection(base, net));
 
-        util::http::fields send = sent_with(j.key, j.headers);
+        util::http::fields send = sent_with(j.key, j.headers, j.native);
 
         send.add("Content-Type", "application/json");
 
@@ -410,7 +458,22 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
             // `converse` and every test of it are untouched.
             oa::event_reader events;
 
+            // The other protocol's, which has the reply together at its end.
+            ai::anthropic::reader reply;
+
             std::string got;
+
+            const auto show = [&r](const std::string& text) {
+                if(text.empty()) return;
+
+                event e;
+
+                e.n = news::token;
+                e.k = kind::model;
+                e.text = text;
+
+                r.emit(e);
+            };
 
             // The last progress passed on, so only a change is.
             std::size_t said_done = 0, said_total = 0;
@@ -426,7 +489,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
             bool gave_up = false;
 
             const util::http::Response res = conn->request(
-                "POST", target, send, req.str(),
+                "POST", target, send, body(),
                 [&](std::string_view piece) {
                     if(raw.size() < 8192) raw.append(piece);
 
@@ -441,6 +504,8 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                     for(const std::string& one : events.feed(std::string(piece)))
                     {
                         try {
+                            if(j.native) { show(reply.take(one)); continue; }
+
                             const oa::delta d = oa::delta::parse(one);
 
                             got += d.content;
@@ -451,15 +516,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                                 a.completion_tokens = d.completion_tokens;
                             }
 
-                            if(!d.content.empty()) {
-                                event e;
-
-                                e.n = news::token;
-                                e.k = kind::model;
-                                e.text = d.content;
-
-                                r.emit(e);
-                            }
+                            show(d.content);
 
                             // Pieces, put back together by index: whole
                             // from jserve, in fragments from a server that
@@ -512,20 +569,27 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                     (oa::failure::parse(raw, f) ? f.message : res.reason()));
             }
 
+            if(j.native) {
+                a = reply.answer();
+
+                if(a.why == oa::finish::length)
+                    say(kind::note, "the reply was cut off: it had come to the " + std::to_string(j.tokens) + " tokens that it may be, or to all that the model can hold");
+            }
+
             // **A stream that ended without [DONE] may be short**, which is
             // #256's hazard arriving from the other side: a whole-file reply
             // cut off mid-fence is a corrupted file, and parse() refuses an
             // unclosed block for exactly that reason. Said rather than
             // guessed at.
-            if(!events.done())
+            else if(!events.done())
                 say(kind::note, "the stream ended without [DONE], so the "
                                 "reply may be short");
 
-            a.content = got;
+            if(!j.native) a.content = got;
         }
         else {
             const util::http::Response res =
-                conn->request("POST", target, send, req.str());
+                conn->request("POST", target, send, body());
 
             if(!res.ok()) {
                 oa::failure f;
@@ -539,7 +603,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                                                        : res.reason()));
             }
 
-            a = oa::answer::parse(res.body());
+            a = j.native ? ai::anthropic::parse(res.body()) : oa::answer::parse(res.body());
 
             if(!a.content.empty()) say(kind::model, a.content);
         }
@@ -557,10 +621,14 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         e.tokens_in = a.prompt_tokens;
         e.tokens_out = a.completion_tokens;
         e.priced = j.priced;
-        e.cost = j.costs.of(a.prompt_tokens, a.completion_tokens);
+        e.cost = j.costs.of(a.prompt_tokens, a.completion_tokens, a.cache_written, a.cache_read);
+        e.cache_read = a.cache_read;
+        e.cache_written = a.cache_written;
 
         read += a.prompt_tokens;
         wrote += a.completion_tokens;
+        kept += a.cache_read;
+        keeps += a.cache_written;
         e.has_usage = a.prompt_tokens || a.completion_tokens;
 
         // What this exchange occupied, not the session's total: the context
@@ -655,7 +723,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         r.emit(e);
 
         if(read || wrote)
-            say(kind::note, grouped(read) + " in, " + grouped(wrote) + " out" + (j.priced ? ", " + dollars(j.costs.of(read, wrote)) : std::string()));
+            say(kind::note, came_to());
 
         return;
     }
@@ -765,8 +833,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     // prompt of nine rounds looked like one of one.
     if(read || wrote)
         say(kind::note, std::to_string(rounds) + (rounds == 1 ? " round, " : " rounds, ") +
-                        grouped(read) + " in, " + grouped(wrote) + " out" +
-                        (j.priced ? ", " + dollars(j.costs.of(read, wrote)) : std::string()));
+                        came_to());
 }
 
 namespace {

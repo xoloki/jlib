@@ -61,8 +61,10 @@
 #include <jlib/util/http.hh>
 #include <jlib/util/json.hh>
 
+#include <algorithm>
 #include <atomic>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <functional>
 #include <string>
@@ -207,6 +209,27 @@ struct script {
      */
     std::string refused;
 
+    /**
+     * What `/messages` has kept (#548), each beginning that was marked as one to
+     * keep, and how long it was. And of the last request how much of it was read
+     * from there and how much was written, in bytes.
+     */
+    std::map<std::string, std::size_t> kept;
+    std::size_t cache_read = 0;
+    std::size_t cache_written = 0;
+
+    /** And how what was read ends, which says how far that goes. */
+    std::string cache_upto;
+
+    /** Whether what is asked through `/messages` was, and with which key. */
+    bool native = false;
+    std::string last_key;
+    std::string last_version;
+
+    /** How a reply through it ends, `end_turn` or `tool_use` if empty; or, as
+     *  `error`, with one in the middle of the stream. */
+    std::string stop;
+
     /** Set before stop(), so a hanging handler lets go. */
     std::atomic<bool> closing{false};
 };
@@ -215,6 +238,231 @@ struct script {
 inline void nap(const script& sc, double seconds) {
     for(int i = 0; i < int(seconds * 20) && !sc.closing.load(); i++)
         ::usleep(50 * 1000);
+}
+
+/**
+ * A `POST /v1/messages` body, held to what Anthropic holds one to, and read as
+ * the other protocol has it.
+ *
+ * **What it refuses is what they refuse, in their words**: a call with no
+ * result, a result for no call, a block with nothing in it, more than four marks,
+ * and a thought that comes back to a conversation which is not the one that it
+ * was had in. For that last one `signature` is what this made of all that was
+ * before it; see signed_for().
+ *
+ * @return why it is refused, or empty
+ */
+struct native_request {
+    ai::openai::request asked;
+    unsigned int max_tokens = 0;
+
+    /** All that is before each turn, and before each mark, without the marks. */
+    std::vector<std::string> before, marked;
+
+    /** All that there is up to the end of each block, and for each mark which of
+     *  those is its own. **Calls in a row are one, and so are results.** */
+    std::vector<std::string> places;
+    std::vector<std::size_t> marks_at;
+
+    static std::string without_marks(std::string text) {
+        for(const std::string mark : { ", \"cache_control\": { \"type\": \"ephemeral\" }", ",\"cache_control\":{\"type\":\"ephemeral\"}" })
+            for(std::size_t at; (at = text.find(mark)) != std::string::npos; ) text.erase(at, mark.size());
+
+        return text;
+    }
+
+    static std::string signed_for(const std::string& before) { return "sig-" + std::to_string(std::hash<std::string>()(before)); }
+
+    std::string read(const std::string& body) {
+        namespace json = util::json;
+
+        const json::object::ptr root = json::object::create(body);
+
+        asked.model = root->get("model").str_or("");
+        asked.stream = root->get("stream").bool_or(false);
+        max_tokens = unsigned(root->get("max_tokens").int_or(-1));
+
+        if(!root->has("max_tokens")) return "max_tokens: Field required";
+
+        std::string so_far = root->has("tools") ? without_marks(root->arr("tools")->str()) : "";
+        std::size_t marks = 0;
+
+        if(root->has("tools"))
+            for(int i = 0; i < root->arr("tools")->size(); i++)
+                if(!root->arr("tools")->obj(unsigned(i))->has("input_schema")) return "tools." + std::to_string(i) + ".input_schema: Field required";
+
+        if(root->has("system")) {
+            const json::array::ptr system = root->arr("system");
+
+            for(int i = 0; i < system->size(); i++) {
+                const json::object::ptr b = system->obj(unsigned(i));
+
+                so_far += without_marks(b->str());
+                asked.messages.push_back({ "system", b->get("text").str_or("") });
+
+                places.push_back(so_far);
+
+                if(b->has("cache_control")) { marks++; marked.push_back(so_far); marks_at.push_back(places.size() - 1); }
+            }
+        }
+
+        const json::array::ptr turns = root->arr("messages");
+
+        std::vector<std::string> open;
+
+        for(int i = 0; i < turns->size(); i++) {
+            const json::object::ptr t = turns->obj(unsigned(i));
+            const std::string role = t->get("role").str_or(""), here = "messages." + std::to_string(i);
+
+            if(role != "user" && role != "assistant") return here + ".role: Input should be 'user' or 'assistant'";
+
+            before.push_back(so_far);
+            so_far += "\n" + role;
+
+            const json::array::ptr blocks = t->arr("content");
+
+            if(!blocks->size()) return here + ": content is empty";
+
+            ai::message m;
+            m.role = role;
+
+            std::vector<std::string> now = open;
+            std::string last;
+            bool spoke = false;
+
+            for(int k = 0; k < blocks->size(); k++) {
+                const json::object::ptr b = blocks->obj(unsigned(k));
+                const std::string type = b->get("type").str_or(""), it = here + ".content." + std::to_string(k);
+
+                if(type == "text") {
+                    const std::string text = b->get("text").str_or("");
+
+                    if(text.find_first_not_of(" \n\t") == std::string::npos) return it + ".text: text content blocks must be non-empty";
+
+                    m.content += text;
+                    spoke = true;
+                }
+                else if(type == "tool_result") {
+                    const std::string id = b->get("tool_use_id").str_or("");
+                    const auto at = std::find(now.begin(), now.end(), id);
+
+                    if(at == now.end()) return it + ": unexpected `tool_use_id` found in `tool_result` blocks: " + id;
+                    if(spoke) return it + ": `tool_result` blocks come before any text";
+
+                    now.erase(at);
+
+                    ai::message back;
+                    back.role = "tool";
+                    back.content = b->get("content").str_or("");
+                    back.tool_call_id = id;
+                    asked.messages.push_back(back);
+                }
+                else if(type == "tool_use") {
+                    if(!b->has("input") || b->kind("input") != json::object::type_object) return it + ".input: Input should be an object";
+
+                    m.tool_calls.push_back({ b->get("id").str_or(""), b->get("name").str_or(""), b->obj("input")->str() });
+                }
+                else if(type == "thinking") {
+                    if(b->has("cache_control")) return it + ": cache_control cannot be set for thinking blocks";
+
+                    if(b->get("signature").str_or("") != signed_for(before.back()))
+                        return it + ": Invalid `signature` in `thinking` block. The block is bound to a different conversation.";
+                }
+                else return it + ".type: unknown";
+
+                so_far += without_marks(b->str());
+
+                if(type == last && type != "text") places.back() = so_far;
+                else places.push_back(so_far);
+
+                last = type;
+
+                if(b->has("cache_control")) { marks++; marked.push_back(so_far); marks_at.push_back(places.size() - 1); }
+            }
+
+            if(!now.empty() && !open.empty()) return here + ": `tool_use` ids were found without `tool_result` blocks immediately after: " + now[0];
+
+            open.clear();
+            for(const ai::tool_call& c : m.tool_calls) open.push_back(c.id);
+
+            if(m.role == "assistant" || !m.content.empty()) asked.messages.push_back(m);
+        }
+
+        if(!open.empty()) return "messages: `tool_use` ids were found without `tool_result` blocks: " + open[0];
+        if(marks > 4) return "A maximum of 4 blocks with cache_control may be provided. Found " + std::to_string(marks) + ".";
+        if(asked.messages.empty() || turns->obj(unsigned(turns->size() - 1))->get("role").str_or("") != "user") return "This model does not support assistant message prefill";
+
+        // What the reply will be signed for.
+        before.push_back(so_far);
+
+        return "";
+    }
+};
+
+/** The events of a reply, by Anthropic's protocol: what was thought, which is
+ *  empty as it is unless it is asked for, then the text and the calls. */
+inline std::vector<std::string> native_events(const script& sc, const native_request& q, const std::string& said,
+                                              const std::vector<ai::openai::call>& calls, unsigned int fresh, unsigned int wrote)
+{
+    const auto text = [](const std::string& t) {
+        const util::json::object::ptr o = util::json::object::create();
+        o->add("x", t);
+        const std::string all = o->str();
+        return all.substr(all.find(':') + 1, all.rfind('}') - all.find(':') - 1);
+    };
+
+    std::vector<std::string> out;
+
+    const auto event = [&out](const std::string& type, const std::string& rest) {
+        out.push_back("event: " + type + "\ndata: {\"type\":\"" + type + "\"" + (rest.empty() ? "" : "," + rest) + "}\n\n");
+    };
+
+    const std::string usage = "\"input_tokens\":" + std::to_string(fresh) + ",\"cache_creation_input_tokens\":" + std::to_string(sc.cache_written / 4) +
+                              ",\"cache_read_input_tokens\":" + std::to_string(sc.cache_read / 4);
+
+    event("message_start", "\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"m\","
+                           "\"stop_reason\":null,\"usage\":{" + usage + ",\"output_tokens\":1}}");
+    event("ping", "");
+
+    int index = 0;
+    const auto begins = [&](const std::string& block) { event("content_block_start", "\"index\":" + std::to_string(index) + ",\"content_block\":" + block); };
+    const auto goes_on = [&](const std::string& delta) { event("content_block_delta", "\"index\":" + std::to_string(index) + ",\"delta\":" + delta); };
+    const auto ends = [&]() { event("content_block_stop", "\"index\":" + std::to_string(index++)); };
+
+    begins("{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}");
+    goes_on("{\"type\":\"thinking_delta\",\"thinking\":\"\"}");
+    goes_on("{\"type\":\"signature_delta\",\"signature\":\"" + native_request::signed_for(q.before.back()) + "\"}");
+    ends();
+
+    if(!said.empty()) {
+        begins("{\"type\":\"text\",\"text\":\"\"}");
+        for(std::size_t at = 0; at < said.size(); at += 7) goes_on("{\"type\":\"text_delta\",\"text\":" + text(said.substr(at, 7)) + "}");
+        if(sc.stop == "error") {
+            event("error", "\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}");
+            return out;
+        }
+        ends();
+    }
+
+    for(const ai::openai::call& c : calls) {
+        begins("{\"type\":\"tool_use\",\"id\":" + text(c.id) + ",\"name\":" + text(c.name) + ",\"input\":{}}");
+        const std::size_t mid = c.arguments.size() / 2;
+        goes_on("{\"type\":\"input_json_delta\",\"partial_json\":\"\"}");
+        goes_on("{\"type\":\"input_json_delta\",\"partial_json\":" + text(c.arguments.substr(0, mid)) + "}");
+
+        // Out of room in the middle of it.
+        if(sc.stop == "max_tokens") break;
+
+        goes_on("{\"type\":\"input_json_delta\",\"partial_json\":" + text(c.arguments.substr(mid)) + "}");
+        ends();
+    }
+
+    event("message_delta", "\"delta\":{\"stop_reason\":\"" + (!sc.stop.empty() ? sc.stop : calls.empty() ? "end_turn" : "tool_use") + "\",\"stop_sequence\":null" +
+                           (sc.stop == "refusal" ? ",\"stop_details\":{\"type\":\"refusal\",\"category\":\"cyber\",\"explanation\":\"This is not to be done\"}" : ",\"stop_details\":null") +
+                           "},\"usage\":{\"output_tokens\":" + std::to_string(wrote) + "}");
+    event("message_stop", "");
+
+    return out;
 }
 
 inline void serve(sys::socketstream& s, script& sc) {
@@ -264,18 +512,55 @@ inline void serve(sys::socketstream& s, script& sc) {
         // one of these tests sends deliberate rubbish one day, and a server
         // that threw here would look like a client defect.
         ai::openai::request asked;
-
-        try {
-            asked = ai::openai::request::parse(body);
-
-            sc.stream = asked.stream;
-            sc.include_usage = asked.include_usage;
-        }
-        catch(std::exception&) { sc.stream = false; sc.include_usage = false; }
+        native_request theirs;
 
         // **A tool result names a call made before it, or is refused**, as
         // Anthropic refuses it (#499).
         sc.refused.clear();
+
+        sc.native = q.target().find("/messages") != std::string::npos;
+
+        try {
+            if(sc.native) {
+                sc.last_key = q.fields().get("x-api-key");
+                sc.last_version = q.fields().get("anthropic-version");
+                sc.refused = sc.last_version.empty() ? "anthropic-version: header is required" : theirs.read(body);
+                asked = theirs.asked;
+            }
+            else asked = ai::openai::request::parse(body);
+
+            sc.stream = asked.stream;
+            sc.include_usage = asked.include_usage;
+        }
+        catch(std::exception& e) {
+            sc.stream = false;
+            sc.include_usage = false;
+
+            if(sc.native) sc.refused = e.what();
+        }
+
+        // **What was kept before is read, and the rest up to the last mark is
+        // written.** The longest that is there counts, and it is looked for at
+        // each mark and at the 19 blocks before it, and no further back.
+        if(sc.native && sc.refused.empty()) {
+            sc.cache_read = sc.cache_written = 0;
+
+            sc.cache_upto.clear();
+
+            for(const std::size_t mark : theirs.marks_at)
+                for(std::size_t back = 0; back < 20 && back <= mark; back++) {
+                    const std::string& all = theirs.places[mark - back];
+
+                    if(!sc.kept.count(all) || all.size() <= sc.cache_read) continue;
+
+                    sc.cache_read = all.size();
+                    sc.cache_upto = all.substr(all.size() - std::min<std::size_t>(all.size(), 200));
+                }
+
+            for(const std::string& m : theirs.marked) { sc.kept[m] = m.size(); sc.cache_written = std::max(sc.cache_written, m.size()); }
+
+            sc.cache_written -= std::min(sc.cache_written, sc.cache_read);
+        }
 
         bool answered_a_call = false;
 
@@ -370,16 +655,23 @@ inline void serve(sys::socketstream& s, script& sc) {
             // out, so they are built first and sent afterwards.
             std::vector<std::string> events;
 
+            if(sc.native) {
+                const std::size_t all = theirs.before.back().size();
+
+                events = native_events(sc, theirs, structured ? "" : said, structured ? sc.calls : std::vector<ai::openai::call>(),
+                                       unsigned((all - std::min(all, sc.cache_read + sc.cache_written)) / 4), 20);
+            }
+
             ai::openai::delta first;
 
             first.role = true;
 
-            events.push_back(
+            if(!sc.native) events.push_back(
                 ai::openai::event(ai::openai::chunk("id", "m", 1, first)));
 
             // In pieces, because that is what a stream is and the reader has
             // to put them back together.
-            if(!structured)
+            if(!sc.native && !structured)
                 for(std::size_t at = 0; at < said.size(); at += 7) {
                     ai::openai::delta d;
 
@@ -438,7 +730,7 @@ inline void serve(sys::socketstream& s, script& sc) {
                 return ai::openai::event(root->str());
             };
 
-            if(structured) {
+            if(!sc.native && structured) {
                 for(std::size_t k = 0; k < sc.calls.size(); k++)
                     events.push_back(piece(k, &sc.calls[k], ""));
 
@@ -458,17 +750,17 @@ inline void serve(sys::socketstream& s, script& sc) {
 
             if(structured) last.why = ai::openai::finish::tool_calls;
 
-            events.push_back(
+            if(!sc.native) events.push_back(
                 ai::openai::event(ai::openai::chunk("id", "m", 1, last)));
 
             // Only when asked, as jserve does -- see request::include_usage
             // for why a client that did not ask must not be sent one. The
             // counts are the same plausible ones the whole reply carries.
-            if(sc.include_usage)
+            if(!sc.native && sc.include_usage)
                 events.push_back(ai::openai::event(ai::openai::usage(
                     "id", "m", 1, sc.counted ? sc.counted : unsigned(double(body.size()) / 3.8), 20)));
 
-            events.push_back(ai::openai::done());
+            if(!sc.native) events.push_back(ai::openai::done());
 
             // **Chunked, not Content-Length, and that distinction cost an
             // afternoon.** This sent an SSE body with a Content-Length, and
@@ -529,6 +821,26 @@ inline void serve(sys::socketstream& s, script& sc) {
 
         {
             type = "application/json";
+
+            if(sc.native) {
+                const auto str = [](const std::string& t) {
+                    const util::json::object::ptr o = util::json::object::create();
+                    o->add("x", t);
+                    const std::string all = o->str();
+                    return all.substr(all.find(':') + 1, all.rfind('}') - all.find(':') - 1);
+                };
+
+                std::string blocks = "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"" + native_request::signed_for(theirs.before.back()) + "\"}";
+
+                if(!structured) blocks += ",{\"type\":\"text\",\"text\":" + str(said) + "}";
+                else for(const ai::openai::call& c : sc.calls)
+                    blocks += ",{\"type\":\"tool_use\",\"id\":" + str(c.id) + ",\"name\":" + str(c.name) + ",\"input\":" + c.arguments + "}";
+
+                payload = "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[" + blocks + "],\"stop_reason\":\"" +
+                          (structured ? "tool_use" : "end_turn") + "\",\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":5,\"cache_creation_input_tokens\":" +
+                          std::to_string(sc.cache_written / 4) + ",\"cache_read_input_tokens\":" + std::to_string(sc.cache_read / 4) + ",\"output_tokens\":20}}";
+            }
+            else
 
             // A plausible count rather than a round number: a client prints
             // its estimate against this, and a made-up 40 would make the

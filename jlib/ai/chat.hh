@@ -70,6 +70,14 @@ struct message {
      * it: `messages.3.tool.tool_call_id: Field required`.
      */
     std::string tool_call_id;
+
+    /**
+     * On an "assistant" turn, all of it as the server sent it, where that has to
+     * go back so (#548): a JSON array, or empty. See ai::anthropic. **It is what
+     * is sent then, and not `content` and `tool_calls`**, which say the same to
+     * everybody else.
+     */
+    std::string blocks;
 };
 
 /**

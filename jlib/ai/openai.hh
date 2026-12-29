@@ -434,6 +434,10 @@ struct listing {
     std::string id;
     unsigned int context = 0;
 
+    /** The most that it writes in one reply, or 0 where that is not said. Only
+     *  Anthropic does. */
+    unsigned int output = 0;
+
     /**
      * A `GET /v1/models` body, read.
      *
@@ -479,6 +483,14 @@ struct answer {
 
     unsigned int prompt_tokens = 0;
     unsigned int completion_tokens = 0;
+
+    /** Of `prompt_tokens`, those that were read from a cache and those that were
+     *  written to one (#548). Neither, in this protocol. */
+    unsigned int cache_read = 0;
+    unsigned int cache_written = 0;
+
+    /** See message::blocks. Empty, in this protocol. */
+    std::string blocks;
 
     /**
      * @throws util::json::exception if the body is not an object, or has no

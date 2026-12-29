@@ -147,8 +147,19 @@ bool read_key(const std::string& command, std::string& key, std::string& why);
  */
 bool may_carry_key(const std::string& url, std::string& why);
 
-/** What every request carries: the key, and what `header` added (#521). */
-util::http::fields sent_with(const std::string& key, const header_fields& headers);
+/** What every request carries: the key, and what `header` added (#521). To
+ *  Anthropic's own protocol, the key as it has it and what it was written for. */
+util::http::fields sent_with(const std::string& key, const header_fields& headers,
+                             bool native = false);
+
+/** Whether it is Anthropic's own protocol that is spoken (#548), and not the
+ *  one that everybody has from OpenAI. */
+bool native(const options& o);
+
+/** The most that a reply may come to, or 0 to leave it to the server. In
+ *  Anthropic's own protocol it has to be a number: what the model can, where the
+ *  list says that, since to ask for more than is used costs nothing. */
+unsigned int most_tokens(const options& o, const state& s);
 
 /** A request for the list of models: where to, and with what. */
 struct listing_request {
@@ -168,7 +179,7 @@ struct listing_request {
  * being its most, because `/model` refuses a name that is not on the list.
  */
 listing_request ask_for_models(const std::string& url, const std::string& key,
-                               const header_fields& headers);
+                               const header_fields& headers, bool native = false);
 
 }
 }
