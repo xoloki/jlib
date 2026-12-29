@@ -769,6 +769,39 @@ static void looking_at_pictures(const httpserver::server& s) {
     ok("done", j.ended() == 0);
 }
 
+static void what_it_is_made_of(const httpserver::server& s) {
+    std::cout << "\nwhat it is made of:\n";
+
+    jynx j({ s.url("/long") });
+
+    j.shows("a 1");
+    j.keys(" ");
+    const bool on = j.until([](const tests::vt& v) { return !v.shows("to b 9"); });
+    const std::string was = j.dump();
+
+    const std::size_t asked = s.requests().size();
+
+    j.keys("v");
+    ok("v has the source", j.shows("<!DOCTYPE html><title>The long one</title>") && j.shows("Source of " + s.url("/long")) && j.says("Left goes back"), j.dump());
+    ok("and the site is not asked again", s.requests().size() == asked);
+    j.keys("/id=b40>\r");
+    ok("which words can be looked for in", j.says("1 of 1"), j.dump());
+    j.keys("v");
+    ok("v is the page again, where it was", on && j.until([&](const tests::vt& v) { return v.dump() == was; }), was + j.dump());
+
+    j.keys("v");
+    j.shows("Source of");
+    j.keys(BACK);
+    ok("and so is Left", j.until([&](const tests::vt& v) { return v.dump() == was; }), j.dump());
+
+    j.keys("?");
+    j.shows("what the page is made of");
+    j.keys("v");
+    ok("help is not made of anything", j.says("jynx's own"), j.dump());
+    j.keys("q");
+    j.ended();
+}
+
 static void contents(const httpserver::server& s) {
     std::cout << "\ncontents:\n";
 
@@ -899,6 +932,7 @@ int main() {
     nothing_to_ask(s);
     staying_logged_in(s, own);
     looking_at_pictures(s);
+    what_it_is_made_of(s);
     contents(s);
     the_mouse(s);
     other_ways_in_and_out(s);

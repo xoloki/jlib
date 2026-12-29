@@ -652,6 +652,35 @@ static bool safe(const std::string& s) {
     return true;
 }
 
+static std::string source(const std::string& s, std::size_t room, std::size_t most = 1000000) {
+    return page::text(page::lines(page::source(s, most), 40, room));
+}
+
+static void what_it_is_made_of() {
+    std::cout << "\nwhat it is made of:\n";
+
+    same("just as it was written", source("<p>\n\n   a &amp;  b\t<!-- c -->\n", 60), "<p>\n\n   a &amp;  b   <!-- c -->\n");
+    same("the end of a mail's line is that", source("A: b\r\n\r\nc\rd\r\n", 60), "A: b\n\nc<U+000D>d\n");
+    same("what cannot be seen can be", source("a\x1b[2Jb\xe2\x80\xae" "c\xc2\xad\x7f\xf3\xa0\x81\x81", 60), "a<U+001B>[2Jb<U+202E>c<U+00AD><U+007F><U+E0041>\n");
+    same("what is not UTF-8 is no letter", source("caf\xe9 x", 60), "caf\xef\xbf\xbd x\n");
+    same("nothing is nothing", source("", 60), "");
+
+    const page::content c = page::source("<U+202E>\xe2\x80\xae");
+    ok("one that somebody wrote is told from one that is", c.blocks.size() == 1 && c.blocks[0].text.size() == 2 &&
+       c.blocks[0].text[0].looks == page::PLAIN && c.blocks[0].text[1].looks == page::BOLD && c.blocks[0].text[0].text == c.blocks[0].text[1].text);
+
+    same("a long line goes on in the next, as wide as there is room", source(times("x", 65) + "\ny", 60), times("x", 60) + "\nxxxxx\ny\n");
+    same("wherever that is", source(times("0123456789", 5) + "x\ny", 45), times("0123456789", 4) + "01234\n56789x\ny\n");
+    same("and not in the middle of a wide letter", source(times("你", 23) + "\n", 45), times("你", 22) + "\n你\n");
+    same("nor for nothing", source(times("x", 45) + "\ny", 45), times("x", 45) + "\ny\n");
+
+    const std::vector<page::line> l = page::lines(page::source(times("x", 100) + "\ny"), 40, 45);
+    ok("and which do is known", l.size() == 4 && l[0].goes_on && l[1].goes_on && !l[2].goes_on && !l[3].goes_on);
+
+    same("no more than is asked for, and how much more there is", source("0123456789", 60, 4), "0123\n\nAnd 6 more bytes, which are not shown.\n");
+    ok("nor a great many lines of nothing", page::lines(page::source(times("\n", 1000000), 64000), 80).size() < 1100);
+}
+
 static void what_it_says_of_itself() {
     std::cout << "\nwhat it says of itself:\n";
 
@@ -834,6 +863,7 @@ int main() {
     as_markdown();
     numbered_links();
     a_part_at_a_time();
+    what_it_is_made_of();
     what_it_says_of_itself();
     a_strangers_words();
     a_page_made_to_be_expensive();

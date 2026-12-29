@@ -102,6 +102,7 @@ const char* const HELP =
     "  i                show the picture that is chosen, if it came with the mail\n"
     "  s, S             save what is chosen of what came with it, or all, in ~/Downloads\n"
     "  t                the plain text of it, or the page that it is\n"
+    "  v                what it is made of, all its headers with it, and back\n"
     "  /                words in this mail       n, N           the next, the one before\n"
     "  J, K             the next mail in the list, or the one before\n"
     "  d, a, U, u       as in the list; after d and a the next mail is opened\n"
@@ -337,7 +338,7 @@ public:
     int run();
 
 private:
-    enum class place { list, folders, letter, help, review };
+    enum class place { list, folders, letter, source, help, review };
     enum class ask { nothing, search, words };
 
     /** Have something done, and be told. What was waited for before is not wanted any more. */
@@ -364,6 +365,7 @@ private:
     void show(const std::shared_ptr<const std::string>& raw, unsigned long uid, bool html);
     void shown(letter l, const std::shared_ptr<const std::string>& raw, unsigned long uid, bool html);
     void follow();
+    void source();
     void look_at(int picture);
     int chosen_file() const;
     void save_files(bool all);
@@ -389,6 +391,9 @@ private:
     void asking(ask what);
 
     listing& list() { return m_at == place::folders ? m_folders : m_mails; }
+    /** What is read, if it is not a list. */
+    reader& page() { return m_at == place::help ? *m_help : m_at == place::review ? *m_review : m_at == place::source ? *m_source : *m_page; }
+
     bool in_list() const { return m_at == place::list || m_at == place::folders; }
     void size();
     void draw();
@@ -442,7 +447,7 @@ private:
     unsigned long m_uid = 0;
     bool m_html = true;
     std::shared_ptr<letter> m_letter;
-    std::shared_ptr<reader> m_page, m_help;
+    std::shared_ptr<reader> m_page, m_help, m_source;      ///< of the mail, if it was asked for
 
     std::string m_says;
     bool m_warns = false;
@@ -904,6 +909,7 @@ void mailer::shown(letter l, const std::shared_ptr<const std::string>& raw, unsi
     const bool is_new = raw != m_raw;
 
     m_letter = std::make_shared<letter>(std::move(l));
+    if(is_new) m_source.reset();
     m_raw = raw;
     m_uid = uid;
     m_html = html;
@@ -923,6 +929,20 @@ std::string mailer::about_picture(int which) {
     if(part >= 0) return m_page->is_open(which) ? "i closes the picture" : "i shows the picture, which came with the mail, and s saves it";
 
     return "This picture is not in the mail, and is not fetched: " + m_letter->page.pictures.at(std::size_t(which)).url;
+}
+
+/** What the mail is made of, and from there back to it. */
+void mailer::source() {
+    // Or what was still on its way would have the mail back by itself.
+    drop();
+
+    if(m_at == place::source) m_at = place::letter;
+    else {
+        if(!m_source) m_source = std::make_shared<reader>(std::make_shared<const util::page::content>(util::page::source(*m_raw)));
+        m_at = place::source;
+    }
+
+    size();
 }
 
 void mailer::look_at(int which) {
@@ -1351,6 +1371,7 @@ void mailer::back() {
     say("");
 
     if(m_at == place::help) m_at = m_before;
+    else if(m_at == place::source) m_at = place::letter;
     else if(m_at == place::letter) {
         // Or what was still on its way would have it open again.
         drop();
@@ -1392,7 +1413,7 @@ void mailer::key_in_line(int c) {
 
     if(m_ask == ask::search) return fetch(m_folder, words);
 
-    if(const std::size_t n = m_page->find(words)) say(std::to_string(m_page->finding()) + " of " + std::to_string(n) + ": " + words);
+    if(const std::size_t n = page().find(words)) say(std::to_string(page().finding()) + " of " + std::to_string(n) + ": " + words);
     else say("Not in this mail, or in what is folded away: " + words, true);
 }
 
@@ -1472,7 +1493,7 @@ void mailer::key_in_list(int c) {
 }
 
 void mailer::key_in_page(int c) {
-    reader& r = m_at == place::help ? *m_help : m_at == place::review ? *m_review : *m_page;
+    reader& r = page();
 
     switch(c) {
     case ' ': case terminal::PAGE_ON: case 6: r.page(1); return;
@@ -1489,6 +1510,21 @@ void mailer::key_in_page(int c) {
     if(m_at == place::review) return key_in_review(c);
 
     switch(c) {
+    case 'v': return source();
+    case '/': return asking(ask::words);
+
+    case 'n': case 'N':
+        if(r.again(c == 'n')) say(std::to_string(r.finding()) + " of " + std::to_string(r.found()));
+        else say("Nothing is being looked for: / does that");
+        return;
+    }
+
+    if(m_at == place::source) {
+        if(c > 32 && c < 127) say(std::string("Nothing is done here by ") + char(c) + ": Left goes back to the mail");
+        return;
+    }
+
+    switch(c) {
     case '\t': if(!r.next()) say("No more links"); break;
     case terminal::BACK_TAB: if(!r.previous()) say("No links before this"); break;
     case '\r': case '\n': case terminal::ENTER: follow(); break;
@@ -1498,16 +1534,10 @@ void mailer::key_in_page(int c) {
     case 'S': save_files(true); break;
     case 'J': next(1); break;
     case 'K': next(-1); break;
-    case '/': asking(ask::words); break;
 
     case 'i':
         if(r.picture() >= 0) look_at(r.picture());
         else say("No picture is chosen: Tab goes to the next");
-        break;
-
-    case 'n': case 'N':
-        if(r.again(c == 'n')) say(std::to_string(r.finding()) + " of " + std::to_string(r.found()));
-        else say("Nothing is being looked for: / does that");
         break;
 
     default: if(c > 32 && c < 127) say(std::string("Nothing is done by ") + char(c) + ": ? says what is");
@@ -1552,7 +1582,7 @@ void mailer::size() {
     m_mails.size(m_screen.page_rows());
     m_folders.size(m_screen.page_rows());
 
-    for(const auto& r : { m_page, m_help, m_review }) if(r) r->size(m_screen.page_columns(false), m_screen.page_rows(), m_screen.page_room(false));
+    for(const auto& r : { m_page, m_help, m_review, m_source }) if(r) r->size(m_screen.page_columns(false), m_screen.page_rows(), m_screen.page_room(false));
 }
 
 void mailer::draw() {
@@ -1598,11 +1628,11 @@ void mailer::draw() {
         return;
     }
 
-    const reader& r = m_at == place::help ? *m_help : m_at == place::review ? *m_review : *m_page;
+    const reader& r = page();
     const std::size_t rows = r.rows(), below = r.below();
 
     // What it is about is at the top of the mail, all of it. Here is which it is.
-    m_view.title = m_at == place::help ? "jicama" : m_at == place::review ? "Not sent yet" + name : where + "   " + std::to_string(m_mails.chosen() + 1) + " of " + std::to_string(all);
+    m_view.title = m_at == place::help ? "jicama" : m_at == place::review ? "Not sent yet" + name : (m_at == place::source ? "Source   " : "") + where + "   " + std::to_string(m_mails.chosen() + 1) + " of " + std::to_string(all);
     m_view.at = rows <= m_screen.page_rows() ? "" : !below ? "end   " : std::to_string((rows - below) * 100 / rows) + "%   ";
     m_view.at += "? help";
 
@@ -1655,7 +1685,7 @@ int mailer::run() {
             const int by = m_screen.turned(c);
 
             if(in_list()) list().move(by);
-            else (m_at == place::help ? *m_help : m_at == place::review ? *m_review : *m_page).scroll(by);
+            else page().scroll(by);
         }
         else if(c == terminal::CLICK) click();
         else key(c);

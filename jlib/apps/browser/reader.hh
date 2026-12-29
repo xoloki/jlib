@@ -234,6 +234,8 @@ private:
         // Which open pictures there are some of in it, and which row of each.
         int picture = -1, box_picture = -1;
         std::size_t picture_row = 0, box_picture_row = 0;
+
+        bool goes_on = false;           ///< in the next row, which is the same line
     };
 
     /** The text of a row, or what is in the box beside it. */

@@ -159,5 +159,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         at = p.next;
     } while(at);
 
+    // And what it was made of, which leaves nothing out and is no safer to begin with.
+    const page::content made_of = page::source(in);
+
+    for(const page::line& l : page::lines(made_of, width)) {
+        std::size_t columns = 0;
+        for(const page::piece& p : l.text) columns += jlib::util::utf8_columns(p.text);
+        JLIB_FUZZ_CHECK(columns <= width, in);
+        safe(page::text({ l }), in);
+    }
+
     return 0;
 }

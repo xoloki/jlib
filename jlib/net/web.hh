@@ -219,6 +219,9 @@ struct options {
      * not read, since they are for picture() to fetch. It is an error if not.
      */
     bool pictures = false;
+
+    /** Whether to keep what a page was made of: page::source. */
+    bool source = false;
 };
 
 struct page {
@@ -246,6 +249,9 @@ struct page {
 
     /** Whether it came from outside: see options::outside. */
     bool outside = false;
+
+    /** What it was made of, in UTF-8, if options::source asked for that. */
+    std::string source;
 };
 
 /** Something that is not a page: a picture in one. */
