@@ -21,6 +21,7 @@
 #define JLIB_APPS_MAIL_LETTER_HH
 
 #include <jlib/apps/mail/message.hh>
+#include <jlib/apps/mail/sender.hh>
 
 #include <jlib/util/image.hh>
 #include <jlib/util/page.hh>
@@ -45,6 +46,10 @@ namespace mail {
 struct letter {
     /** Who, when, what about, and what came with it. Its text is in the page. */
     message about;
+
+    /** Whether it is from the domain that it says, and what to say of that if there is something. */
+    sender origin;
+    std::string warning;                ///< in a few words, or none if there is no need
 
     /**
      * What is above it, all it says, and what came with it. What it quotes, if
@@ -74,8 +79,11 @@ std::string letter_in_a_box(const std::string& asked);
 std::string picture_in_a_box(const std::string& asked);
 std::string attachment_in_a_box(const std::string& asked);
 
-/** @param html as options::html, and the width is whoever shows it's */
-letter open(const std::string& raw, bool html, const elsewhere& box);
+/**
+ * @param html as options::html, and the width is whoever shows it's
+ * @param by   whose word is taken for where it is from
+ */
+letter open(const std::string& raw, bool html, const elsewhere& box, const checker& by = checker());
 
 /**
  * One that came with a mail, no larger than so many pixels each way. It goes

@@ -46,15 +46,25 @@ struct known {
 
     const char* smtp;           ///< where it is sent from, and there it is all of the address
     bool keeps;                 ///< whether that puts what is sent with the rest
+
+    const char* name;
+    const char* checks[3];      ///< what it calls itself where it writes what it has checked
+    bool always;                ///< and whether it does that for all that comes from outside
 };
 
-const known KNOWN[] = {
-    { "gmail.com", "imap.gmail.com", true, "smtps://smtp.gmail.com/", true },
-    { "googlemail.com", "imap.gmail.com", true, "smtps://smtp.gmail.com/", true },
-    { "icloud.com", "imap.mail.me.com", false, "smtp://smtp.mail.me.com:587/?tls=starttls", false },
-    { "me.com", "imap.mail.me.com", false, "smtp://smtp.mail.me.com:587/?tls=starttls", false },
-    { "mac.com", "imap.mail.me.com", false, "smtp://smtp.mail.me.com:587/?tls=starttls", false }
+// jlib: nobody here has had a mail at iCloud to look at. So if one says nothing
+// that is known, that is not held against it.
+#define APPLE { "dmarc.icloud.com", "dkim-verifier.icloud.com", "spf.icloud.com" }
+
+constexpr known KNOWN[] = {
+    { "gmail.com", "imap.gmail.com", true, "smtps://smtp.gmail.com/", true, "Gmail", { "mx.google.com" }, true },
+    { "googlemail.com", "imap.gmail.com", true, "smtps://smtp.gmail.com/", true, "Gmail", { "mx.google.com" }, true },
+    { "icloud.com", "imap.mail.me.com", false, "smtp://smtp.mail.me.com:587/?tls=starttls", false, "iCloud", APPLE, false },
+    { "me.com", "imap.mail.me.com", false, "smtp://smtp.mail.me.com:587/?tls=starttls", false, "iCloud", APPLE, false },
+    { "mac.com", "imap.mail.me.com", false, "smtp://smtp.mail.me.com:587/?tls=starttls", false, "iCloud", APPLE, false }
 };
+
+#undef APPLE
 
 /** "27-Dec-2026 10:14:08 +0100" as "2026-12-27 10:14", and when that was; or "" if it is not that. */
 std::string sorted_date(std::string s, std::time_t& when) {
@@ -148,6 +158,28 @@ outgoing outgoing_of(const std::string& account) {
     o.address = from;
 
     return o;
+}
+
+checker checker_of(const std::string& account) {
+    if(account.find("://") == std::string::npos) {
+        const net::address a = net::address::parse(account);
+
+        for(const known& k : KNOWN)
+            if(util::lower(a.domain()) == k.domain) {
+                checker c = { k.name, {}, k.always, a.str() };
+                for(const char* const s : k.checks) if(s) c.ids.push_back(s);
+                return c;
+            }
+
+        return {};
+    }
+
+    const util::URL u = server_of(account);
+    const std::string id = util::lower(u["checks"]);
+
+    if(id.empty()) return {};
+
+    return { u.get_host(), { id }, true, u["from"] };
 }
 
 account::account(const util::URL& where, const std::shared_ptr<sys::cutoff>& cut) : m_imap(where), m_user(where.get_user()) {

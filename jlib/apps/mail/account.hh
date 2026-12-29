@@ -20,6 +20,8 @@
 #ifndef JLIB_APPS_MAIL_ACCOUNT_HH
 #define JLIB_APPS_MAIL_ACCOUNT_HH
 
+#include <jlib/apps/mail/sender.hh>
+
 #include <jlib/net/Imap4.hh>
 #include <jlib/util/URL.hh>
 
@@ -64,6 +66,15 @@ struct outgoing {
  * With `:587` after the server it is STARTTLS there, and else TLS.
  */
 outgoing outgoing_of(const std::string& account);
+
+/**
+ * Whose word is taken for where a mail is from: that of who has the mail of the
+ * account. For a URL it says so itself, by what the server calls itself in the
+ * Authentication-Results headers that it writes, or else there is nobody:
+ *
+ *     imaps://joe@mail.example.com/?checks=mx.example.com
+ */
+checker checker_of(const std::string& account);
 
 /** One that a list of them has. */
 struct entry {

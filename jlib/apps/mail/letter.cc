@@ -57,6 +57,9 @@ const std::size_t MOST_COLUMNS = 1000;
 
 const char* const NBSP = "\xc2\xa0";
 
+/** How many names a server may go by: more than any has. */
+const std::size_t MOST_IDS = 16;
+
 page::block paragraph(const std::string& s, bool apart = true) {
     page::block b;
     b.text.push_back({ s, page::PLAIN, -1 });
@@ -373,8 +376,37 @@ private:
 };
 
 /** What is before a mail's own words, and after. Here and not in the box, whose word it would be. */
-void around(letter& l) {
+void around(letter& l, const checker& by) {
     const message& m = l.about;
+    const std::string domain = domain_of(m.from.address), of = domain.empty() ? "whom it says" : domain;
+    const std::string sent = l.origin.by.empty() ? "" : " It was sent by " + l.origin.by + ".";
+    std::vector<page::block> above;
+    std::string note;
+
+    const auto warn = [&](const std::string& what, const std::string& more) {
+        page::block b = paragraph(what, false);
+        b.text.front().looks = page::BOLD;
+        b.text.push_back({ sent + " " + more, page::PLAIN, -1 });
+        above.push_back(std::move(b));
+    };
+
+    switch(l.origin.is) {
+    case origin_is::unsaid: case origin_is::confirmed: break;
+
+    case origin_is::denied:
+        l.warning = by.name + " says that it is not from there";
+        warn(by.name + " says that this is not from " + of + ".", "Somebody else may have written it. Or it came by a mailing list, or was "
+             "forwarded, and was changed on the way.");
+        break;
+
+    case origin_is::another:
+        l.warning = "NOT what " + by.name + " has checked";
+        warn("This may not be from " + of + ".", "What " + by.name + " has checked is another sender than the one that is shown here.");
+        break;
+
+    case origin_is::unconfirmed: note = by.name + " could not confirm that this is from " + of + "." + (sent.empty() ? "" : "\n" + sent.substr(1)); break;
+    case origin_is::unchecked: note = by.name + " does not say whether this is from " + of + "."; break;
+    }
 
     page::block subject;
     subject.type = page::block::kind::heading;
@@ -389,7 +421,11 @@ void around(letter& l) {
     rule.type = page::block::kind::rule;
 
     if(!l.page.blocks.empty()) l.page.blocks.front().apart = true;
-    l.page.blocks.insert(l.page.blocks.begin(), { subject, paragraph(says), rule });
+    above.insert(above.end(), { subject, paragraph(says) });
+    if(!note.empty()) above.back().text.push_back({ "\n" + note, page::ITALIC, -1 });
+    above.push_back(rule);
+    if(above.size() > 3) above[1].apart = true;
+    l.page.blocks.insert(l.page.blocks.begin(), above.begin(), above.end());
     l.page.title = subject.text.front().text;
 
     // All that there are now go where the mail says.
@@ -580,6 +616,12 @@ std::string letter_in_a_box(const std::string& asked) {
     unpacked in(asked);
 
     const bool html = in.number() != 0;
+
+    checker by;
+    by.always = in.number() != 0;
+    by.own = in.string();
+    for(std::size_t n = in.count(MOST_IDS); n; n--) by.ids.emplace_back(in.string());
+
     const std::string raw(in.string());
     const util::Headers h(raw);
 
@@ -592,6 +634,10 @@ std::string letter_in_a_box(const std::string& asked) {
 
     std::string out;
     for(const std::string& s : { from.address, from.name, everybody(h, "To"), everybody(h, "Cc"), h.text("Date"), h.text("Subject") }) put(out, s);
+
+    const sender where = looked_into(h, by);
+    put(out, std::size_t(where.is));
+    put(out, where.by);
 
     put(out, t.attachments.size());
     for(const attachment& a : t.attachments) { put(out, a.name); put(out, a.type); put(out, a.size); }
@@ -628,9 +674,13 @@ std::string letter_in_a_box(const std::string& asked) {
     return out;
 }
 
-letter open(const std::string& raw, bool html, const elsewhere& box) {
+letter open(const std::string& raw, bool html, const elsewhere& box, const checker& by) {
     std::string asked;
     put(asked, std::size_t(html));
+    put(asked, std::size_t(by.always));
+    put(asked, by.own);
+    put(asked, by.ids.size());
+    for(const std::string& s : by.ids) put(asked, s);
     put(asked, raw);
 
     const std::string said = box(LETTER, asked);
@@ -646,6 +696,12 @@ letter open(const std::string& raw, bool html, const elsewhere& box) {
     m.date = in.line();
     m.subject = in.line();
 
+    const std::size_t is = in.number();
+    if(is > std::size_t(origin_is::another)) in.wrong();
+    l.origin.is = origin_is(is);
+    l.origin.by = in.line();
+    if(!is_domain(l.origin.by)) l.origin.by.clear();
+
     for(std::size_t n = in.count(MOST_ATTACHMENTS); n; n--) {
         attachment a;
         a.name = in.line();
@@ -659,7 +715,7 @@ letter open(const std::string& raw, bool html, const elsewhere& box) {
     in.end();
 
     l.page = std::move(all.page);
-    around(l);
+    around(l, by);
 
     return l;
 }

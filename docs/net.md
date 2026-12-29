@@ -7,6 +7,7 @@ A map. Every type named here is documented at its declaration, and where the two
 - `jlib/net/http.hh` — an HTTP client; `http_server.hh` has its own document
 - `jlib/net/Imap4.hh`, `imap_response.hh`, `rfc3501.hh` — IMAP
 - `jlib/net/compose.hh`, `smtp.hh` — making a mail, and sending it
+- `jlib/net/authentication.hh` — what a server found of where a mail is from, RFC 8601
 - `jlib/net/Pop3.hh` — POP3
 - `jlib/net/address.hh`, `rfc5322.hh` — addresses
 - `jlib/net/oauth.hh` — OAuth2 and XOAUTH2

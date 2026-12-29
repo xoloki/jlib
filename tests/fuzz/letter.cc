@@ -29,6 +29,7 @@
 #include <jlib/apps/mail/message.cc>
 #include <jlib/apps/mail/parts.cc>
 #include <jlib/apps/mail/saving.cc>
+#include <jlib/apps/mail/sender.cc>
 
 #include <cstddef>
 #include <cstdint>
@@ -83,7 +84,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     const std::string in(reinterpret_cast<const char*>(data), size);
 
-    const mail::letter l = mail::open(in, size % 2, here);
+    const mail::letter l = mail::open(in, size % 2, here, { "Gmail", { "mx.google.com" }, size % 3 != 0, "joe@gmail.com" });
     shown(l, in);
 
     // And each is as long as the list says, or it would not be saved.
