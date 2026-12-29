@@ -50,12 +50,12 @@
 #include <jlib/apps/jhttpd.hh>
 
 #include <jlib/net/http_server.hh>
+#include <jlib/sys/password.hh>
 #include <jlib/sys/sys.hh>
 #include <jlib/util/conf.hh>
 
 #include <csignal>
 #include <list>
-#include <termios.h>
 #include <unistd.h>
 #include <cstdlib>
 #include <ctime>
@@ -400,33 +400,8 @@ int main(int argc, char** argv) {
     // Before anything is bound or opened: this reads a password and prints a
     // line, and is not a server at all.
     if(o.hash_password) {
-        std::string pw;
-
-        // No echo if this is a terminal, and no prompt if it is not -- so it
-        // composes with a pipe without printing a prompt into the output.
-        const bool tty = ::isatty(STDIN_FILENO) != 0;
-
-        if(tty) {
-            std::cerr << "password: ";
-
-            struct termios was;
-
-            if(::tcgetattr(STDIN_FILENO, &was) == 0) {
-                struct termios quiet = was;
-
-                quiet.c_lflag &= ~unsigned(ECHO);
-
-                ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &quiet);
-
-                std::getline(std::cin, pw);
-
-                ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &was);
-            }
-            else std::getline(std::cin, pw);
-
-            std::cerr << "\n";
-        }
-        else std::getline(std::cin, pw);
+        // Nothing is asked if this is not a terminal, so it composes with a pipe.
+        const std::string pw = jlib::sys::password("password: ");
 
         if(pw.empty()) {
             std::cerr << "jhttpd: no password given\n";
