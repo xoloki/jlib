@@ -1,9 +1,9 @@
-# Public jlib headers include <gpgme.h>, <sodium.h>, <openssl/*.h> and
+# Public jlib headers include <sodium.h>, <openssl/*.h> and
 # <json.h> directly, so anything compiling against them needs those -I flags.
 JAI_LA = $(top_builddir)/jlib/ai/libjai.la
 
 AM_CPPFLAGS = -I$(top_srcdir) \
-	$(GPGME_CFLAGS) $(GPGERROR_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
+	$(GPGME_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
 # Every program below is gated on the conditionals its _LDADD needs.  The
 # libraries themselves are conditional, so an ungated program would fail at
@@ -11,6 +11,10 @@ AM_CPPFLAGS = -I$(top_srcdir) \
 
 if HAVE_CURSES
 alpaca_programs = jalpaca juanaco jicama
+endif
+
+if HAVE_GPGME
+gpg_programs = jgpg
 endif
 
 if HAVE_SODIUM
@@ -48,9 +52,10 @@ if HAVE_GLFW
 glfw_programs = jglfwhyper jgltorus jhardhyper
 endif
 
-bin_PROGRAMS = jmail jcrypt jchat jserve jcode jhttpd jynx \
+bin_PROGRAMS = jmail jchat jserve jcode jhttpd jynx \
 	$(alpaca_programs) \
 	$(curve_programs) \
+	$(gpg_programs) \
 	$(neural_programs) \
 	$(media_programs) \
 	$(x_programs) \
@@ -77,6 +82,7 @@ EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/picture
              jhttpd.logrotate.example
 
 JCRYPT_LA  = $(top_builddir)/jlib/crypt/libjcrypt.la
+JGPG_LA    = $(top_builddir)/jlib/crypt/libjgpg.la
 JNET_LA    = $(top_builddir)/jlib/net/libjnet.la
 JSYS_LA    = $(top_builddir)/jlib/sys/libjsys.la
 JUTIL_LA   = $(top_builddir)/jlib/util/libjutil.la
@@ -88,10 +94,10 @@ JMEDIA_LA  = $(top_builddir)/jlib/media/libjmedia.la
 
 # What jmail and jicama are made of is in mail/, as jynx is in browser/.
 jmail_SOURCES = jmail.cc mail/account.cc mail/message.cc mail/parts.cc mail/password.cc
-jmail_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
+jmail_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 
-jcrypt_SOURCES = jcrypt.cc
-jcrypt_LDADD   = $(JCRYPT_LA) $(JSYS_LA)
+jgpg_SOURCES = jgpg.cc
+jgpg_LDADD   = $(JGPG_LA) $(GPGME_LIBS)
 
 # What juanaco and jcode are made of is in harness/, and each program keeps one
 # file here (#513).  That directory cannot be called after either of them: with
@@ -102,7 +108,7 @@ juanaco_SOURCES  = juanaco.cc harness/commands.cc harness/fetch.cc harness/input
                    harness/session.cc harness/settings.cc harness/skill.cc harness/terminal.cc \
                    harness/undo.cc harness/worker.cc
 juanaco_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
-juanaco_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
+juanaco_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) \
                    $(CURSES_LIBS)
 
 jalpaca_SOURCES  = jalpaca.cc
@@ -116,7 +122,7 @@ jchat_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
 # jnet as well as jai: this is the one app that is both ends at once.
 jhttpd_SOURCES  = jhttpd.cc
 jhttpd_CPPFLAGS = $(AM_CPPFLAGS) $(PWHASH_CPPFLAGS)
-jhttpd_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
+jhttpd_LDADD    = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) \
                   $(OPENSSL_LIBS) $(SODIUM_LIBS)
 
 # jcode's main is separate from its implementation because a test compiles
@@ -125,12 +131,12 @@ jhttpd_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
 jcode_SOURCES   = jcode_main.cc harness/jcode.cc harness/lend.cc harness/listing.cc harness/rules.cc \
                   harness/sandbox.cc
 jcode_CPPFLAGS  = $(AM_CPPFLAGS)
-jcode_LDADD     = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
+jcode_LDADD     = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # Without curses it prints a page, and that is all it does.
 jynx_SOURCES  = jynx.cc browser/logins.cc browser/open.cc
 jynx_CPPFLAGS = $(AM_CPPFLAGS)
-jynx_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
+jynx_LDADD    = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 
 if HAVE_CURSES
 jynx_SOURCES  += browser/browse.cc browser/pictures.cc browser/reader.cc browser/screen.cc browser/typing.cc \
@@ -145,12 +151,12 @@ jicama_SOURCES  = jicama.cc mail/account.cc mail/letter.cc mail/listing.cc mail/
                   browser/pictures.cc browser/reader.cc browser/screen.cc browser/typing.cc \
                   harness/input.cc harness/terminal.cc
 jicama_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
-jicama_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(CURSES_LIBS)
+jicama_LDADD    = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(CURSES_LIBS)
 endif
 
 jserve_SOURCES  = jserve.cc
 jserve_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
-jserve_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
+jserve_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) \
                   $(METAL_LA)
 
 jcurve_SOURCES = jcurve.cc

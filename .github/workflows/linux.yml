@@ -51,6 +51,20 @@ jobs:
       - name: Test
         run: docker run --rm --init --memory 12g --memory-swap 12g jlib-ci sh tools/ci/suite.sh
 
+  # And with nothing that is optional, or nobody would know that it is.
+  least:
+    name: least
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and test
+        run: docker run --rm --init --memory 12g --memory-swap 12g -v "$PWD:/src:ro" ubuntu:24.04 sh /src/tools/ci/least.sh
+
   # What reads a stranger's bytes, with bytes that nobody has thought of. On one
   # architecture, since what it looks for is the same on both.
   fuzz:

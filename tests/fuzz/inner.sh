@@ -15,7 +15,7 @@ unit=${3:-}   # set: replay this one input instead of fuzzing (see repro.sh)
 cd /src/jlib
 
 lib=build-fuzz/jlib
-archives="$lib/net/.libs/libjnet.a $lib/util/.libs/libjutil.a $lib/sys/.libs/libjsys.a $lib/crypt/.libs/libjcrypt.a"
+archives="$lib/net/.libs/libjnet.a $lib/util/.libs/libjutil.a $lib/sys/.libs/libjsys.a"
 
 # **Can the fuzzer see what it is fuzzing?** Every object has to call both the
 # coverage runtime and AddressSanitizer's. One that does not still links, still
@@ -67,7 +67,7 @@ for source in tests/fuzz/*.cc; do
         -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
         -I. -Ibuild-fuzz \
         "$source" -o "/tmp/fuzz_$target" $archives \
-        -lssl -lcrypto -lsodium -lpthread
+        -lssl -lcrypto -lpthread
     then
         echo "  $target: BUILD FAILED"
         status=1

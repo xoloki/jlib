@@ -8,7 +8,6 @@ libjnet_la_SOURCES = Email.cc Pop3.cc Imap4.cc net.cc \
 libjnet_la_LDFLAGS = -version-info $(LIBJ_SO_VERSION) -release $(JLIB_RELEASE) -no-undefined
 libjnet_la_LIBADD = $(top_builddir)/jlib/sys/libjsys.la \
                     $(top_builddir)/jlib/util/libjutil.la \
-                    $(top_builddir)/jlib/crypt/libjcrypt.la \
                     $(OPENSSL_LIBS) $(PTHREAD_LIBS)
 
 libjnetincludedir = $(includedir)/jlib-$(JLIB_RELEASE)/jlib/net

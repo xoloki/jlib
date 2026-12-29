@@ -187,13 +187,7 @@ dnl ------------------------------------------------------------------
 PKG_PROG_PKG_CONFIG
 
 PKG_CHECK_MODULES([JSONC],   [json-c >= 0.9])
-PKG_CHECK_MODULES([GPGME],   [gpgme >= 1.0])
 PKG_CHECK_MODULES([OPENSSL], [openssl >= 1.1])
-
-dnl jlib/crypt/crypt.hh calls gpg_strerror/gpg_strsource inline, so every
-dnl consumer links libgpg-error directly.  gpgme.pc only lists it under
-dnl Requires.private, which pkg-config expands for static linking alone.
-PKG_CHECK_MODULES([GPGERROR], [gpg-error])
 
 dnl ------------------------------------------------------------------
 dnl Optional dependencies
@@ -228,6 +222,10 @@ AM_CONDITIONAL([HAVE_PWHASH], [test "x$have_sodium" = xyes])
 PWHASH_CPPFLAGS=
 AS_IF([test "x$have_sodium" = xyes], [PWHASH_CPPFLAGS="-DHAVE_PWHASH"])
 AC_SUBST([PWHASH_CPPFLAGS])
+
+dnl OpenPGP, in libjgpg, and jgpg which uses it.
+PKG_CHECK_MODULES([GPGME], [gpgme >= 1.7], [have_gpgme=yes], [have_gpgme=no])
+AM_CONDITIONAL([HAVE_GPGME], [test "x$have_gpgme" = xyes])
 
 PKG_CHECK_MODULES([PORTAUDIO], [portaudio-2.0 >= 19],
                   [have_portaudio=yes], [have_portaudio=no])
@@ -452,7 +450,9 @@ dnl Installed pkg-config file
 dnl ------------------------------------------------------------------
 
 dnl This must list only libraries that are actually built.
-jlib_libs="-ljai -ljnet -ljcrypt -ljutil -ljsys"
+jlib_libs="-ljai -ljnet -ljutil -ljsys"
+AS_IF([test "x$have_ristretto" = xyes], [jlib_libs="-ljcrypt $jlib_libs"])
+AS_IF([test "x$have_gpgme" = xyes], [jlib_libs="-ljgpg $jlib_libs"])
 AS_IF([test "x$have_portaudio" = xyes], [jlib_libs="-ljmedia $jlib_libs"])
 AS_IF([test "x$have_x"    = xyes], [jlib_libs="-ljx $jlib_libs"])
 AS_IF([test "x$have_glx"  = xyes], [jlib_libs="-ljglx $jlib_libs"])
@@ -496,11 +496,11 @@ AC_MSG_NOTICE([
 
   required
     json-c ............... yes
-    gpgme ................ yes
     openssl .............. yes
 
   optional
     libsodium/ristretto .. $have_sodium/$have_ristretto
+    gpgme ................ $have_gpgme
     portaudio ............ $have_portaudio
     glfw ................. $have_glfw
     ncurses .............. $have_curses

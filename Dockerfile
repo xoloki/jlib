@@ -129,7 +129,7 @@ RUN mkdir -p build-fuzz && cd build-fuzz && \
     flags="-g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined" && \
     ../configure --disable-shared CC=clang CXX=clang++ CFLAGS="$flags" CXXFLAGS="$flags"
 
-RUN cd build-fuzz && for part in sys util crypt net; do \
+RUN cd build-fuzz && for part in sys util net; do \
         make -j"$(nproc)" -C "jlib/$part" || exit 1; \
     done
 

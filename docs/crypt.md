@@ -1,14 +1,14 @@
 # Crypt
 
-Two halves, written many years apart and sharing only a directory. `crypt.hh` is a thin RAII wrapper over gpgme — OpenPGP keys, signatures and encryption, as a mail client needs them. `curve.hh`, `schnorr.hh` and `groth.hh` are ristretto255 arithmetic and the zero-knowledge proofs built on it, which is a different kind of code with a different kind of failure: a wrapper that is wrong usually stops working, and a proof system that is wrong keeps working and proves nothing.
+Two halves, written many years apart and sharing only a directory. `gpg.hh` is a thin RAII wrapper over gpgme — OpenPGP keys, signatures and encryption, as a mail client needs them. `curve.hh`, `schnorr.hh` and `groth.hh` are ristretto255 arithmetic and the zero-knowledge proofs built on it, which is a different kind of code with a different kind of failure: a wrapper that is wrong usually stops working, and a proof system that is wrong keeps working and proves nothing.
 
 A map. Every type named here is documented at its declaration, and where the two disagree the header is right.
 
 - `jlib/crypt/curve.hh` — `Scalar`, `Point`, `BasePoint`, `Commitment`, `Hash<N>`: ristretto255, over libsodium
 - `jlib/crypt/schnorr.hh` — `Proof`, `MultiProof<N>`: knowledge of a discrete log
 - `jlib/crypt/groth.hh` — `BinaryProof`, `ZeroProof`: Groth-Kohlweiss one-out-of-many
-- `jlib/crypt/crypt.hh` — `gpg::data`, `gpg::key`, `gpg::ctx`, and `verified()`
-- one library, `libjcrypt`. The ristretto255 half is conditional on libsodium; gpgme is not optional
+- `jlib/crypt/gpg.hh` — `gpg::data`, `gpg::key`, `gpg::ctx`, and `verified()`
+- two libraries, each there if what it is made of is: `libjcrypt`, the first three, wants libsodium, and `libjgpg` wants gpgme. They were one until 2.0, so whatever linked it loaded GPGME as well, jhttpd among them
 
 ## `sodium_init()`, before anything else
 
@@ -129,34 +129,28 @@ Both schemes are non-interactive by Fiat-Shamir, and in both the challenge funct
 
 That is not tidiness. A `prove` and a `verify` that hash different things is the one bug neither scheme survives, and duplication is the easiest way to introduce it — #425 is how that happened here, and why no test could catch it. It is also why **every** first-round commitment is in the hash, including the ones it is tempting to leave out: a commitment outside the challenge is one the prover can still choose *after* seeing the challenge, and the verifying equations are linear in it, so a prover who can pick it afterwards can solve for one that passes the check while committing to something it should not.
 
-## The gpg half: `op_verify` is evidence, not a verdict
+## The gpg half: a result is evidence, not a verdict
 
-`gpg::data`, `gpg::key` and `gpg::ctx` are RAII handles over gpgme's. The one thing to understand before using any of it:
+`gpg::data`, `gpg::key` and `gpg::ctx` each have something of gpgme's, which is given back once, so none of them can be copied. The one thing to understand before using any of it:
 
 ```cpp
-gpgme_verify_result_t r = ctx.op_verify_detached(sig, signed_text);
+gpgme_verify_result_t r = c.verify_detached(sig, text);
 if(gpg::verified(r)) { /* ... */ }
 ```
 
-`gpgme_op_verify` returns an error only for **operational** failure — a malformed packet, a missing engine. A signature that is simply bad is a *successful* verify operation carrying a bad signature in its result, so `op_verify` returning without throwing says nothing whatever about validity. `verified()` is the verdict: it walks `signatures[]` and requires each to be good, and an empty list is false, because no signature is not a good signature.
+gpgme returns an error only for **operational** failure — a malformed packet, a missing engine. A signature that is simply bad is an operation that went well with a bad signature in its result, so that `verify` or `decrypt` returns says nothing whatever about validity. `verified()` is the verdict: each signature has to be good, and none at all is not a good one.
 
-The two forms are separate functions because the meaning of the second argument changes completely between them — `op_verify` is inline and writes the recovered message, `op_verify_detached` takes the text the signature is over. Hand a detached signature to the inline form and you get the trap in its purest shape: the operation succeeds, and on gpgme 2.1.2 the result carries no signatures at all.
+`verify` is for a signature with the message in it, and writes the message. `verify_detached` is for one by itself, and takes the text that it is over. A detached one that is given to `verify` is the trap in its purest shape: the operation succeeds, and with gpgme 2.1.2 there is no signature in the result.
 
-Encryption does **not** always trust:
+**A key that the trust model has not accepted is refused**, to encrypt to and as the maker of a signature, or one that somebody has put in the place of the right one could not be told from it. `trust::always` is to say that it does not matter. `encrypt` to nobody is an error, and so is a null among those that it is for, where gpgme would have stopped reading and left out the rest.
 
-```cpp
-void op_encrypt(const key::list& rcpts, data::ptr plain, data::ptr cipher,
-                trust t = trust::required);
-```
-
-`GPGME_ENCRYPT_ALWAYS_TRUST` bypasses the web of trust, which means encrypting to whatever key was handed over — a substituted key becomes indistinguishable from the right one. It is a parameter, and it defaults to off.
+`jgpg` is all of this as a filter: `encrypt`, `decrypt`, `sign` and `verify`, from a file or stdin to stdout. It takes a name only if that is one key's and no other's. If a signature is not good it writes none of the message, and its status is 1.
 
 ## What it is not
 
 - **Not a protocol.** There is no wire format, no serialisation, no versioning. `from_bytes` and `data()` are the boundary, and what you do with 32 bytes either side of it is yours.
 - **Not constant-time end to end.** What is: `Scalar` and `Point` comparison (`sodium_memcmp`), scalar and point arithmetic (libsodium's), and `~Scalar()` scrubs with `sodium_memzero`. What is not: anything built on top that branches on a secret, and the exponent in `operator^`, which loops `|k|` times. The library does not claim more than that, and timing it from a unit test would measure the host rather than the code.
-- **No high-level `sign`/`encrypt`/`decrypt`.** Seven such functions existed and every one was `return "";`. They are gone rather than finished: in this file that is the worse failure, because a caller asking "is this signature good" got an empty string. Use `ctx` directly.
-- **No key generation, export or import through the wrapper.** `ctx::gpgme()` is the escape hatch, and that is what `crypt_gpg_test` uses.
+- **No key generation, export or import through the wrapper.** `ctx::gpgme()` is the escape hatch, and that is what the tests use.
 - **A driver for part of it.** `jlib/apps/jcurve` makes keys and commitments, opens them, makes and checks Schnorr, bit and one-of-many proofs, and checks an encoding; `jcurve --help` lists the flags. The library still has no wire format, but jcurve has to print something, and what it prints is one `type:hex` to a line: `scalar:` for a secret, `public:`, `point:` or `commitment:` for a point, each 64 lower-case hex digits. The identity is refused as a `public:`. A secret, or a blinding factor, goes only to a new file of mode `0600`, and a committed value is read from a file like a secret. A Schnorr proof is three lines: `schnorr:1`, `R:point:HEX` and `s:scalar:HEX`. Without `--message` or `--message-in FILE` it is a proof of knowledge and not a signature; `--message-in` signs every byte of the file, up to 16 MiB. A bit proof starts `groth-bit:1` and a one-of-many proof `groth-one-of:1`, each followed by `name:type:hex` lines, and a list of commitments is one `commitment:HEX` to a line.
 - **Zero-knowledge is argued, not tested.** It is a property of a simulator, not of any run. What the tests do pin is that the nonce commitment differs between two proofs of one statement, which is the part whose failure would leak the secret outright.
 - **Not a signature, in the groth half.** The paper's own Fiat-Shamir instantiation of Fig. 2 is a *ring signature*, Fig. 3, whose challenge is `x = H(ck, M, R, a)` — commitment key, signed message, statement, initial message. `groth::challenge` follows that term for term except `M`, which is deliberately absent because a one-out-of-many proof is not usually used to sign. So a `ZeroProof` attests that the prover knew an opening and nothing more: it carries no assent, and it is replayable by anyone holding a copy. `schnorr` takes an optional message for exactly this reason; groth does not.
@@ -167,7 +161,6 @@ void op_encrypt(const key::list& rcpts, data::ptr plain, data::ptr cipher,
 
 ## Where this is load-bearing
 
-- **`jlib/apps/jcrypt.cc`** — the only caller of the gpg half in the tree, and it reads `can_sign` and `can_encrypt` through `key::gpgme()`.
 - **`jlib/math/polynomial.hh`** — `Polynomial<curve::Scalar, Scalar::Power>` in `groth.cc` is the only non-test user of that header's `Power` policy, and the reason it exists: in a curve's field, `std::pow` is not merely inaccurate but meaningless.
 
 The ristretto255 half is 1,428 lines of header and source against 696 lines of test. For code whose failures are silent, that ratio is the point.
