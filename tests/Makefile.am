@@ -119,6 +119,7 @@ TESTS = \
 	net_imap_replies_test \
 	net_smtp_test \
 	net_compose_test \
+	net_authentication_test \
 	net_http_test \
 	net_web_test \
 	net_cookies_test \
@@ -205,6 +206,7 @@ TESTS = \
 	app_jynx_run_test \
 	app_mail_test \
 	app_letter_test \
+	app_sender_test \
 	app_saving_test \
 	app_writing_test \
 	app_account_live_test \
@@ -387,6 +389,9 @@ net_smtp_test_LDADD             = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LI
 net_compose_test_SOURCES        = net_compose_test.cc
 net_compose_test_LDADD          = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 
+net_authentication_test_SOURCES = net_authentication_test.cc
+net_authentication_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
+
 net_protocol_test_SOURCES       = net_protocol_test.cc
 net_protocol_test_LDADD         = $(JNET_LA) $(JUTIL_LA)
 
@@ -530,17 +535,21 @@ app_mail_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 app_account_live_test_SOURCES = app_account_live_test.cc certificate.hh mailserver.hh $(top_srcdir)/jlib/apps/mail/account.cc
 app_account_live_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
-app_writing_test_SOURCES = app_writing_test.cc $(top_srcdir)/jlib/apps/mail/writing.cc $(top_srcdir)/jlib/apps/mail/letter.cc \
+app_writing_test_SOURCES = app_writing_test.cc $(top_srcdir)/jlib/apps/mail/writing.cc $(top_srcdir)/jlib/apps/mail/letter.cc $(top_srcdir)/jlib/apps/mail/sender.cc \
                            $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc $(top_srcdir)/jlib/apps/browser/pictures.cc
 app_writing_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_saving_test_SOURCES = app_saving_test.cc $(top_srcdir)/jlib/apps/mail/saving.cc $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc
 app_saving_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
-app_letter_test_SOURCES = app_letter_test.cc $(top_srcdir)/jlib/apps/mail/account.cc $(top_srcdir)/jlib/apps/mail/letter.cc \
+app_letter_test_SOURCES = app_letter_test.cc $(top_srcdir)/jlib/apps/mail/account.cc $(top_srcdir)/jlib/apps/mail/letter.cc $(top_srcdir)/jlib/apps/mail/sender.cc \
                           $(top_srcdir)/jlib/apps/mail/listing.cc $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc \
                           $(top_srcdir)/jlib/apps/browser/pictures.cc $(top_srcdir)/jlib/apps/browser/reader.cc
 app_letter_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+app_sender_test_SOURCES = app_sender_test.cc $(top_srcdir)/jlib/apps/mail/account.cc $(top_srcdir)/jlib/apps/mail/message.cc \
+                          $(top_srcdir)/jlib/apps/mail/parts.cc $(top_srcdir)/jlib/apps/mail/sender.cc
+app_sender_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jicama_test_SOURCES = app_jicama_test.cc certificate.hh httpserver.hh imapserver.hh keychain.hh pty.hh vt.hh
 app_jicama_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)

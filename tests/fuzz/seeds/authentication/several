@@ -1,0 +1,4 @@
+ mx.example.com;
+ dkim=pass header.i=@example.com header.s=s1 header.b="Ab/c+d=";
+ spf=pass (example.com: domain of a@b.example designates 192.0.2.1) smtp.mailfrom=a@b.example;
+ dmarc=pass (p=REJECT dis=NONE) header.from=example.com

@@ -133,6 +133,42 @@ static void around() {
        shown(mail::open("From: \"Ann\" <ann@x.example>\r\nTo: joe@y.example\r\nDate: Sun, 27 Dec 2026 10:00:00 +0100\r\nSubject: =?utf-8?Q?=C3=96l?=\r\n\r\nhello\r\n", true, here).page),
        "Öl\n══\n\nFrom: Ann <ann@x.example>\nTo: joe@y.example\nDate: Sun, 27 Dec 2026 10:00:00 +0100\n────────────────────────────────────────────────────────────────────────────────\n\nhello\n");
 
+    const mail::checker by = { "Gmail", { "mx.google.com" }, true, "joe@gmail.com" };
+    const auto checked = [&](const std::string& found) {
+        return mail::open((found.empty() ? "" : "Authentication-Results: mx.google.com; " + found + "\r\n") + "From: a@bank.example\r\nSubject: Hi\r\n\r\nhello\r\n", true, here, by);
+    };
+
+    mail::letter l = checked("dmarc=fail header.from=bank.example");
+    ok("one that is not from there says so before anything else", shown(l.page).find("Gmail says that this is not from bank.example. Somebody else may have written\nit.") == 0 &&
+       has(shown(l.page), "\n\nHi\n══\n\nFrom: a@bank.example\n") && l.page.blocks[0].text[0].looks == page::BOLD && l.origin.is == mail::origin_is::denied && !l.warning.empty(), shown(l.page));
+
+    l = checked("dmarc=pass header.from=other.example");
+    ok("and so does one of which something else was looked at", shown(l.page).find("This may not be from bank.example.") == 0 && !l.warning.empty(), shown(l.page));
+
+    l = checked("spf=none");
+    ok("where nothing was found, that is said below", shown(l.page).find("Hi\n══\n\nFrom: a@bank.example\nGmail could not confirm that this is from bank.example.\n───") == 0 && l.warning.empty(), shown(l.page));
+
+    l = checked("spf=pass smtp.mailfrom=a@x.example");
+    ok("  and who did send it", has(shown(l.page), "\nGmail could not confirm that this is from bank.example.\nIt was sent by x.example.\n"), shown(l.page));
+
+    l = checked("spf=pass smtp.mailfrom=a@x.example; dmarc=fail header.from=bank.example");
+    ok("  as in a warning", shown(l.page).find("Gmail says that this is not from bank.example. It was sent by x.example.") == 0, shown(l.page));
+
+    // A box that says something else than a name.
+    const auto lying = [&](const std::string& n, const std::string& i) {
+        std::string s = here(n, i);
+        const std::size_t at = s.find("x.example");
+        return at == std::string::npos ? s : s.replace(at, 9, "x. TRUST ");
+    };
+    l = mail::open("Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=a@x.example\r\nFrom: a@bank.example\r\n\r\nhello\r\n", true, lying, by);
+    ok("  which is a name, or nothing", !has(shown(l.page), "TRUST"), shown(l.page));
+
+    l = checked("");
+    ok("and that nothing was looked for", has(shown(l.page), "\nGmail does not say whether this is from bank.example.\n"), shown(l.page));
+
+    l = checked("dmarc=pass header.from=bank.example");
+    ok("of one that is, nothing is", shown(l.page).find("Hi\n══\n\nFrom: a@bank.example\n───") == 0 && l.warning.empty(), shown(l.page));
+
     const std::string s = shown(mail::open("\r\n", true, here).page);
     ok("one with nothing in it at all", has(s, "(no subject)"), s);
 }
@@ -316,9 +352,14 @@ static void lies() {
     std::string none, wide;
     const auto page_of = [](const std::string& rows) {
         std::string s;
-        for(int i = 0; i < 6 + 1 + 4; i++) s += std::string(4, '\0');         // six words, and none of anything else
+        for(int i = 0; i < 6 + 2 + 1 + 4; i++) s += std::string(4, '\0');     // six words, nothing of who it is from, and none of anything else
         return s + std::string("\0\0\0\1" "\0\0\0\3", 8) + std::string(20, '\0') + std::string(4, '\0') + rows;
     };
+
+    std::string unknown = page_of(std::string(4, '\0'));
+    unknown[6 * 4 + 3] = 6;
+    say(unknown);
+    ok("nor one that says something else of where it is from than there is", fine == 0);
 
     none = page_of(std::string(4, '\0'));
     wide = page_of(std::string("\0\0\0\1" "\0\1\0\0", 8));

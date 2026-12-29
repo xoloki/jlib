@@ -41,13 +41,6 @@ std::string guessed(std::string_view s) {
     return util::utf8_valid(s) ? std::string(s) : encoding::to_utf8(s, "windows-1252");
 }
 
-std::vector<net::mailbox> people(const std::string& field) {
-    if(field.size() > LONGEST_FIELD) return {};
-
-    try { return net::mailbox::parse_header(field, net::lenient()); }
-    catch(std::exception&) { return {}; }
-}
-
 /**
  * What can be read of a Content-Type, or of a Content-Disposition: without what
  * comes after the first ";" if it is that which is wrong.  A program is still a
@@ -64,15 +57,22 @@ util::content_type as_far_as(const std::string& field, util::content_type (*pars
 
 }
 
+std::vector<net::mailbox> mailboxes(const std::string& field) {
+    if(field.size() > LONGEST_FIELD) return {};
+
+    try { return net::mailbox::parse_header(field, net::lenient()); }
+    catch(std::exception&) { return {}; }
+}
+
 /** The first of them, or all that there is if that is nobody. */
 person who(const util::Headers& h) {
-    const std::vector<net::mailbox> all = people(h["From"]);
+    const std::vector<net::mailbox> all = mailboxes(h["From"]);
 
     return all.empty() ? person{ h.text("From"), "" } : person{ all[0].addr().str(), all[0].name() };
 }
 
 std::string everybody(const util::Headers& h, const char* name) {
-    const std::vector<net::mailbox> all = people(h[name]);
+    const std::vector<net::mailbox> all = mailboxes(h[name]);
     std::string s;
 
     for(const net::mailbox& m : all) s += (s.empty() ? "" : ", ") + m.addr().str() + (m.name().empty() ? "" : " (" + m.name() + ")");

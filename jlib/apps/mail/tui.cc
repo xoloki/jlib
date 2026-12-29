@@ -333,7 +333,7 @@ struct gone {
 
 class mailer {
 public:
-    mailer(const start& from, bool colour, bool mouse) : m_from(from), m_screen(colour, mouse) {}
+    mailer(const start& from, bool colour, bool mouse) : m_from(from), m_checker(checker_of(from.name)), m_screen(colour, mouse) {}
 
     int run();
 
@@ -401,6 +401,7 @@ private:
     std::string about_picture(int which);
 
     const start m_from;
+    const checker m_checker;                ///< of where a mail is from
     panes m_screen;
     browser::screen::view m_view;
 
@@ -880,7 +881,7 @@ void mailer::open() {
     const std::string folder = m_folder;
     const bool html = m_html;
 
-    begin("Fetching it", [=, this](errand& e) {
+    begin("Fetching it", [=, this, by = m_checker](errand& e) {
         std::string raw;
 
         e.at(folder, false, [&](account& a) {
@@ -890,7 +891,7 @@ void mailer::open() {
         });
 
         const auto kept = std::make_shared<const std::string>(std::move(raw));
-        const auto l = std::make_shared<letter>(mail::open(*kept, html, e.box()));
+        const auto l = std::make_shared<letter>(mail::open(*kept, html, e.box(), by));
 
         e.then = [=, this] { shown(*l, kept, uid, html); };
     });
@@ -898,8 +899,8 @@ void mailer::open() {
 
 /** The same one again, as text or as a page. */
 void mailer::show(const std::shared_ptr<const std::string>& raw, unsigned long uid, bool html) {
-    begin(html ? "Making a page of it" : "Making text of it", [=, this](errand& e) {
-        const auto l = std::make_shared<letter>(mail::open(*raw, html, e.box()));
+    begin(html ? "Making a page of it" : "Making text of it", [=, this, by = m_checker](errand& e) {
+        const auto l = std::make_shared<letter>(mail::open(*raw, html, e.box(), by));
 
         e.then = [=, this] { shown(*l, raw, uid, html); };
     });
@@ -1604,7 +1605,8 @@ void mailer::draw() {
         const int picture = m_page->picture();
 
         m_view.says = m_page->link_number() >= 0 && m_page->link().empty() ? "s saves it in ~/Downloads" : !m_page->link().empty() ? m_page->link() + (picture >= 0 && m_letter->pictures.at(std::size_t(picture)) >= 0 ? "   " + about_picture(picture) : "")
-            : picture >= 0 ? about_picture(picture) : whose(m_letter->about.from);
+            : picture >= 0 ? about_picture(picture) : whose(m_letter->about.from) + (m_letter->warning.empty() ? "" : "   " + m_letter->warning);
+        m_view.warns = !m_letter->warning.empty() && m_page->link_number() < 0 && picture < 0;
     }
     else if(m_at == place::review) {
         const std::size_t n = m_draft->read.problems.empty() ? m_draft->read.recipients().size() : 0;

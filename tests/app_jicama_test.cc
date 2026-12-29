@@ -702,6 +702,29 @@ static void writing(imapserver::server& s, const std::string& cert, const std::s
     ok("and none of it went in the clear", !clear);
 }
 
+static void from_whom(imapserver::server& s) {
+    std::cout << "whom it is from:\n";
+
+    const std::string found = "Authentication-Results: mx.x.example; ";
+    s.put("INBOX", { 957, true, "28-Dec-2026 11:27:00 +0000", found + "dmarc=fail header.from=bank.example\r\n" + mail("The Bank <info@bank.example>", "Forged", "\r\nsend money\r\n") });
+    s.put("INBOX", { 956, true, "28-Dec-2026 11:26:00 +0000", found + "dmarc=pass header.from=bank.example\r\n" + mail("The Bank <info@bank.example>", "Genuine", "\r\nhello\r\n") });
+
+    jicama j({ "--ask", s.url() + "?checks=mx.x.example" });
+    j.shows("password for");
+    j.keys(s.password + "\r");
+    j.keys("/from bank\r");
+    j.row(0, "Forged");
+    j.keys("g\r");
+    ok("one that is not from there says so, above all that it says itself", j.until([](const tests::vt& v) { return has(v.row(2), "says that this is not from bank.example"); }), j.dump());
+    ok("and where that cannot be scrolled away", j.says("info@bank.example   localhost says that it is not from there"), j.dump());
+    j.keys("t");
+    ok("as text too", j.until([](const tests::vt& v) { return has(v.row(2), "says that this is not from bank.example"); }), j.dump());
+    j.keys("J");
+    ok("one that is says nothing", j.opened("Genuine") && j.says("info@bank.example") && !j.screen().shows("localhost says"), j.dump());
+    j.keys("q");
+    j.ended();
+}
+
 static void saving(imapserver::server& s) {
     std::cout << "saving what came with one:\n";
 
@@ -931,6 +954,7 @@ static int all() {
         changes(s, keychain);
         servers(s, keychain);
         writing(s, cert, key);
+        from_whom(s);
         saving(s);
 
         if(keychain) {

@@ -23,6 +23,7 @@
 #include <jlib/apps/mail/message.hh>
 
 #include <jlib/net/Email.hh>
+#include <jlib/net/address.hh>
 #include <jlib/util/Headers.hh>
 #include <jlib/util/content_type.hh>
 #include <jlib/util/page.hh>
@@ -120,6 +121,9 @@ public:
 private:
     std::string_view m_s;
 };
+
+/** Those in a From, a To or a Cc, or none if it cannot be read. */
+std::vector<net::mailbox> mailboxes(const std::string& field);
 
 person who(const util::Headers& h);
 

@@ -111,6 +111,28 @@ What you have put aside is nowhere but in jicama. `q` says so once, and leaves w
 
 For an account that is a URL, jicama cannot know where to send, so the URL has to say: `imaps://NAME@SERVER/?send=SERVER&from=ADDRESS`. That is over TLS, on port 465, or with `send=SERVER:587` with STARTTLS. The password is the one for reading.
 
+## Whom it is from
+
+Anybody can write any address in a mail. The server that a mail comes to looks into that, by SPF, DKIM and DMARC, and writes what it found in a header. jicama reads it:
+
+| what the server found | what you see |
+| --- | --- |
+| it is from there | nothing |
+| it is not | a warning above the mail, and another on the bottom line |
+| the domain that was looked at is not the one that the mail shows | the same |
+| it could not tell | a line below who it is from, with the domain that did send it, if the server found one |
+| it says nothing, and at Gmail it always does | a line that says so |
+
+**A warning is not always a forgery.** A mailing list that adds something to a mail, or somebody who forwards it, can break what the sender's server had signed.
+
+**A line that it could not tell is not one either.** Many who write to you have somebody else send it, and say nothing of that to the server. Whether that is so is for you to judge, by who did send it: `Gmail could not confirm that this is from shop.example. It was sent by mailer.example.`
+
+**That there is none says little.** What was looked at is the domain, and no more: `your-bank.example` may be anybody's. Read the address.
+
+**jicama does not look into it again itself.** For that it would have to ask the sender's domain for its keys, which tells whoever has that domain that you have opened the mail.
+
+Only the word of your own server counts, since a sender can put such a header in as well: that of Gmail, for an account there, and of iCloud, where nobody has tried it yet. For an account that is a URL, say what the server calls itself in that header, which `v` shows: `imaps://NAME@SERVER/?checks=mx.example.com`. Without that, jicama says nothing about it.
+
 ## Marking, and putting away
 
 A mail that you open is marked as read on the server, so every other program that reads the same mail knows. Whoever sent it does not.
