@@ -50,6 +50,16 @@ Description: the graphical and audio half of jlib
  jhttpd, say -- does not acquire an X11 stack in order to install a
  library it uses for sockets and strings.
 
+Package: jlib-gpg
+Architecture: any
+Depends: gpg, gpg-agent, ${shlibs:Depends}, ${misc:Depends}
+Description: OpenPGP, with the gpg that is installed
+ jgpg, a filter that encrypts, decrypts, signs and verifies, and libjgpg,
+ which it is made of.
+ .
+ Separate from jlib so that a web server does not acquire GnuPG in order to
+ run jhttpd.
+
 Package: jlib-doc
 Architecture: all
 Depends: ${misc:Depends}

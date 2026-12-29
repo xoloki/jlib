@@ -28,6 +28,12 @@ for p in libgl1 libx11-6 libglfw3 libportaudio2; do
 done
 ok "and bring nothing graphical"
 
+for p in gpg libgpgme11t64 libgpgme11; do
+    if dpkg -s "$p" > /dev/null 2>&1; then fail "jlib brought $p with it"; fi
+done
+[ ! -e /usr/bin/jgpg ] || fail "jgpg is in jlib"
+ok "nor GnuPG"
+
 n=0
 for f in $(dpkg -L jlib jhttpd | grep '^/usr/bin/.'); do
     if ldd "$f" | grep 'not found'; then fail "$f wants a library that is not installed"; fi
@@ -154,3 +160,14 @@ while kill -0 "$pid" 2> /dev/null; do
     sleep 0.1
 done
 ok "and ends when it is told to"
+
+# -- What has a package of its own
+
+apt-get install -y --no-install-recommends /debs/jlib-gpg_*.deb > /tmp/apt 2>&1 || { tail -20 /tmp/apt; fail "jlib-gpg does not install"; }
+GNUPGHOME=$(mktemp -d)
+export GNUPGHOME
+gpg --batch --quiet --passphrase '' --quick-generate-key "One <one@example.test>" 2> /tmp/gpg || { cat /tmp/gpg; fail "gpg makes no key"; }
+echo "a secret" | jgpg encrypt -r one@example.test -u one@example.test > /tmp/cipher || fail "jgpg does not encrypt"
+if grep -q secret /tmp/cipher; then fail "jgpg does not hide it"; fi
+[ "$(jgpg decrypt /tmp/cipher)" = "a secret" ] || fail "jgpg does not decrypt"
+ok "jlib-gpg installs, and jgpg encrypts and decrypts"

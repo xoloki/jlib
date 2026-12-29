@@ -74,6 +74,11 @@ override_dh_shlibdeps:
 	    exit 1; \
 	fi
 	@echo "jlib: Depends names no GL, X or audio runtime"
+	@if grep -E '(libgpgme|jlib-gpg)' debian/jlib.substvars; then \
+	    echo "jlib would depend on GPG, which is for jlib-gpg to do"; \
+	    exit 1; \
+	fi
+	@echo "jlib: nor GPG"
 
 override_dh_builddeb:
 	@set -e; \
@@ -133,4 +138,5 @@ override_dh_install:
 	# Debian policy: no .la files for shared libraries.  find, not a glob:
 	# the libraries install to a multiarch directory, usr/lib/<triplet>/.
 	find debian/jlib/usr/lib -name '*.la' -delete
-	debian/split-by-linkage.sh debian/jlib debian/jlib-gl
+	debian/split-by-linkage.sh debian/jlib debian/jlib-gl graphical
+	debian/split-by-linkage.sh debian/jlib debian/jlib-gpg gpg

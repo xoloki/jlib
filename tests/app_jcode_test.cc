@@ -4679,7 +4679,12 @@ static void listing_files() {
     }
     catch(std::exception&) {}
 
-    if(made != 0) std::cout << "  SKIP what git ignores: there is no git here\n";
+    if(made != 0) {
+        std::cout << "  SKIP what git ignores: there is no git here\n";
+
+        // As below, for what comes after.
+        std::remove((root + "/gone.c").c_str());
+    }
     else {
         std::ofstream((root + "/.gitignore").c_str()) << "made/\n";
         std::ofstream((base + "/run.sh").c_str()) << "#!/bin/sh\ntouch " << base << "/ran\n";

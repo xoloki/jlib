@@ -64,16 +64,15 @@ done
 # wants newer.  pkgconf is the formula; "pkg-config" is an alias for it.
 toolchain="autoconf automake libtool pkgconf autoconf-archive m4"
 
-# configure stops dead without these.  libgpg-error is explicit even though
-# gpgme depends on it, because crypt/crypt.hh calls gpg_strerror inline and
-# every consumer links it directly.
-required="json-c gpgme libgpg-error openssl@3"
+# configure stops dead without these.
+required="json-c openssl@3"
 
+#   gpgme        OpenPGP, and jgpg
 #   libsodium    the elliptic curve code, and password hashing
 #   portaudio    audio output; jlib/media builds without it but is mute
 #   glfw         the current windowing backend, and the 4-D apps
 #   imagemagick  the jneural image classifiers
-optional="libsodium portaudio glfw imagemagick"
+optional="gpgme libsodium portaudio glfw imagemagick"
 
 case "$mode" in
     minimal) packages="$toolchain $required" ;;

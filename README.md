@@ -85,8 +85,6 @@ Required:
 | package | version |
 | --- | --- |
 | json-c | >= 0.9 |
-| gpgme | >= 1.0 |
-| gpg-error | |
 | openssl | >= 1.1 |
 
 Optional, each gating its own module:
@@ -94,6 +92,7 @@ Optional, each gating its own module:
 | package | what it gates |
 | --- | --- |
 | libsodium (with ristretto headers) | `crypt/curve`, `schnorr`, `groth` |
+| gpgme >= 1.7 | `crypt/gpg`, and `jgpg` |
 | portaudio | `media` |
 | glfw | the GLFW window and its 4-D apps |
 | ncurses | `jalpaca` |

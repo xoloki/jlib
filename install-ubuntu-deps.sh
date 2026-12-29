@@ -59,13 +59,13 @@ done
 toolchain="build-essential g++ make autoconf automake libtool pkg-config autoconf-archive"
 
 # configure stops dead without these -- they are PKG_CHECK_MODULES calls with
-# no action-if-not-found.  libgpgme-dev brings libgpg-error-dev, which the
-# build needs directly because crypt/crypt.hh calls gpg_strerror inline.
-required="libjson-c-dev libgpgme-dev libssl-dev"
+# no action-if-not-found.
+required="libjson-c-dev libssl-dev"
 
 # Everything here degrades: configure reports "no" and the module or app that
 # wanted it is skipped.
 #
+#   libgpgme-dev       OpenPGP, and jgpg
 #   libsodium-dev      the elliptic curve code, and password hashing
 #   libncurses-dev     jalpaca's terminal front end
 #   portaudio19-dev    audio output; jlib/media builds without it but is mute
@@ -75,7 +75,7 @@ required="libjson-c-dev libgpgme-dev libssl-dev"
 #   libgl-dev
 #   libglu1-mesa-dev   OpenGL for the glx and glfw plots
 #   libmagick++-dev    the jneural image classifiers
-optional="libsodium-dev libncurses-dev portaudio19-dev libglfw3-dev \
+optional="libgpgme-dev libsodium-dev libncurses-dev portaudio19-dev libglfw3-dev \
 libx11-dev libxext-dev libgl-dev libglu1-mesa-dev libmagick++-dev"
 
 case "$mode" in

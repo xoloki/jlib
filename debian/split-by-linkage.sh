@@ -1,9 +1,10 @@
 #!/bin/sh
 #
-# Move everything that links GL, X or audio out of one staging tree and into
-# another, and then prove that nothing of the kind is left behind.
+# Move everything that links GL, X or audio, or GPGME, out of one staging tree
+# and into another, and then prove that nothing of the kind is left behind.
 #
-#     split-by-linkage.sh debian/jlib debian/jlib-gl
+#     split-by-linkage.sh debian/jlib debian/jlib-gl graphical
+#     split-by-linkage.sh debian/jlib debian/jlib-gpg gpg
 #
 # **Derived rather than enumerated.**  configure builds against whatever the
 # machine has, so the same source produces a headless jlib on a bare server
@@ -19,10 +20,15 @@ set -eu
 
 from=$1
 to=$2
+what=$3
 
 # libGL\. and not libGL, so libGLU and libGLEW are matched by their own names
 # rather than by accident -- and so a future libGLESv2 is not matched silently.
-graphical='NEEDED.*(libGL\.|libGLU|libGLEW|libglfw|libX11|libportaudio)'
+case "$what" in
+    graphical) links='NEEDED.*(libGL\.|libGLU|libGLEW|libglfw|libX11|libportaudio)' ;;
+    gpg)       links='NEEDED.*libgpgme' ;;
+    *)         echo "split-by-linkage: what is $what?" >&2; exit 2 ;;
+esac
 
 # \( -type f -o -type l \) and not -type f -o -type l: without the grouping,
 # -o binds looser than the path arguments and the -type l branch would be
@@ -58,14 +64,14 @@ while : ; do
     round=$((round + 1))
     before=$moved
 
-    # What counts as graphical this round: the real runtimes, plus anything
+    # What counts this round: the real runtimes, plus anything
     # already moved out.
     also=$(moved_sonames)
 
     if [ -n "$also" ]; then
-        pattern="$graphical|NEEDED.*($also)"
+        pattern="$links|NEEDED.*($also)"
     else
-        pattern="$graphical"
+        pattern="$links"
     fi
 
     # --- regular files, by what they link ---
@@ -115,17 +121,17 @@ echo "split-by-linkage: $moved file(s) moved from $from to $to"
 # and the symptom is an install failure on somebody else's machine.
 #
 # `|| true` on the substitution because the loop's last grep returns non-zero
-# whenever the last file examined is not graphical -- which is the ordinary
+# whenever the last file examined is not one of them -- which is the ordinary
 # case, and which under `set -e` aborted this check on success.
 left=$(find_files | while read -r f; do
-    if objdump -p "$f" 2>/dev/null | grep -qE "$graphical"; then echo "$f"; fi
+    if objdump -p "$f" 2>/dev/null | grep -qE "$links"; then echo "$f"; fi
 done || true)
 
 if [ -n "$left" ]; then
-    echo "split-by-linkage: $from still contains files linking GL, X or audio:"
+    echo "split-by-linkage: $from still contains files that are $what:"
     echo "$left"
 
     exit 1
 fi
 
-echo "split-by-linkage: nothing in $from links GL, X or audio"
+echo "split-by-linkage: nothing in $from is $what"

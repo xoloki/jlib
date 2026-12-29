@@ -1,7 +1,7 @@
-# Public jlib headers include <gpgme.h>, <sodium.h>, <openssl/*.h> and
+# Public jlib headers include <sodium.h>, <openssl/*.h> and
 # <json.h> directly, so anything compiling against them needs those -I flags.
 AM_CPPFLAGS = -I$(top_srcdir) \
-	$(GPGME_CFLAGS) $(GPGERROR_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
+	$(GPGME_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
 EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh httpserver.hh keychain.hh packed.hh pty.hh vt.hh \
              scripted.hh html5lib wpt css-parsing-tests css-browser image
@@ -9,7 +9,18 @@ EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh httpserver.h
 JSYS_LA   = $(top_builddir)/jlib/sys/libjsys.la
 JUTIL_LA  = $(top_builddir)/jlib/util/libjutil.la
 JAI_LA    = $(top_builddir)/jlib/ai/libjai.la
+# Nothing where it is not built, so that whoever links one of these without a
+# need of it is not what keeps a build without it from working.
+if HAVE_SODIUM
 JCRYPT_LA = $(top_builddir)/jlib/crypt/libjcrypt.la
+else
+JCRYPT_LA =
+endif
+if HAVE_GPGME
+JGPG_LA = $(top_builddir)/jlib/crypt/libjgpg.la
+else
+JGPG_LA =
+endif
 JNET_LA   = $(top_builddir)/jlib/net/libjnet.la
 JMEDIA_LA = $(top_builddir)/jlib/media/libjmedia.la
 JX_LA     = $(top_builddir)/jlib/x/libjx.la
@@ -34,9 +45,12 @@ MEDIA_TESTS = media_datastream_test \
               media_live_test
 endif
 
-# The ristretto255 tests, gated because libsodium is optional.  crypt_gpg_test
-# is in TESTS unconditionally instead: gpgme is a hard dependency, and that
-# test exits 77 by itself when there is no engine to drive.
+# Exits 77 by itself when there is a gpgme and no gpg for it to use.
+if HAVE_GPGME
+GPG_TESTS = crypt_gpg_test app_jgpg_test
+endif
+
+# The ristretto255 tests, gated because libsodium is optional.
 if HAVE_SODIUM
 CURVE_TESTS = crypt_curve_test crypt_schnorr_test crypt_groth_test app_jcurve_test
 endif
@@ -197,8 +211,7 @@ TESTS = \
 	app_jmail_test \
 	app_reader_test \
 	app_jserve_test \
-	crypt_gpg_test \
- \
+	$(GPG_TESTS) \
 	$(X_TESTS) \
 	$(METAL_TESTS) \
 	$(MEDIA_TESTS) \
@@ -216,7 +229,7 @@ check_PROGRAMS = $(TESTS)
 # a real sys::server speaking the real wire format, which is the whole of why
 # a client test against it is worth anything.
 app_juanaco_test_SOURCES = app_juanaco_test.cc pty.hh vt.hh scripted.hh
-app_juanaco_test_LDADD   = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) \
+app_juanaco_test_LDADD   = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) \
                            $(JSYS_LA)
 
 # The screen model the pty tests read through, tested on its own (#485). No
@@ -292,7 +305,7 @@ net_imap_live_test_SOURCES      = net_imap_live_test.cc
 net_imap_live_test_LDADD        = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_imap_async_test_SOURCES = net_imap_async_test.cc feed.hh
-net_imap_async_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
+net_imap_async_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 
 net_imap_test_SOURCES           = net_imap_test.cc
 net_imap_test_LDADD             = $(JNET_LA) $(JUTIL_LA)
@@ -307,7 +320,7 @@ net_oauth_test_SOURCES          = net_oauth_test.cc
 net_oauth_test_LDADD            = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_async_server_test_SOURCES = net_http_async_server_test.cc certificate.hh
-net_http_async_server_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_async_server_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 sys_relay_test_SOURCES = sys_relay_test.cc
 sys_relay_test_LDADD   = $(JSYS_LA)
@@ -319,39 +332,39 @@ net_packed_cache_test_SOURCES = net_packed_cache_test.cc
 net_packed_cache_test_LDADD   = $(PTHREAD_LIBS)
 
 net_http_files_test_SOURCES = net_http_files_test.cc
-net_http_files_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_files_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_redirect_test_SOURCES = net_http_redirect_test.cc
-net_http_redirect_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_redirect_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_routing_test_SOURCES = net_http_routing_test.cc
-net_http_routing_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_routing_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_auth_test_SOURCES = net_http_auth_test.cc
-net_http_auth_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_auth_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_ratelimit_test_SOURCES = net_http_ratelimit_test.cc
-net_http_ratelimit_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_ratelimit_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_hostile_test_SOURCES = net_http_hostile_test.cc
-net_http_hostile_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_hostile_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_fuzz_test_SOURCES = net_http_fuzz_test.cc
-net_http_fuzz_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_fuzz_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jhttpd_run_test_SOURCES = app_jhttpd_run_test.cc certificate.hh
 app_jhttpd_run_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jhttpd_test_SOURCES  = app_jhttpd_test.cc
 app_jhttpd_test_CPPFLAGS = $(AM_CPPFLAGS) $(PWHASH_CPPFLAGS)
-app_jhttpd_test_LDADD    = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) \
+app_jhttpd_test_LDADD    = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) \
                            $(OPENSSL_LIBS) $(SODIUM_LIBS)
 
 net_http_connection_test_SOURCES = net_http_connection_test.cc certificate.hh
-net_http_connection_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_connection_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_keepalive_test_SOURCES = net_http_keepalive_test.cc certificate.hh
-net_http_keepalive_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_http_keepalive_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_http_server_test_SOURCES    = net_http_server_test.cc
 net_http_server_test_LDADD      = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
@@ -459,7 +472,7 @@ util_codec_test_LDADD           = $(JUTIL_LA)
 
 
 util_headers_test_SOURCES = util_headers_test.cc
-util_headers_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+util_headers_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 util_jinja_test_SOURCES = util_jinja_test.cc jinja_templates.hh
 util_jinja_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 
@@ -487,10 +500,10 @@ util_page_test_SOURCES = util_page_test.cc
 util_page_test_LDADD   = $(JUTIL_LA)
 
 net_cookies_test_SOURCES = net_cookies_test.cc
-net_cookies_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_cookies_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 net_web_test_SOURCES = net_web_test.cc httpserver.hh
-net_web_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+net_web_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 sys_cutoff_test_SOURCES = sys_cutoff_test.cc
 sys_cutoff_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)
@@ -508,18 +521,18 @@ app_reader_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
 
 # jynx on a terminal of its own.  JYNX overrides the path, as JUANACO does.
 app_browse_test_SOURCES = app_browse_test.cc certificate.hh confined.hh httpserver.hh keychain.hh pty.hh vt.hh
-app_browse_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+app_browse_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_mail_test_SOURCES = app_mail_test.cc $(top_srcdir)/jlib/apps/mail/account.cc \
                         $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc
-app_mail_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+app_mail_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_account_live_test_SOURCES = app_account_live_test.cc certificate.hh mailserver.hh $(top_srcdir)/jlib/apps/mail/account.cc
 app_account_live_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_writing_test_SOURCES = app_writing_test.cc $(top_srcdir)/jlib/apps/mail/writing.cc $(top_srcdir)/jlib/apps/mail/letter.cc \
                            $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc $(top_srcdir)/jlib/apps/browser/pictures.cc
-app_writing_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+app_writing_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_saving_test_SOURCES = app_saving_test.cc $(top_srcdir)/jlib/apps/mail/saving.cc $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc
 app_saving_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
@@ -527,16 +540,16 @@ app_saving_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 app_letter_test_SOURCES = app_letter_test.cc $(top_srcdir)/jlib/apps/mail/account.cc $(top_srcdir)/jlib/apps/mail/letter.cc \
                           $(top_srcdir)/jlib/apps/mail/listing.cc $(top_srcdir)/jlib/apps/mail/message.cc $(top_srcdir)/jlib/apps/mail/parts.cc \
                           $(top_srcdir)/jlib/apps/browser/pictures.cc $(top_srcdir)/jlib/apps/browser/reader.cc
-app_letter_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+app_letter_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jicama_test_SOURCES = app_jicama_test.cc certificate.hh httpserver.hh imapserver.hh keychain.hh pty.hh vt.hh
-app_jicama_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+app_jicama_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jmail_test_SOURCES = app_jmail_test.cc certificate.hh confined.hh mailserver.hh
 app_jmail_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jynx_run_test_SOURCES = app_jynx_run_test.cc httpserver.hh pty.hh
-app_jynx_run_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+app_jynx_run_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 util_image_test_SOURCES = util_image_test.cc
 util_image_test_LDADD   = $(JUTIL_LA) $(OPENSSL_LIBS)
@@ -582,8 +595,11 @@ crypt_groth_test_LDADD   = $(JUTIL_LA) $(JCRYPT_LA) $(SODIUM_LIBS)
 app_jcurve_test_SOURCES  = app_jcurve_test.cc
 app_jcurve_test_LDADD    = $(JSYS_LA)
 
-crypt_gpg_test_SOURCES = crypt_gpg_test.cc
-crypt_gpg_test_LDADD   = $(JUTIL_LA) $(JSYS_LA) $(JCRYPT_LA) $(GPGME_LIBS) $(GPGERROR_LIBS)
+crypt_gpg_test_SOURCES = crypt_gpg_test.cc gpghome.hh
+crypt_gpg_test_LDADD   = $(JGPG_LA) $(GPGME_LIBS)
+
+app_jgpg_test_SOURCES = app_jgpg_test.cc gpghome.hh
+app_jgpg_test_LDADD   = $(JGPG_LA) $(JSYS_LA) $(GPGME_LIBS)
 
 metal_gemm_test_SOURCES = metal_gemm_test.cc
 metal_gemm_test_LDADD   = $(top_builddir)/jlib/metal/libjmetal.la $(METAL_LIBS)
@@ -631,7 +647,7 @@ app_fetch_test_SOURCES  = app_fetch_test.cc certificate.hh httpserver.hh $(top_s
                           $(top_srcdir)/jlib/apps/harness/jcode.cc $(top_srcdir)/jlib/apps/harness/listing.cc \
                           $(top_srcdir)/jlib/apps/harness/rules.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
 app_fetch_test_CPPFLAGS = $(AM_CPPFLAGS)
-app_fetch_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+app_fetch_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 # A program that is lent a token, from inside of a sandbox (#580).
 app_lend_test_SOURCES  = app_lend_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
@@ -685,14 +701,14 @@ app_settings_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # jcode end to end: the program, against a scripted endpoint, with no model.
 app_jcode_run_test_SOURCES = app_jcode_run_test.cc scripted.hh
-app_jcode_run_test_LDADD   = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) \
+app_jcode_run_test_LDADD   = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) \
                              $(JSYS_LA)
 
 # jserve's endpoint with a fake engine: the real server, the real client, the
 # real wire format, and a scripted model (#236).
 app_jserve_test_SOURCES  = app_jserve_test.cc
 app_jserve_test_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
-app_jserve_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
+app_jserve_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
 
 ai_chat_test_SOURCES  = ai_chat_test.cc
 ai_chat_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
