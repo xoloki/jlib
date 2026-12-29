@@ -143,7 +143,7 @@ struct script {
      * running, so a handler sleeping without end would hold the test's own
      * join at the end of main and turn a client assertion into a hung suite.
      */
-    bool hang = false;
+    std::atomic<bool> hang{false};
 
     std::atomic<int> requests{0};
     std::string last_body;
@@ -243,6 +243,24 @@ struct script {
 
     /** Set before stop(), so a hanging handler lets go. */
     std::atomic<bool> closing{false};
+
+    /** All that it can be told, as it is when nothing has been: for a section of
+     *  a test that is not to depend on the one before it. */
+    void as_new() {
+        content.clear();
+        first_delay = chunk_delay = kept_for = 0;
+        prefill.clear();
+        models = std::vector<ai::openai::listing>(1, ai::openai::listing{ "m", 4096 });
+        counted = 0;
+        hang = false;
+        models_need.clear();
+        calls.clear();
+        calls_as_text = calls_each_prompt = false;
+        asks = nullptr;
+        stop.clear();
+        kept.clear();
+        last_read.clear();
+    }
 };
 
 /** Sleep, in slices, so `closing` can cut it short.  See script::hang. */
@@ -684,7 +702,7 @@ inline void serve(sys::socketstream& s, script& sc) {
         }
 
         if(sc.hang) {
-            for(int i = 0; i < 300 && !sc.closing.load(); i++)
+            for(int i = 0; i < 300 && !sc.closing.load() && sc.hang.load(); i++)
                 ::usleep(100 * 1000);
 
             return;
