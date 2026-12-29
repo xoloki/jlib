@@ -728,7 +728,13 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     // **Without a build command there is nothing to iterate against**, so one
     // attempt is the whole of it: the builder reports success and the loop
     // stops having written once.
-    const jcode::builder run = jcode::build_with(tools, j.build);
+    //
+    // Its output is shown when it has ended, below, and not as it comes.
+    jcode::guard quiet = may;
+
+    quiet.show = nullptr;
+
+    const jcode::builder run = jcode::build_with({ jcode::build_tool(j.root, j.build, quiet) }, j.build);
 
     const jcode::builder check = [&]() -> jcode::built {
         const jcode::built b = run();

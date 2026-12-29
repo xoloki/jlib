@@ -576,6 +576,8 @@ void has_seen(const guard& may, const std::string& root, const std::string& name
  *   it has not been told about wants first. A big one is an outline of it.
  * - **`build`** runs the command named in `build`, in a sandbox where there is
  *   one (#520), and **is not registered at all when that is empty**. A jcode given no `--build` cannot run anything.
+ *   Nor is it where there is `run`, which does that and more, and says what the
+ *   build is.
  *
  * - **`run`** runs a command in a shell (#543), and is there when `may.commands`
  *   is. **Nobody is asked about one that only reads**, where there is a sandbox
@@ -654,6 +656,13 @@ typedef std::function<built()> builder;
 /** One call, for a line of output: `read_file {"path":"a.cc"}`, and what is
  *  wrong with it if something is. */
 std::string say_call(const ran& c);
+
+/**
+ * The tool that runs the build that the user named, with no shell, or one with no
+ * name where the rules do not let it. **By the same way as a command is run**, and
+ * so in the project's root, with the same `$TMPDIR`, and closed to the same things.
+ */
+tool build_tool(const std::string& root, const std::string& build, const guard& may);
 
 /** The builder that runs the build in `tools`, held to the same rules as when
  *  a model asks for it; `build` empty is one that has nothing to do. */

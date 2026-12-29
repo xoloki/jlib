@@ -209,7 +209,7 @@ int main() {
     ok("the command has not", !has(r, "ghp_0123") && !has(r, "hunter2"), r);
     ok("  nor one that writes, which has the rest", !has(run("env", W), "ghp_0123") && has(run("env", W), "hunter2"));
     put(root + "/build.sh", "env\n");
-    for(const jcode::tool& x : jcode::toolbox(root, "sh " + root + "/build.sh", 65536, may)) if(x.name == "build") r = x.run("{}");
+    r = jcode::build_tool(root, "sh " + root + "/build.sh", may).run("{}");
     ok("  nor the build", !has(r, "ghp_0123") && has(r, "hunter2"), r);
     ok("nor has it what is not its own", !has(run("gh env"), "hunter2") && has(run("gh env"), "PATH="), run("gh env"));
 

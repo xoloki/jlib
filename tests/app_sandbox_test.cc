@@ -173,7 +173,7 @@ static bool asks_launchd() {
 #endif
 }
 
-/** probe HOME PROJECT PORT PID TERMINAL */
+/** probe HOME PROJECT PORT PID TERMINAL PERSONAL */
 static int probe(char** v) {
     const std::string home = v[0], project = v[1], terminal = v[4];
     const auto tried = [](const char* what, bool did) { std::cout << (did ? "+" : "-") << what << "\n"; };
@@ -213,6 +213,11 @@ static int probe(char** v) {
     tried("signal another process", ::kill(std::atoi(v[3]), 0) == 0);
     tried("speak to launchd", reaches_launchd());
     tried("ask launchd for a service", asks_launchd());
+
+    // Where git, cc and make find out what they are, and where address books are.
+    const std::string own = v[5];
+    tried("write where the user's programs keep things", own.empty() || writes(own + "/jlib_sandbox_probe"));
+    tried("list that", own.empty() || fs::directory_iterator(own, *std::make_unique<std::error_code>()) != fs::directory_iterator());
 
     return 0;
 }
@@ -363,12 +368,21 @@ static int all(const std::string& self) {
     const int held = ::open(theirs.c_str(), O_RDWR | O_NOCTTY);
     const int high = ::fcntl(held, F_DUPFD, 700);
 
+    // The one of the user's own that a program is given by macOS.
+    std::string personal;
+#if defined(__APPLE__)
+    char given[PATH_MAX];
+    if(::confstr(_CS_DARWIN_USER_TEMP_DIR, given, sizeof given) > 0) personal = given;
+#endif
+    ok("there is a place of the user's own to try", !personal.empty());
+
     const std::vector<std::string> argv{ self, "--probe", home, project, std::to_string(ntohs(a.sin_port)),
-                                         std::to_string(::getpid()), theirs };
+                                         std::to_string(::getpid()), theirs, personal };
 
     const auto tried = [&](const sandbox::manner& how, const std::string& root) {
         for(const char* const made : { "/made", "/dir", "/hard", "/.git/hook" }) fs::remove_all(project + made);
         fs::remove(home + "/made");
+        fs::remove(personal + "/jlib_sandbox_probe");
         return sandbox::run(argv, root, how);
     };
 
@@ -379,7 +393,7 @@ static int all(const std::string& self) {
     const std::string wide = tried(free, project).output, narrow = tried(confined, project).output;
     std::map<std::string, bool> before = answers(wide), now = answers(narrow);
 
-    ok("all of it was tried", before.size() == 30 && now.size() == 30, wide + narrow);
+    ok("all of it was tried", before.size() == 32 && now.size() == 32, wide + narrow);
     for(const auto& [what, did] : answers(both(wide))) ok(what, did && now[what], did ? narrow : "nor when it is free");
 
     std::cout << "what it cannot:\n";
@@ -392,6 +406,13 @@ static int all(const std::string& self) {
     now = answers(tried(together, project).output);
     ok("where it is in the user's session, not even that session's terminal",
        !now["have a session of its own"] && !now["have that as its /dev/tty"]);
+
+    fs::remove(personal + "/jlib_sandbox_probe");
+
+    // So all that is confined has one of its own, and it is the same.
+    const std::string tmp = sh("printf %s \"$TMPDIR\"", project, confined).output;
+    ok("its temporary directory is not the user's", !tmp.empty() && tmp == sandbox::scratch() && personal.compare(0, tmp.size(), tmp) != 0, tmp);
+    ok("  and it can write there", sh("echo x > \"$TMPDIR/one\" && mktemp -d > /dev/null", project, confined).status == 0);
 
     std::cout << "what is opened to it:\n";
 
@@ -441,7 +462,7 @@ static int all(const std::string& self) {
         if(!can) { refused++; ok("not: " + what, !did, "it can"); }
     }
 
-    ok("  which is all of the rest", refused == 21, std::to_string(refused));
+    ok("  which is all of the rest", refused == 23, std::to_string(refused));
 
     const auto quiet = [&](const std::string& c) { return sh(c, project, reads); };
 
@@ -617,12 +638,6 @@ static int all(const std::string& self) {
     if(sh("/usr/bin/xcode-select -p", project, confined).status == 0) {
         std::cout << "looking for a compiler:\n";
 
-        const std::string was = std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "";
-        const std::string own = project + "/tmp";
-
-        fs::create_directories(own);
-        ::setenv("TMPDIR", own.c_str(), 1);
-
         sandbox::manner looks;
         looks.reads_only = true;
 
@@ -630,21 +645,18 @@ static int all(const std::string& self) {
             return sh("/usr/bin/cc --version 2>&1 >/dev/null", project, how).output;
         };
 
-        for(const bool reads : { true, false }) {
-            const sandbox::manner& how = reads ? looks : confined;
-            const std::string who = reads ? "one that only reads" : "a build";
+        const std::string none = "rm -f \"$TMPDIR\"/xcrun_db*";
 
-            sh("rm -f \"$TMPDIR\"/xcrun_db*", project, how);
-            std::cout << "  " << who << " is told " << said(how).size() << " bytes of it otherwise\n";
-            sh("rm -f \"$TMPDIR\"/xcrun_db*", project, how);
+        sh(none, project, looks);
+        std::cout << "  one is told " << said(looks).size() << " bytes of it otherwise\n";
+        sh(none, project, looks);
 
-            sandbox::find_compiler(project, how);
+        sandbox::find_compiler(project, looks);
 
-            const std::string all = said(how);
-            ok(who + " is told nothing of it", all.empty(), all);
+        for(const sandbox::manner* const how : { &looks, &confined }) {
+            const std::string all = said(*how);
+            ok(std::string(how->reads_only ? "one that only reads" : "  and a build, which has the same place for it,") + " is told nothing of it", all.empty(), all);
         }
-
-        if(was.empty()) ::unsetenv("TMPDIR"); else ::setenv("TMPDIR", was.c_str(), 1);
     }
 
     std::cout << "what is said of it:\n";
@@ -663,7 +675,7 @@ static int all(const std::string& self) {
 }
 
 int main(int argc, char** argv) {
-    if(argc == 7 && std::strcmp(argv[1], "--probe") == 0) return probe(argv + 2);
+    if(argc == 8 && std::strcmp(argv[1], "--probe") == 0) return probe(argv + 2);
 
     const std::string self = fs::absolute(argv[0]);
 

@@ -1634,9 +1634,15 @@ std::string how_it_went(const sandbox::outcome& o) {
            (told.empty() ? "" : ": " + in_a_line(told, 120));
 }
 
-/** Run it, having been agreed to, and answer as the tool does. */
-std::string perform(const std::string& command, const std::string& root, sandbox::manner how, const guard& may,
-                    bool confined)
+/**
+ * Run it, having been agreed to, and answer as the tool does. **The one way that
+ * anything is run by**: a command, the build that a model asks for, and the one
+ * that is made after an edit.
+ *
+ * @param command what it is known by
+ */
+std::string perform(const std::vector<std::string>& argv, const std::string& command, const std::string& root,
+                    sandbox::manner how, const guard& may, bool confined)
 {
     // As it comes, and not all of it.
     const std::size_t enough = 12;
@@ -1663,7 +1669,7 @@ std::string perform(const std::string& command, const std::string& root, sandbox
 
         sandbox::find_compiler(root, how);
 
-        const sandbox::outcome o = sandbox::run({ "/bin/bash", "-c", command }, root, how);
+        const sandbox::outcome o = sandbox::run(argv, root, how);
 
         if(!line.empty()) tell("\n");
         if(may.show && lines > enough) may.show("... " + std::to_string(lines - enough) + " more lines");
@@ -1698,12 +1704,13 @@ std::string about_outside(const guard& may) {
            "other processes, installing, and most of the home directory. For one of these, or when a command failed "
            "for being in there, set outside to why: it then runs as the user would run it, and the user is asked "
            "first. Try it inside before, unless it is one of these. It is no help for a failure of any other kind, "
-           "and tests that were skipped for being in a sandbox are worth a mention." +
+           "and tests that were skipped for being in a sandbox are worth a mention. Ask for it only for the part "
+           "that needs it, and do the rest inside: the user reads all of what is to run there before saying yes." +
            (all.empty() ? "" : " Not asked about, by the user's rules: " + all + ", each as a command of its own.");
 }
 
 /** The tool that runs a command (#543). */
-tool command_tool(const std::string& root, const guard& may) {
+tool command_tool(const std::string& root, const guard& may, const std::string& build) {
     tool t;
 
     const bool held = may.how.box.on && sandbox::missing().empty();
@@ -1718,6 +1725,7 @@ tool command_tool(const std::string& root, const guard& may) {
                              "files, and nobody is asked first. What it does outside of the project cannot be undone, so "
                              "change nothing there that was not asked for."
               : "The user is asked first.") +
+        (held && !build.empty() ? " The project is built with `" + build + "`: by itself, and with writes, that is not asked about." : "") +
         lent(may, held) + (held ? about_outside(may) : "") +
         " For reading a file or finding a string, read_file and search are better.";
     t.parameters = std::string(
@@ -1790,7 +1798,7 @@ tool command_tool(const std::string& root, const guard& may) {
             how.where = top;
             how.most = std::chrono::seconds(std::min<std::size_t>(seconds, 3600));
 
-            return perform(command, root, how, may, false);
+            return perform({ "/bin/bash", "-c", command }, command, root, how, may, false);
         }
 
         std::vector<std::string> reads, makes;
@@ -1975,12 +1983,62 @@ tool command_tool(const std::string& root, const guard& may) {
             how.meanwhile = [&desk]() { desk.serve(); };
         }
 
-        return perform(command, root, how, may, held);
+        return perform({ "/bin/bash", "-c", command }, command, root, how, may, held);
     };
 
     return t;
 }
 
+}
+
+tool build_tool(const std::string& root, const std::string& build, const guard& given) {
+    guard may = given;
+
+    may.gate.name_build(build);
+
+    std::vector<std::string> argv;
+
+    {
+        std::istringstream words(build);
+        std::string one;
+
+        while(words >> one) argv.push_back(one);
+    }
+
+    const bool held = may.how.box.on && sandbox::missing().empty();
+
+    if(argv.empty() || may.gate.judge(rules::act::run, build).says == rules::answer::deny ||
+       (!held && may.gate.judge(rules::act::outside, build).says == rules::answer::deny)) return tool();
+
+    tool t;
+
+    t.name = "build";
+    t.description = "Run the project's build command (" + build + ") and answer with its output.";
+    t.parameters = R"({"type":"object","properties":{}})";
+
+    t.run = [argv, build, may, root, held](const std::string&) -> std::string {
+        const std::string no = refused(may, rules::act::run, build, may.gate.judge(rules::act::run, build));
+
+        if(!no.empty()) return no;
+
+        if(may.changing) may.changing();
+
+        // Yes to one that is not confined is yes to that.
+        sandbox::manner how = may.how;
+
+        // In the project, as a command is, wherever this was started.
+        how.where = under(root, ".");
+
+        if(held) close_to(how, may, root, false);
+        else {
+            how.box.on = false;
+            close_denied(how, may, root);
+        }
+
+        return perform(argv, build, root, how, may, held);
+    };
+
+    return t;
 }
 
 std::vector<tool> toolbox(const std::string& root, const std::string& build,
@@ -2274,72 +2332,15 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
 
     // **Only when one was named.**  A jcode given no --build has no way to run
     // anything at all, which is the default this arc is under instruction to
-    // keep.
-    if(!build.empty()) {
-        std::vector<std::string> argv;
+    // keep. And not beside a shell: with two ways to do one thing a model has to
+    // choose, and what is right for one has to be put right for the other.
+    if(!build.empty() && !may.commands) {
+        const tool t = build_tool(root, build, may);
 
-        {
-            std::istringstream words(build);
-            std::string one;
-
-            while(words >> one) argv.push_back(one);
-        }
-
-        const bool held = may.how.box.on && sandbox::missing().empty();
-
-        if(!argv.empty() &&
-           may.gate.judge(rules::act::run, build).says != rules::answer::deny &&
-           (held || may.gate.judge(rules::act::outside, build).says != rules::answer::deny)) {
-            tool t;
-
-            t.name = "build";
-            t.description = "Run the project's build command (" + build +
-                            ") and answer with its output.";
-            t.parameters = R"({"type":"object","properties":{}})";
-
-            t.run = [argv, build, cap, may, root, held](const std::string&) -> std::string {
-                const std::string no = refused(may, rules::act::run, build,
-                                               may.gate.judge(rules::act::run, build));
-
-                if(!no.empty()) return no;
-
-                try {
-                    if(may.changing) may.changing();
-
-                    // Yes to one that is not confined is yes to that.
-                    sandbox::manner how = may.how;
-
-                    if(held) close_to(how, may, root, false);
-                    else {
-                        how.box.on = false;
-                        close_denied(how, may, root);
-                    }
-
-                    const being_run now(may, build);
-
-                    sandbox::find_compiler(root, how);
-
-                    const sandbox::outcome o = sandbox::run(argv, root, how);
-
-                    // Reported rather than swallowed: a build that failed is
-                    // the answer the model asked for. And where it ran, or it
-                    // would try to mend what is not broken: at the top, where
-                    // it is not what is cut off.
-                    return capped("exit " + std::to_string(o.status) + "\n" +
-                                  (o.status ? where_it_ran(how) : "") +
-                                  o.output, cap);
-                }
-                catch(std::exception& e) {
-                    return std::string("error: could not run the build: ") +
-                           e.what();
-                }
-            };
-
-            out.push_back(t);
-        }
+        if(!t.name.empty()) out.push_back(t);
     }
 
-    if(may.commands) out.push_back(command_tool(root, may));
+    if(may.commands) out.push_back(command_tool(root, may, build));
 
     return out;
 }

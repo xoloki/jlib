@@ -64,7 +64,7 @@ escape:
 | `read_file` | a file the model asked to see, or only lines `first` to `last` of it; one too long for an answer says which lines it showed and how to go on (#510) |
 | `search` | finds a string in the tree: in a git project what git does not ignore, and elsewhere everything but `.git` (#510) |
 | `list_files` | the project's files, or a directory's, or those that match a pattern. A big tree is an outline: directories with how many files are in each, the small ones opened (#544) |
-| `build` | runs the project's build and answers with its output, in a sandbox where there is one (#520); see [juanaco.md](juanaco.md#where-a-build-runs) |
+| `build` | runs the project's build in its root and answers with its output, in a sandbox where there is one (#520); see [juanaco.md](juanaco.md#where-a-build-runs) |
 
 juanaco has two more: `run`, for [commands](juanaco.md#running-commands) (#543), and `fetch`, for [pages from the web](juanaco.md#reading-pages) (#518). jcode offers neither: it is run where nobody may be watching.
 
