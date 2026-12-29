@@ -329,6 +329,17 @@ static void wide_code() {
     ok("it may use more room than text does", row(r, 2) == "0123456789abcdefghij你好xyz0123");
 }
 
+static void what_it_is_made_of() {
+    std::cout << "\nwhat it is made of:\n";
+
+    reader r(std::make_shared<const page::content>(page::source("0123456789abcdefghij\nklm")));
+    r.size(12, 10, 12);
+
+    ok("a long line is folded", all(r) == "0123456789ab\ncdefghij\nklm\n", all(r));
+    ok("and words are found where that breaks them", r.find("9abcd") == 1 && screen(r).find("{9ab}\n{cd}efghij") != std::string::npos, screen(r));
+    ok("but not where a line ends", r.find("ijkl") == 0 && r.find("ij kl") == 1);
+}
+
 static void beside_the_text() {
     std::cout << "\nbeside the text:\n";
 
@@ -661,6 +672,7 @@ int main() {
     headings();
     looking();
     wide_code();
+    what_it_is_made_of();
     beside_the_text();
     filling_in();
     pictures();

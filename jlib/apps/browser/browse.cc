@@ -51,8 +51,9 @@ namespace {
 
 const char* const HELP_URL = "jynx:help";
 const char* const START_URL = "jynx:start";
+const char* const SOURCE_URL = "jynx:source";
 
-/** One of the two that are ours, and nowhere that anybody has been. */
+/** One of those that are ours, and nowhere that anybody has been. */
 bool ours(const std::string& url) { return url.compare(0, 5, "jynx:") == 0; }
 
 const char* const HELP =
@@ -61,6 +62,7 @@ const char* const HELP =
     "  Down, j          a line on                Up, k          a line back\n"
     "  g, Home          the top                  G, End         the end\n"
     "  >, <             along, for wide code     c              the contents\n"
+    "  v                what the page is made of, and back\n"
     "\n"
     "Links and menus\n"
     "  Tab              the next                 Shift-Tab      the one before\n"
@@ -289,6 +291,7 @@ private:
     void to(std::size_t which);
     void follow();
     void anyway();
+    void source();
 
     void look_at(int picture);
     std::string about_picture(int picture, bool in_link);
@@ -817,6 +820,22 @@ void browser::anyway() {
     size();
 }
 
+/** What the page is made of, and from there back to it. */
+void browser::source() {
+    const visit& v = m_visits[m_at];
+
+    if(v.url == SOURCE_URL) return to(m_at - 1);
+    if(ours(v.url)) return say("This is jynx's own, and there is nothing more to it");
+    if(v.page->source.empty()) return say(v.page->type.compare(0, 6, "image/") == 0 ? "This is a picture, and not a page" : "There is nothing in it");
+
+    web::page p;
+
+    p.url = SOURCE_URL;
+    p.content = page::source(v.page->source);
+    p.content.title = "Source of " + v.url;
+    push(made(SOURCE_URL, std::move(p)));
+}
+
 // -- Keys
 
 void browser::asking(ask what, const std::string& with) {
@@ -975,6 +994,7 @@ void browser::key(int c) {
         else say("No picture is chosen: Tab goes to the next");
         break;
     case 'a': anyway(); break;
+    case 'v': source(); break;
 
     case 'c': open_contents(); break;
 
@@ -1061,7 +1081,7 @@ void browser::draw() {
         // Whose the picture is comes first, since the end is what is cut off.
         m_view.says = (view().picture() >= 0 ? about_picture(view().picture(), true) + "   " : "") + view().link();
     else if(view().picture() >= 0) m_view.says = about_picture(view().picture(), false);
-    else m_view.says = v.url == HELP_URL ? "Left goes back" : ours(v.url) ? "o goes somewhere, q leaves" : v.url;
+    else m_view.says = v.url == HELP_URL || v.url == SOURCE_URL ? "Left goes back" : ours(v.url) ? "o goes somewhere, q leaves" : v.url;
 
     const std::size_t rows = view().rows(), below = view().below();
 

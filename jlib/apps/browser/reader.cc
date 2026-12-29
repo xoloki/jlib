@@ -399,6 +399,7 @@ void reader::lay_out() {
         row.fold = blank(l.text) ? -1 : m_which_fold[l.from];
         row.first = j.text;
         row.last = j.text_end;
+        row.goes_on = l.goes_on;
 
         if(l.boxed) {
             row.boxed = true;
@@ -975,7 +976,7 @@ void reader::look() {
             before += text.size();
         }
 
-        space(at.row, before);
+        if(!row.goes_on || at.box) space(at.row, before);
     }
 
     for(std::size_t at = 0; m_hits.size() < MOST_HITS && (at = all.find(m_words, at)) != std::string::npos; ) {

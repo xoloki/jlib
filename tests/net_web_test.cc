@@ -331,6 +331,14 @@ static void what_it_is_written_in() {
        page::markdown(p.content).text);
     ok("a feed is there to be read", text(web::read(s.url("/feed"))) == "<rss/>\n");
     ok("what was sent as nothing is looked at", text(web::read(s.url("/none"))) == "guessed\n");
+    ok("what it was made of is not kept", web::read(s.url("/says")).source.empty());
+
+    web::options o;
+    o.source = true;
+
+    ok("unless it is asked for", web::read(s.url("/says"), o).source == "<meta charset=koi8-r><p>Привет", web::read(s.url("/says"), o).source);
+    ok("and of text it is the text, escapes and all", web::read(s.url("/plain"), o).source == "a <b>\n  café \x1b[2J\n");
+
     ok("and a picture is not a page",
        error_of(s.url("/image")).find("image/png, 8 bytes") != std::string::npos, error_of(s.url("/image")));
 }

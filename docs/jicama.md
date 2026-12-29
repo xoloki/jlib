@@ -60,11 +60,14 @@ A mail that is HTML is shown as [jynx](jynx.md) shows a page, and most of the ke
 | `i` | show the picture that is chosen, if it came with the mail |
 | `s`, `S` | save what is chosen of what came with it, or all of it, in `~/Downloads` |
 | `t` | the plain text of a mail that came as both, and back |
+| `v` | what the mail is made of, and back |
 | `/`, `n`, `N` | look for words in it |
 | `J`, `K` | the next mail in the list, or the one before |
 | `d`, `a`, `U`, `u` | as in the list. After `d` and `a` the next mail is opened |
 | `r`, `R`, `m` | as in the list |
 | Left | back to the list |
+
+**`v` shows the source**: all the headers, which is where to see what way a mail came, and then its parts as they were sent. What cannot be seen is there in bold by its number, `<U+202E>` say, so nothing is hidden in it. `/` looks for words there as well. Of a mail with much in it there are the first 8 MB.
 
 What came with the mail is listed at its end. Tab goes to each, and `s` saves it. If there is only one, `s` is enough.
 

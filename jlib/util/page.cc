@@ -25,6 +25,8 @@
 #include <jlib/util/utf8.hh>
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdio>
 #include <initializer_list>
 #include <map>
 #include <optional>
@@ -2237,6 +2239,34 @@ std::vector<pieces> split_lines(const pieces& all) {
     return out;
 }
 
+/** A line of code in as many as it takes, wherever that breaks it. */
+std::vector<pieces> cut_up(const pieces& all, std::size_t width) {
+    std::vector<pieces> out(1);
+    std::size_t column = 0;
+
+    for(const piece& p : all) {
+        std::size_t from = 0;
+
+        for(std::size_t at = 0; at < p.text.size(); ) {
+            const std::size_t before = at;
+            const std::size_t wide = std::size_t(utf8_columns(utf8_decode(p.text, at)));
+
+            if(column && column + wide > width) {
+                add(out.back(), p.text.substr(from, before - from), p);
+                out.emplace_back();
+                from = before;
+                column = 0;
+            }
+
+            column += wide;
+        }
+
+        add(out.back(), p.text.substr(from), p);
+    }
+
+    return out;
+}
+
 /** How wide a box may be, and what text there has to be room for next to it. */
 const std::size_t WIDEST_BOX = 44;
 const std::size_t LEAST_TEXT = 40;
@@ -2368,6 +2398,7 @@ private:
         }
 
         std::vector<pieces> all;
+        std::vector<char> goes_on;
 
         switch(b.type) {
         case kind::paragraph:
@@ -2419,6 +2450,18 @@ private:
                     add(one, plain_spaces(s2), as);
                 }
 
+                if(b.folds) {
+                    const std::size_t side_of_it = width - room;
+
+                    for(pieces& some : cut_up(one, std::max<std::size_t>(m_room, side_of_it + 8) - side_of_it)) {
+                        all.push_back(std::move(some));
+                        goes_on.push_back(1);
+                    }
+
+                    goes_on.back() = 0;
+                    continue;
+                }
+
                 all.push_back(std::move(one));
             }
             break;
@@ -2440,6 +2483,7 @@ private:
             line one;
 
             one.from = i;
+            one.goes_on = l < goes_on.size() && goes_on[l];
             add(one.text, l ? s.rest : s.first);
             for(const piece& p : all[l]) add(one.text, p.text, p);
 
@@ -2858,6 +2902,66 @@ content plain(const std::string& text, const std::string& language) {
     b.language = language;
     b.text.push_back({ std::move(out), PLAIN, -1 });
     all.blocks.push_back(std::move(b));
+
+    return all;
+}
+
+content source(const std::string& text, std::size_t most) {
+    content all;
+    block b;
+
+    b.type = kind::code;
+    b.folds = true;
+
+    std::string some;
+    std::size_t at = 0, shown = 0;
+    unsigned looks = PLAIN;
+
+    const auto put = [&](const std::string& s, unsigned as) {
+        if(as != looks && !some.empty()) {
+            b.text.push_back({ std::move(some), looks, -1 });
+            some.clear();
+        }
+
+        looks = as;
+        some += s;
+        shown += s.size();
+    };
+
+    while(at < text.size() && shown < most) {
+        const char32_t c = utf8_decode(text, at);
+
+        // As every line of a mail ends, and many a page's.
+        if(c == '\r' && at < text.size() && text[at] == '\n') continue;
+
+        if(!unwanted(c)) {
+            std::string one;
+            utf8_append(one, c);
+            put(one, PLAIN);
+
+            // A line takes that much more to show, if there is nothing in it.
+            if(c == '\n') shown += 64;
+            continue;
+        }
+
+        char name[16];
+        std::snprintf(name, sizeof(name), "<U+%04lX>", (unsigned long)(c));
+        put(name, BOLD);
+    }
+
+    // The end of the last line is not another line.
+    if(at == text.size() && looks == PLAIN && !some.empty() && some.back() == '\n') some.pop_back();
+
+    if(!some.empty()) b.text.push_back({ std::move(some), looks, -1 });
+    if(!b.text.empty()) all.blocks.push_back(std::move(b));
+
+    if(at < text.size()) {
+        block rest;
+
+        rest.apart = true;
+        rest.text.push_back({ "And " + std::to_string(text.size() - at) + " more bytes, which are not shown.", BOLD, -1 });
+        all.blocks.push_back(std::move(rest));
+    }
 
     return all;
 }

@@ -742,10 +742,12 @@ page made_of(session& s, const std::string& bytes, const std::string& sent_as, c
 
         const std::string name = util::encoding::named(charset);
 
-        out.content = util::page::plain(
-            util::encoding::to_utf8(bytes, !name.empty() ? name : util::utf8_valid(bytes) ? "UTF-8" : "windows-1252"),
+        std::string text = util::encoding::to_utf8(bytes, !name.empty() ? name : util::utf8_valid(bytes) ? "UTF-8" : "windows-1252");
+
+        out.content = util::page::plain(text,
             sub == "plain" ? "" : sub.compare(0, 2, "x-") == 0 ? sub.substr(2) : sub);
         out.content.where = where;
+        if(o.source) out.source = std::move(text);
 
         return out;
     }
@@ -753,7 +755,10 @@ page made_of(session& s, const std::string& bytes, const std::string& sent_as, c
     html::options h;
     h.scripting = o.medium.scripting;
 
-    const html::document d = html::parse(util::encoding::to_utf8(bytes, util::encoding::of_page(bytes, charset)), h);
+    std::string text = util::encoding::to_utf8(bytes, util::encoding::of_page(bytes, charset));
+    const html::document d = html::parse(text, h);
+
+    if(o.source) out.source = std::move(text);
 
     // Where its stylesheets are is up to its <base>, as its links are.
     std::string base = where;

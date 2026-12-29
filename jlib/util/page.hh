@@ -160,6 +160,10 @@ struct block {
     std::size_t own = 0;
 
     std::string language;       ///< code's, if the page says
+
+    /** Of code: whether a line that there is no room for goes on in the next. */
+    bool folds = false;
+
     std::vector<std::vector<cell> > rows;
 
     int within = -1;            ///< in content::containers, or -1
@@ -280,6 +284,20 @@ content read(const html::document& page, const css::computed& styles,
  */
 content plain(const std::string& text, const std::string& language = "");
 
+/**
+ * What a page or a mail was made of, for somebody to see what is in it.
+ *
+ * So nothing is left out without saying so. What plain() drops, since it cannot
+ * be seen or does something to a terminal, is there as `<U+202E>`, in bold, by
+ * which it is told from one that somebody wrote. Long lines are folded: there
+ * are pages that are all in one.
+ *
+ * @param text in UTF-8, or whatever it is, and then with U+FFFD for what is not
+ * @param most how many bytes to show, with 64 more for each line. How many are
+ *             not shown is said at the end
+ */
+content source(const std::string& text, std::size_t most = 8 << 20);
+
 /** What a field looks like in the text: `[red ▾]`, `[x]`. */
 std::string shown(const field& f);
 
@@ -318,12 +336,16 @@ struct line {
     std::size_t beside_from = 0;
     std::size_t text_at = 0;    ///< the columns that they start at
     std::size_t beside_at = 0;
+
+    /** Whether the next is the same line of code, with nothing in between. */
+    bool goes_on = false;
 };
 
 /**
  * Lines, for a terminal.
  *
- * Code is not folded: a line of it broken in two is two lines of code. Nor is
+ * Code is not folded, unless it is block::folds: a line of it broken in two is
+ * two lines of code. Nor is
  * a table squeezed to where its words do not fit, and is a list instead.
  *
  * A box is beside the text that comes after it if both can be read there, there

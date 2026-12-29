@@ -222,14 +222,14 @@ std::size_t terminal_width() {
 }
 
 /** Bytes from stdin, as a page. */
-web::page from_stdin(const options& o) {
+web::page from_stdin(const web::options& o) {
     const std::string bytes((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
 
-    return web::read(bytes, "", "stdin:", o.web);
+    return web::read(bytes, "", "stdin:", o);
 }
 
 web::page fetch(const options& o) {
-    return o.what == "-" ? from_stdin(o) : browser::open(browser::as_url(o.what), o.web);
+    return o.what == "-" ? from_stdin(o.web) : browser::open(browser::as_url(o.what), o.web);
 }
 
 bool coloured(const options& o) {
@@ -244,6 +244,9 @@ const char* const DECODE = "picture";
 
 int steer(const options& o) {
     browser::start from;
+    web::options web = o.web;
+
+    web.source = true;
 
     // Here and nowhere else: what is printed is the page as anybody has it.
     if(o.web.jar && o.logins) o.web.jar->keep_with(browser::logins());
@@ -270,7 +273,7 @@ int steer(const options& o) {
 
     if(o.what == "-") {
         from.url = "stdin:";
-        from.page = std::make_shared<web::page>(from_stdin(o));
+        from.page = std::make_shared<web::page>(from_stdin(web));
 
         // That was the page, and the keys are the terminal's.
         const int tty = ::open("/dev/tty", O_RDWR);
@@ -283,7 +286,7 @@ int steer(const options& o) {
         from.url = browser::as_url(o.what);
     }
 
-    return browser::browse(from, o.web, coloured(o), o.mouse);
+    return browser::browse(from, web, coloured(o), o.mouse);
 }
 #endif
 

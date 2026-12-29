@@ -97,6 +97,8 @@ public:
     bool says(const std::string& s) { return until([&](const tests::vt& v) { return has(v.row(m_rows - 1), s); }); }
     bool titled(const std::string& s) { return until([&](const tests::vt& v) { return has(v.row(0), s); }); }
 
+    bool not_titled(const std::string& s) { return until([&](const tests::vt& v) { return !has(v.row(0), s); }); }
+
     /** Whether a mail is open, by what it is about, which is the first of it. */
     bool opened(const std::string& s) { return until([&](const tests::vt& v) { return has(v.row(3), "===") && has(v.row(2), s); }); }
 
@@ -278,11 +280,28 @@ static void a_mail(imapserver::server& s, const httpserver::server& web, bool ke
     j.keys("t");
     ok("and the page again", j.shows("Hello there."), j.dump());
 
+    j.keys("v");
+    ok("v has what it is made of, and the headers", j.titled("Source") && j.shows("Content-Type: ") && j.shows("Subject: Newest"), j.dump());
+    j.keys("d");
+    ok("where nothing is done to it", j.says("Nothing is done here by d"), j.dump());
+    j.keys("/boundary=a\r");
+    ok("but words are found", j.says("1 of 1: boundary=a"), j.dump());
+    j.keys("v");
+    ok("and v is the mail again", j.not_titled("Source") && j.shows("Hello there."), j.dump());
+    j.keys("v");
+    j.titled("Source");
+    j.keys(LEFT);
+    ok("as Left is", j.not_titled("Source") && j.shows("Hello there."), j.dump());
+
     j.keys("/there\r");
     ok("/ finds words in it", j.says("1 of 1: there"), j.dump());
 
     j.keys("J");
     ok("J has the next one", j.opened("Lunch"), j.dump());
+    j.keys("v");
+    ok("and v what that is made of", j.titled("Source") && j.shows("Subject: Lunch"), j.dump());
+    j.keys("v");
+    j.not_titled("Source");
     j.keys("K");
     ok("and K the one before", j.opened("Newest"), j.dump());
     j.keys(LEFT);
