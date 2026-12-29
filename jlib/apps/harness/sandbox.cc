@@ -745,6 +745,36 @@ outcome run(const std::vector<std::string>& argv, const std::string& root, const
     return run_as(words, confined, how);
 }
 
+void find_compiler(const std::string& root, const manner& how) {
+    if(!(how.box.on || how.reads_only) || !missing().empty()) return;
+
+    static std::mutex one;
+    static std::set<std::string> tried;
+
+    const bool shares = how.reads_only || how.shares_scratch;
+    const char* const theirs = std::getenv("TMPDIR");
+
+    // Held while it looks, so that another waits for the answer.
+    const std::lock_guard<std::mutex> lock(one);
+
+    if(!tried.insert(shares ? scratch() : theirs ? theirs : "").second) return;
+
+    manner looks;
+
+    looks.box = how.box;
+    looks.reads_only = shares;
+    looks.kept_back = how.kept_back;
+    looks.unread = how.unread;
+    looks.unwritten = how.unwritten;
+    looks.wanted = how.wanted;
+    looks.most = std::chrono::seconds(20);
+
+    // xcode-select first: with no Xcode, xcrun would offer to install it.
+    try { run({ "/bin/sh", "-c", "/usr/bin/xcode-select -p && /usr/bin/xcrun -f cc" }, root, looks); }
+    // What comes next says it better, if it matters to that at all.
+    catch(std::exception&) {}
+}
+
 std::string explain(const manner& how) {
     const settings& s = how.box;
 

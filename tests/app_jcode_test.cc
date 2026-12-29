@@ -3810,6 +3810,28 @@ static void rules_held() {
             ok(sandbox ? "  and nobody is asked" : "  asked about where nothing holds it", asked.size() == each);
             ok("  which a person sees", output.size() == 3 && output[0] == "one", std::to_string(output.size()));
 
+            // The first in here to want a compiler (#567).
+            if(sandbox) {
+                r = run("/usr/bin/cc --version");
+                ok("  and nothing of how macOS looks for a compiler", r.find("xcodebuild[") == std::string::npos, r);
+
+                const char* const had = std::getenv("TMPDIR");
+                const std::string was = had ? had : "";
+                char fresh_one[] = "/tmp/jlib_jcode_XXXXXX";
+
+                if(::mkdtemp(fresh_one)) {
+                    ::setenv("TMPDIR", fresh_one, 1);
+                    r = tool("build", "/usr/bin/cc --version").run("{}");
+                    ok("  nor in a build", r.find("exit ") == 0 && r.find("xcodebuild[") == std::string::npos, r);
+
+                    if(had) ::setenv("TMPDIR", was.c_str(), 1); else ::unsetenv("TMPDIR");
+
+                    std::error_code ignored;
+                    std::filesystem::remove_all(fresh_one, ignored);
+                }
+                else ok("  a directory to build with", false);
+            }
+
             r = run("seq 1 30");
             ok("  the beginning of it", output.size() == 13 && output[12] == "... 18 more lines" && r.find("\n30\n") != std::string::npos,
                output.empty() ? "" : output.back());

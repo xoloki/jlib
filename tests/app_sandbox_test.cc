@@ -611,6 +611,42 @@ static int all(const std::string& self) {
     ok("a work tree reads what it is one of",
        sh("cat ../main/.git/worktrees/w/HEAD ../main/.git/HEAD", home + "/tree", confined).output == "tree\nmain\n");
 
+    // What xcrun complains of the first time that it looks for a compiler (#567).
+    fs::current_path(project);
+
+    if(sh("/usr/bin/xcode-select -p", project, confined).status == 0) {
+        std::cout << "looking for a compiler:\n";
+
+        const std::string was = std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "";
+        const std::string own = project + "/tmp";
+
+        fs::create_directories(own);
+        ::setenv("TMPDIR", own.c_str(), 1);
+
+        sandbox::manner looks;
+        looks.reads_only = true;
+
+        const auto said = [&](const sandbox::manner& how) {
+            return sh("/usr/bin/cc --version 2>&1 >/dev/null", project, how).output;
+        };
+
+        for(const bool reads : { true, false }) {
+            const sandbox::manner& how = reads ? looks : confined;
+            const std::string who = reads ? "one that only reads" : "a build";
+
+            sh("rm -f \"$TMPDIR\"/xcrun_db*", project, how);
+            std::cout << "  " << who << " is told " << said(how).size() << " bytes of it otherwise\n";
+            sh("rm -f \"$TMPDIR\"/xcrun_db*", project, how);
+
+            sandbox::find_compiler(project, how);
+
+            const std::string all = said(how);
+            ok(who + " is told nothing of it", all.empty(), all);
+        }
+
+        if(was.empty()) ::unsetenv("TMPDIR"); else ::setenv("TMPDIR", was.c_str(), 1);
+    }
+
     std::cout << "what is said of it:\n";
 
     ok("to a model", has(sandbox::explain(confined), "only to this machine") &&
