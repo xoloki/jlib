@@ -6873,6 +6873,126 @@ int main() {
     }
 
     {
+        // With seconds for minutes, and a server that forgets. It has two requests
+        // at once here, so it is one of its own.
+        std::cout << "\nwhat is kept while nothing is sent (#548):\n";
+
+        tests::script warm;
+        sys::server::policy many;
+        many.threads = 4;
+        sys::server keeps(0, [&warm](sys::socketstream& s, const sys::peer&) { tests::serve(s, warm); }, "127.0.0.1", sys::tls_context(), many);
+        keeps.on_error([](const std::exception&, const sys::peer&) {});
+        std::thread at([&keeps] { keeps.run(); });
+
+        warm.kept_for = 2.5;
+        warm.content = "First answer.";
+
+        tests::tree tr;
+        tr.put(".env", "TOKEN=hunter2\n");
+        tr.put("AGENTS.md", "Be brief. " + std::string(3000, 'i') + "\n");
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", "http://127.0.0.1:" + std::to_string(keeps.port()) + "/v1", "--root", tr.path, "--protocol", "anthropic",
+                                              "--model", "m", "--price", "m 2 10 2.5 0.1", "--context", "16384", "--warm-every", "1" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("offered:"); }, 10.0);
+
+            return p;
+        };
+
+        const auto asks = [&](tests::pty& p, const std::string& prompt, int rounds) {
+            const int n = warm.requests + rounds;
+
+            p.send(prompt + "\r");
+
+            return until(p, [&](const tests::vt& v) { return warm.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+        };
+
+        std::unique_ptr<tests::pty> p = start({});
+
+        // A question that somebody takes their time over.
+        warm.calls = { { "toolu_1", "read_file", "{\"path\":\".env\"}" } };
+        warm.calls_each_prompt = true;
+        p->send("read it\r");
+        ok("a question", until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 10.0), shown(*p).dump());
+        p->settle(5.0);
+        ok("while it waits, what was sent is read again to be kept", warm.warmed >= 3 && warm.requests == 1, std::to_string(warm.warmed) + shown(*p).dump());
+        ok("  which nothing is said about", question_on(shown(*p)).find("? read .env?") == 0 && shown(*p).row(STATUS_ROW).find("asking") != std::string::npos, shown(*p).dump());
+        p->send("y");
+        until(*p, [&](const tests::vt& v) { return warm.requests >= 2 && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+        ok("  so that the next round finds it", warm.refused.empty() && warm.cache_read > 2 * warm.cache_written && warm.cache_upto.find("read it") != std::string::npos,
+           std::to_string(warm.cache_read) + " " + std::to_string(warm.cache_written) + " " + warm.refused + warm.cache_upto);
+
+        // And afterwards, with what the next one begins with.
+        const int then = warm.warmed;
+        p->settle(5.0);
+        ok("after a prompt what the next one begins with is kept", warm.warmed >= then + 3 && warm.warm_body.find("First answer.") != std::string::npos &&
+           warm.warm_body.find("hunter2") == std::string::npos && warm.warm_body.find("\"thinking\"") == std::string::npos, std::to_string(warm.warmed - then) + warm.warm_body);
+
+        warm.calls.clear();
+        std::string upto;
+        warm.asks = [&](int, const std::string&) { upto = warm.cache_upto; return std::vector<oa::call>(); };
+        warm.content = "Second answer.";
+        ok("  and it finds it, to the last word", asks(*p, "and now", 1) && warm.refused.empty() && upto.find("First answer.") != std::string::npos, warm.refused + upto);
+
+        p->send("/stats\r");
+        ok("/stats says how often, and for what", until(*p, [](const tests::vt& v) { return v.shows("more only to be kept, for $0.00"); }, 10.0), shown(*p).dump());
+
+        // Those after the prompt with the ones in it, but for one that is on its way.
+        const std::string row = shown(*p).row(shown(*p).find("it was read "));
+        const int times = std::atoi(row.c_str() + row.find("it was read ") + 12);
+        ok("  all of them", times >= then + 2 && times <= warm.warmed, std::to_string(times) + " of " + std::to_string(warm.warmed) + ", " + std::to_string(then) + " in the prompt");
+
+        p->settle(3.0);
+        p->send("/compact\r");
+        ok("/compact finds it as well", until(*p, [](const tests::vt& v) { return v.shows("it goes on from that note"); }, 20.0) && warm.refused.empty() &&
+           upto.find("Second answer.") != std::string::npos, warm.refused + upto + shown(*p).dump());
+
+        // A conversation that is over.
+        ok("one more", asks(*p, "more", 1));
+        p->send("/new\r");
+        p->settle(1.0);
+        const int old = warm.warmed;
+        p->settle(3.0);
+        ok("/new ends it", warm.warmed == old, std::to_string(warm.warmed - old));
+
+        ok("again", asks(*p, "again", 1));
+        const auto from = std::chrono::steady_clock::now();
+        p->send("/quit\r");
+        ok("  and leaving waits for none of it", p->wait_for_exit(10.0) == 0 && seconds_since(from) < 2.0);
+
+        p = start({ "--warm", "0" });
+        ok("--warm 0", asks(*p, "hello", 1));
+        const int none = warm.warmed;
+        p->settle(3.0);
+        ok("  keeps nothing after a prompt", warm.warmed == none);
+        p->send("/quit\r");
+        p->wait_for_exit(10.0);
+
+        p = start({ "--no-cache" });
+        warm.asks = nullptr;
+        warm.calls = { { "toolu_1", "read_file", "{\"path\":\".env\"}" } };
+        p->send("read it\r");
+        ok("--no-cache", until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 10.0), shown(*p).dump());
+        p->settle(3.0);
+        ok("  has nothing to keep while something waits", warm.warmed == none);
+        p->send("n");
+        until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+        p->settle(3.0);
+        ok("  nor afterwards", warm.warmed == none);
+        p->send("/quit\r");
+        p->wait_for_exit(10.0);
+
+        warm.closing = true;
+        keeps.stop();
+        at.join();
+    }
+
+    {
         std::cout << "\na server that never answers:\n";
 
         sc.hang = true;

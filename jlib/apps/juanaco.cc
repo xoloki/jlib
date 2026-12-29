@@ -151,6 +151,20 @@ void absorb(const event& e, state& s, transcript& t) {
 
         return;
 
+    case news::warmed:
+        if(e.text.empty()) { s.warmed++; s.not_warm.clear(); }
+        else s.not_warm = e.text;
+
+        if(e.priced) { s.spent += e.cost; s.warming += e.cost; }
+
+        return;
+
+    case news::next:
+        s.next_begins = e.text;
+        s.next_since = e.since;
+
+        return;
+
     case news::running: {
         // The beginning of one command is what it is. Of several it says little:
         // it may be the last of them that takes so long.
@@ -379,6 +393,8 @@ void usage(std::ostream& o, const char* me) {
       << "                  api.anthropic.com when nothing is said (by-url)\n"
       << "  --no-cache      in that, keep nothing of what is sent for the next\n"
       << "                  request; --cache does, which costs much less\n"
+      << "  --warm MINUTES  how long after a prompt that is kept for the next\n"
+      << "                  one (30), or 0; the server keeps it for five\n"
       << "  --header 'N: V' a header field for every request; as often as\n"
       << "                  there are fields, and not for a key\n"
       << "  --instructions F\n"
@@ -423,7 +439,7 @@ int main(int argc, char** argv) {
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
         "rounds", "attempts", "instructions", "key-command", "header", "price",
-        "protocol", "sandbox-read", "sandbox-write", "network", "fetch", "lend", "monitor", "monitor-rounds", "skill-dir", 0
+        "protocol", "warm", "warm-every", "sandbox-read", "sandbox-write", "network", "fetch", "lend", "monitor", "monitor-rounds", "skill-dir", 0
     };
 
     // A boolean flag and the value it sets: each has its opposite, because a
@@ -814,8 +830,19 @@ int main(int argc, char** argv) {
     // When the request in flight went out, for the status line's clock.
     std::chrono::steady_clock::time_point began;
 
+    // **What the next prompt will begin with is kept until it comes** (#548), for
+    // as long as somebody is likely to be back, and what comes of that by a relay
+    // that has no thread of its own.
+    const auto kept = std::make_shared<sys::relay<event> >();
+    std::unique_ptr<jlib::apps::warm::keeper> warming;
+    std::string warm_for;
+    std::size_t warm_with = 0;
+
     // Send `text`: on a thread of its own, and what comes of it by `worker`.
     const auto go = [&](const std::string& text, bool woken = false, bool compact = false) {
+        warming.reset();
+        s.next_begins.clear();
+
         s.of_event = woken;
         s.compacting = compact;
         s.note.clear();
@@ -990,6 +1017,49 @@ int main(int argc, char** argv) {
 
                 moved = true;
             }
+
+            if(moved) sc.draw(t, s, prompt, caret);
+        }
+
+        // Another model has none of it, nor has a conversation that is over.
+        if(warming && (s.model != warm_for || s.conversation.size() != warm_with)) warming.reset();
+
+        if(!worker && !s.next_begins.empty()) {
+            jlib::apps::warm::plan p;
+
+            p.url = o.url + "/messages";
+            p.send = sent_with(o.key, o.headers, true);
+            p.send.add("Content-Type", "application/json");
+            p.body = s.next_begins;
+            p.last = s.next_since;
+            p.every = std::chrono::seconds(o.warm_every);
+            p.most = o.warm * 60 / o.warm_every;
+            p.adds = true;
+
+            s.next_begins.clear();
+            warm_for = s.model;
+            warm_with = s.conversation.size();
+
+            const auto known = o.prices.find(s.model);
+            const bool priced = known != o.prices.end();
+            const price costs = priced ? known->second : price();
+
+            if(p.most) warming.reset(new jlib::apps::warm::keeper(p, [kept, priced, costs](const jlib::apps::warm::came& c) {
+                event e;
+
+                e.n = news::warmed;
+                e.text = c.failed;
+                e.priced = priced;
+                e.cost = costs.of(c.fresh + c.written + c.read, 0, c.written, c.read);
+
+                kept->emit(e);
+            }));
+        }
+
+        {
+            bool moved = false;
+
+            for(const event& e : kept->take()) { absorb(e, s, t); moved = true; }
 
             if(moved) sc.draw(t, s, prompt, caret);
         }
@@ -1611,6 +1681,8 @@ int main(int argc, char** argv) {
     //
     // The model list goes first, in the same way.
     if(probe) { probe->stop(); probe_cut->cut(); }
+
+    warming.reset();
 
     if(worker) {
         // **Abandon first.** A worker blocked on a write question would

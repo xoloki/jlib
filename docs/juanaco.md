@@ -279,6 +279,8 @@ loop = on
 | `context` | `--context` | 8192; everything a prompt comes to, see [below](#how-far-a-prompt-may-go) |
 | `tokens` | `--tokens` | 0, the server's; to Anthropic, the most that the model can |
 | `protocol` | `--protocol` | `by-url`: `anthropic` to `api.anthropic.com`, `openai` to all others, see [below](#anthropics-own-protocol-and-what-it-keeps) |
+| `warm` | `--warm` | 30: for how many minutes after a prompt that is [kept for the next one](#keeping-it-for-longer), or 0 |
+| `warm-every` | `--warm-every` | 270: how often in seconds it is read for that, less than the 300 that the server keeps it |
 | `cache` | `--cache`, `--no-cache` | on: what is sent is kept for the next request, where the protocol has that |
 | `timeout` | `--timeout` | 600 |
 | `build` | `--build` | none |
@@ -712,11 +714,21 @@ key-command = security find-generic-password -a me -s anthropic-api-key -w
 **That share is said after each prompt**, and `/stats` has it for the session, since a cache that has stopped working says nothing by itself.
 
 - **What is kept is the beginning, for as far as it is the same.** Within a prompt each round only adds to the one before. The next prompt has the last one in other words, its results taken out, so what the two have in common ends where the last one began, and juanaco has the server keep that too. To leave the results in would save the writing and cost more in the end: the conversation is three times as long then.
-- **It is kept for five minutes** after it was last read. After a longer pause the first round writes it all again, for a quarter more than it costs to send.
+- **The server keeps it for five minutes** after it was last read, and juanaco has it [do so for longer](#keeping-it-for-longer). When it is gone the next round writes it all again, for a quarter more than it costs to send.
 - **The project's instructions and the tools are kept by themselves**, so that the second prompt of a session has them from there, though it is the first to say anything about an earlier one.
 - **What changes the beginning costs that once as well**: `/model`, other instructions, another skill, `/new` and `/compact`, and the oldest prompts being left out.
 - **`price` can have what it costs**: `price = claude-sonnet-5-6 2 10 2.5 0.1` is dollars for a million tokens in, out, written to the cache and read from it. With only the first two it goes by 1.25 times what goes in and a tenth of it, which is what most of their models cost, and too much for those that read for a twentieth.
 - **`cache = off`** has nothing kept, for one prompt with one round and nothing after it, where it costs a quarter more.
+
+### Keeping it for longer
+
+**What is kept is read once more every four and a half minutes, with nothing to be answered**, which costs a twentieth of what sending it does and has the server keep it for another five. On Opus 5.6 that is two cents for 100,000 tokens, and to write them again is fifty.
+
+- **While a command runs or a question waits for you**, up to where it has cost what writing it again would: some two hours, or one with a model that reads for a tenth.
+- **For half an hour after a prompt**, `warm` in the config, with what the *next* prompt will begin with, and then it is let go. If you never come back that was twelve cents, and what it takes to write the last prompt's own part. Another prompt, `/model`, `/new`, `/compact` or leaving ends it at once.
+- **It stops by itself when it is no use**: when one fails, when one had to write more than it read, and when the machine has slept past the five minutes.
+
+`/stats` says how often that was, and what it cost, which is in the dollars on the bottom line too, and in no prompt's own.
 
 **What a model thinks goes back to it**, encrypted, for as long as the tools that it asked for are run, and it is not shown. It is tied to all that was said before it, and their server refuses it anywhere else. So it is left out when the prompt is over, and when the oldest prompts are let go of in the middle of one.
 

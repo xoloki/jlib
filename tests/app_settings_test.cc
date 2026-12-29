@@ -263,6 +263,12 @@ void protocol() {
     ok("  and is one of those", set("protocol", "on", o, s) == "protocol is openai, anthropic or by-url, not 'on'");
     ok("what is sent is kept, unless it is not to be", o.cache && set("cache", "off", o, s).empty() && !o.cache);
 
+    ok("  for half an hour after a prompt, and read in time for that", o.warm == 30 && o.warm_every == 270);
+    ok("  or for as long as somebody likes", set("warm", "0", o, s).empty() && o.warm == 0 && set("warm", "90", o, s).empty() && o.warm == 90);
+    ok("  but not when it is gone", set("warm-every", "300", o, s).find("less than the 300") != std::string::npos && set("warm-every", "0", o, s).find("less than") != std::string::npos &&
+       o.warm_every == 270 && set("warm-every", "299", o, s).empty());
+    for(const std::string bad : { "-1", "on", "", "100000" }) ok("  nor for no number: [" + bad + "]", set("warm", bad, o, s).find("warm is a number of minutes") == 0 && o.warm == 90);
+
     // The list says what a reply may come to, and a request has to say one.
     o.url = "https://api.anthropic.com/v1";
     s.model = "a";

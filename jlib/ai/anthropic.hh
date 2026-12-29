@@ -82,7 +82,8 @@ struct request {
     std::string tools;
 
     /** The most that it may write, what it thinks with it. The protocol has to
-     *  have a number. */
+     *  have a number. **With 0 it writes nothing**, and what is marked is kept, or
+     *  kept for longer; not for a stream. */
     unsigned int max_tokens = 32000;
 
     bool stream = false;
@@ -100,6 +101,9 @@ struct request {
     /** Turns in `messages` whose end is one that the *next* prompt may have in
      *  common with this one. The last two count. */
     std::vector<std::size_t> marks;
+
+    /** Whether the last turn is one that a next request has as well. */
+    bool ends_same = true;
 
     /** How much of the system turn is the same in the next request, if that is
      *  not all of it: so many bytes from its start. */

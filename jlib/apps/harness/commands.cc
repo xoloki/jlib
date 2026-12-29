@@ -537,6 +537,11 @@ bool command(const std::string& line, state& s, transcript& t,
                               std::to_string((100 * s.cache_read + s.tokens_in / 2) / std::max(1ull, s.tokens_in)) + "%) and " +
                               grouped(s.cache_written) + " written to it");
 
+        if(s.warmed || !s.not_warm.empty())
+            t.add(kind::note, "  it was read " + std::to_string(s.warmed) + (s.warmed == 1 ? " time" : " times") + " more only to be kept" +
+                              (s.warming > 0 ? ", for " + dollars(s.warming) + " of that" : std::string()) +
+                              (s.not_warm.empty() ? std::string() : "; the last time it could not be: " + s.not_warm));
+
         if(!s.counted)
             t.add(kind::note, "  no token count came back -- the server sent "
                               "no usage, so these are not zero, only unknown");

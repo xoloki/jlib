@@ -92,6 +92,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.tokens = most_tokens(o, s);
     j.native = native(o);
     j.cache = o.cache;
+    j.warm_every = o.warm_every;
     j.timeout = o.timeout;
 
     j.rounds = s.rounds;
@@ -260,8 +261,12 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         if(skill::any_offered(all)) tools.push_back(skill::make(all, may, j.context));
     }
 
-    // It is to write, and to do nothing.
-    if(j.compact) tools.clear();
+    // It is to write, and to do nothing. **But what the server has kept begins
+    // with the tools** (#548), and without them all of a long conversation would
+    // be written again: so they are there, and do nothing.
+    if(j.compact && !(j.native && j.cache)) tools.clear();
+    else if(j.compact)
+        for(jcode::tool& t : tools) t.run = [](const std::string&) -> std::string { return "error: no tools are run for this request"; };
 
     // Read again for every request, as the files are, so an edit to them
     // applies to the next prompt (#492).
@@ -362,7 +367,27 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     // How this prompt's own turn begins in what is sent, once that is known, and
     // what has been written for it.
     std::string own;
+
+    // The same for what is only to be written down, of which nothing is said.
+    std::string here;
     std::vector<std::string> written;
+
+    // **What the server has is kept while something takes its time** (#548): a
+    // command, or whoever is asked about it. Up to where it has cost what it
+    // would to write it again.
+    std::unique_ptr<warm::keeper> warming;
+    warm::clock::time_point since;
+
+    const auto warmed = [&](const warm::came& c) {
+        event e;
+
+        e.n = news::warmed;
+        e.text = c.failed;
+        e.priced = j.priced;
+        e.cost = j.costs.of(c.fresh + c.written + c.read, 0, c.written, c.read);
+
+        r.emit(e);
+    };
 
     const jcode::exchange once =
         [&](const std::vector<ai::message>& turns,
@@ -392,14 +417,16 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
         rounds++;
 
-        // What is sent, by either protocol.
-        const auto body = [&]() -> std::string {
+        if(warming) { since = warming->last(); warming.reset(); }
+
+        // What is sent, by either protocol; or by theirs, only for it to be kept.
+        const auto body = [&](bool only_kept = false) -> std::string {
             if(j.native) {
                 ai::anthropic::request req;
 
                 req.model = j.model;
-                req.stream = j.stream;
-                req.max_tokens = j.tokens;
+                req.stream = j.stream && !only_kept;
+                req.max_tokens = only_kept ? 0 : j.tokens;
                 req.tools = declared;
                 req.messages = turns;
                 req.cache = j.cache;
@@ -412,9 +439,9 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                 // end of the earlier ones, since this one is put in other words
                 // when it is over. And where the one before this had that end,
                 // which is where it is to be found now.
-                std::size_t mine = own.empty() ? 0 : turns.size();
+                std::size_t mine = here.empty() ? 0 : turns.size();
 
-                while(mine > 0 && !(turns[mine - 1].role == "user" && turns[mine - 1].content == own)) mine--;
+                while(mine > 0 && !(turns[mine - 1].role == "user" && turns[mine - 1].content == here)) mine--;
 
                 const std::size_t last = j.earlier.empty() ? 0 : j.earlier.back().size();
 
@@ -446,6 +473,8 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         util::http::fields send = sent_with(j.key, j.headers, j.native);
 
         send.add("Content-Type", "application/json");
+
+        const warm::clock::time_point begun = warm::clock::now();
 
         oa::answer a;
 
@@ -638,6 +667,21 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
         r.emit(e);
 
+        since = begun;
+
+        if(j.native && j.cache) {
+            warm::plan p;
+
+            p.url = j.url + "/messages";
+            p.send = send;
+            p.body = body(true);
+            p.last = begun;
+            p.every = std::chrono::seconds(j.warm_every);
+            p.most = warm::worth(j.costs.keep, j.costs.kept);
+
+            warming.reset(new warm::keeper(p, warmed));
+        }
+
         return a;
     };
 
@@ -708,6 +752,8 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
     for(std::size_t k = 1; k < plan.turns.size(); k++)
         opening.push_back({ plan.turns[k].first, plan.turns[k].second });
 
+    here = opening.back().content;
+
     // **Nothing that the note says is done** (#600): a block of code in it is no
     // file to be written, so it does not go the way of a reply.
     if(j.compact) {
@@ -728,7 +774,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         return;
     }
 
-    own = opening.back().content;
+    own = here;
 
     jcode::bounds within(j.rounds, j.context);
 
@@ -765,6 +811,38 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
             e.turns = jcode::remember(mine, j.request, written, plan.sent);
 
             r.emit(e);
+
+            // **And what that one will begin with**, to be kept until it comes.
+            // Not where some of the oldest will be left out of it: which, is
+            // known when it is asked for.
+            if(j.native && j.cache && !forgotten && !done.let_go) {
+                ai::anthropic::request req;
+
+                req.model = j.model;
+                req.max_tokens = 0;
+                req.tools = jcode::declare(tools);
+                req.lasting = plan.turns.front().second.size();
+                req.messages.push_back({ "system", plan.turns.front().second + jcode::about_earlier(j.resumed) });
+                req.messages.insert(req.messages.end(), earlier.begin(), earlier.end());
+
+                if(!earlier.empty()) req.marks.push_back(req.messages.size() - 1);
+
+                req.messages.insert(req.messages.end(), e.turns.begin(), e.turns.end());
+                req.marks.push_back(req.messages.size() - 1);
+
+                // It has to end with something of the user's, which is no part
+                // of what is kept.
+                req.messages.push_back({ "user", "." });
+                req.ends_same = false;
+
+                event n;
+
+                n.n = news::next;
+                n.text = req.str();
+                n.since = warming ? warming->last() : since;
+
+                r.emit(n);
+            }
         }
     }
 

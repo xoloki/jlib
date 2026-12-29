@@ -192,7 +192,7 @@ std::string request::str() const {
 
         for(std::size_t k = marks.size() > 2 ? marks.size() - 2 : 0; k < marks.size(); k++) mark(marks[k]);
 
-        if(!messages.empty()) mark(messages.size() - 1);
+        if(ends_same && !messages.empty()) mark(messages.size() - 1);
     }
 
     std::string out = "{\"model\":" + in_json(model) + ",\"max_tokens\":" + std::to_string(max_tokens);

@@ -29,6 +29,7 @@
 #include <jlib/apps/harness/fetch.hh>
 #include <jlib/apps/harness/jcode.hh>
 #include <jlib/apps/harness/monitor.hh>
+#include <jlib/apps/harness/warm.hh>
 #include <algorithm>
 #include <jlib/apps/harness/rules.hh>
 #include <jlib/apps/harness/session.hh>
@@ -248,6 +249,17 @@ struct state {
     /** Of `tokens_in`, what a cache had and what was written to it (#548). */
     unsigned long long cache_read = 0;
     unsigned long long cache_written = 0;
+
+    /** How often it was read only to be kept, what that cost, which is in `spent`
+     *  as well, and why it came to an end if it failed. */
+    unsigned int warmed = 0;
+    double warming = 0;
+    std::string not_warm;
+
+    /** What the next prompt will begin with, to be kept until then, and when the
+     *  request that last had it was begun. */
+    std::string next_begins;
+    warm::clock::time_point next_since;
 
     /** What that came to, by the prices in the config, and whether some of it
      *  was by a model with none there. */
@@ -490,6 +502,11 @@ struct options {
      *  protocol has that. */
     bool cache = true;
 
+    /** For how many minutes after a prompt it is kept for the next one, and how
+     *  often in seconds it is read for that; see warm.hh. */
+    unsigned int warm = 30;
+    unsigned int warm_every = 270;
+
     /** The build command, split on whitespace.  Empty means none at all. */
     std::string build;
 
@@ -614,6 +631,8 @@ enum class news {
     sealed,    ///< nothing more belongs to that entry
     counts,    ///< the numbers, for the status line and /stats
     ask,       ///< a question; the worker is now blocked on the answer
+    warmed,    ///< what was kept has been read, so that it is kept for longer (#548)
+    next,      ///< what the next prompt will begin with
     running,   ///< a command or the build is being run, or with no text has ended (#624)
     recalled,  ///< what was agreed to and read, for the next prompt (#519)
     layout,    ///< what lay_out() decided, for /files
@@ -657,6 +676,9 @@ struct event {
 
     // news::ask: whether yes for the session is an answer
     bool lasting = false;
+
+    // news::next: when the request that last had it was begun
+    warm::clock::time_point since;
 
     // news::recalled
     rules::memory memory;
