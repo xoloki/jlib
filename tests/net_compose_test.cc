@@ -102,7 +102,8 @@ static void headers() {
     // As headers: what is random in a Message-ID has an "X-" in it now and then.
     ok("and it says nothing of this machine or this program", !has(m, "jlib") && !has(m, "localhost") && !has(m, "\nX-") && !has(m, "\nUser-Agent:"), m);
 
-    ::setenv("TZ", "America/St_Johns", 1);
+    // Newfoundland's, but not by its name, which a machine may have no file for.
+    ::setenv("TZ", "NST3:30", 1);
     ::tzset();
     ok("half an hour to the west", has(net::compose(some()), "Date: Sun, 27 Dec 2026 06:44:08 -0330\n"), util::Headers(net::compose(some()))["Date"]);
     ::setenv("TZ", "UTC", 1);
