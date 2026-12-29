@@ -196,6 +196,19 @@ struct manner {
  */
 outcome run(const std::vector<std::string>& argv, const std::string& root, const manner& how);
 
+/**
+ * Have macOS find its compiler, before something is run that may want it (#567).
+ *
+ * `/usr/bin/cc`, `make` and `git` ask `xcrun` where the real one is. In here that
+ * complains of what is closed to it, until the answer is in `$TMPDIR`, and what
+ * it says would be sent to a model with the rest. It is tried once for each
+ * `$TMPDIR`, and not again if it was stopped or took too long, and does nothing
+ * where there is no sandbox or no Xcode. It never throws.
+ *
+ * @param how what is about to be run
+ */
+void find_compiler(const std::string& root, const manner& how);
+
 /** What one that failed in there could and could not do, for a model; empty for
  *  one that nothing was closed to. */
 std::string explain(const manner& how);

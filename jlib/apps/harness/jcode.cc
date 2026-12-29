@@ -1660,6 +1660,8 @@ std::string perform(const std::string& command, const std::string& root, sandbox
     try {
         const being_run now(may, command);
 
+        sandbox::find_compiler(root, how);
+
         const sandbox::outcome o = sandbox::run({ "/bin/bash", "-c", command }, root, how);
 
         if(!line.empty()) tell("\n");
@@ -2313,6 +2315,8 @@ std::vector<tool> toolbox(const std::string& root, const std::string& build,
                     }
 
                     const being_run now(may, build);
+
+                    sandbox::find_compiler(root, how);
 
                     const sandbox::outcome o = sandbox::run(argv, root, how);
 
