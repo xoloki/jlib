@@ -683,6 +683,55 @@ static void writing(imapserver::server& s, const std::string& cert, const std::s
     ok("and none of it went in the clear", !clear);
 }
 
+static void saving(imapserver::server& s) {
+    std::cout << "saving what came with one:\n";
+
+    // The home that own_keychain made, and that goes when it does. In any other
+    // this does nothing, and nothing is deleted here in any case.
+    const char* const h = std::getenv("HOME");
+    const std::string home = h ? h : "";
+    const bool ours = has(home, "/tmp/jlib-keychain-");
+    ok("in a home that is only for this", ours, home);
+    if(!ours) return;
+
+    const std::filesystem::path there = std::filesystem::path(home) / "Downloads";
+
+    s.put("INBOX", { 960, true, "28-Dec-2026 11:30:00 +0000", mail("Ann <ann@x.example>", "Files", "Content-Type: multipart/mixed; boundary=M\r\n\r\n--M\r\n\r\nhere they are\r\n"
+        "--M\r\nContent-Type: application/pdf; name=\"../../.evil.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nYQBi\r\n"
+        "--M\r\nContent-Type: application/zip; name=\"b.zip\"\r\nContent-Transfer-Encoding: base64\r\n\r\nUEs=\r\n--M--\r\n") });
+    s.put("INBOX", { 959, true, "28-Dec-2026 11:29:00 +0000", mail("Ann <ann@x.example>", "None", "\r\nx\r\n") });
+
+    jicama j({ "--ask", s.url() });
+    j.shows("password for");
+    j.keys(s.password + "\r");
+    j.row(0, "Files");
+    j.keys("g\r");
+    ok("they are listed", j.opened("Files") && j.shows("evil.pdf, application/pdf, 3 bytes") && j.shows("b.zip"), j.dump());
+
+    j.keys("s");
+    ok("of two, one has to be chosen", j.says("Tab goes to one of the 2") && !std::filesystem::exists(there), j.dump());
+    j.keys("\t");
+    ok("Tab does that", j.says("s saves it in ~/Downloads"), j.dump());
+    j.keys("s");
+    ok("and s saves it, by a name that is only a name", j.says("Saved as ~/Downloads/evil.pdf") && slurp((there / "evil.pdf").string()) == std::string("a\0b", 3), j.dump());
+    j.keys("s");
+    ok("again is another, and the first is as it was", j.says("Saved as ~/Downloads/evil (2).pdf") && slurp((there / "evil.pdf").string()).size() == 3, j.dump());
+    j.keys("S");
+    ok("S saves them all", j.says("Saved all 2 in ~/Downloads") && slurp((there / "b.zip").string()) == "PK" && std::filesystem::exists(there / "evil (3).pdf"), j.dump());
+
+    std::size_t n = 0;
+    std::error_code e;
+    for(const auto& f : std::filesystem::directory_iterator(there, e)) { n++; (void)f; }
+    ok("and there is nothing else", n == 4, std::to_string(n));
+
+    j.keys("J");
+    j.opened("None");
+    j.keys("s");
+    ok("where there is nothing it says so", j.says("Nothing came with this mail"), j.dump());
+    j.keys("q");
+    ok("q leaves", j.ended() == 0);
+}
+
 /** Servers that can do less, and folders with other names. */
 static void servers(imapserver::server& s, bool keychain) {
     std::cout << "other servers:\n";
@@ -863,6 +912,7 @@ static int all() {
         changes(s, keychain);
         servers(s, keychain);
         writing(s, cert, key);
+        saving(s);
 
         if(keychain) {
             ok("--accounts has whose it is", run({ "--accounts" }).all == s.url() + "\n", run({ "--accounts" }).all);

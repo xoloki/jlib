@@ -28,6 +28,7 @@
 #include <jlib/apps/mail/letter.cc>
 #include <jlib/apps/mail/message.cc>
 #include <jlib/apps/mail/parts.cc>
+#include <jlib/apps/mail/saving.cc>
 
 #include <cstddef>
 #include <cstdint>
@@ -36,7 +37,10 @@
 
 namespace mail = jlib::apps::mail;
 
-static std::string here(const std::string&, const std::string& input) { return mail::letter_in_a_box(input); }
+static std::string here(const std::string& name, const std::string& input)
+{
+    return name == mail::ATTACHMENT ? mail::attachment_in_a_box(input) : mail::letter_in_a_box(input);
+}
 
 static void plain(const std::string& s, const std::string& in)
 {
@@ -50,6 +54,16 @@ static void shown(const mail::letter& l, const std::string& in)
 
     JLIB_FUZZ_CHECK(l.pictures.size() == c.pictures.size(), in);
     for(const int i : l.pictures) JLIB_FUZZ_CHECK(i >= -1 && i < int(l.about.attachments.size()), in);
+    JLIB_FUZZ_CHECK(l.files.size() == c.links.size(), in);
+    for(const int i : l.files) JLIB_FUZZ_CHECK(i >= -1 && i < int(l.about.attachments.size()), in);
+
+    // What each would be saved as is the name of one file, in the directory that it is saved in.
+    for(const mail::attachment& a : l.about.attachments) {
+        const std::string f = mail::file_name(a.name, a.type);
+        plain(f, in);
+        JLIB_FUZZ_CHECK(!f.empty() && f.size() <= 200 && f[0] != '.' && f[0] != '-' && f.find_first_of("/\\:") == std::string::npos, in);
+    }
+
     for(std::size_t i = 0; i < c.containers.size(); i++) JLIB_FUZZ_CHECK(c.containers[i].within < int(i), in);
     for(std::size_t i = 0; i < c.regions.size(); i++) JLIB_FUZZ_CHECK(c.regions[i].within < int(i), in);
     for(const std::string& s : c.links) plain(s, in);
@@ -69,7 +83,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     const std::string in(reinterpret_cast<const char*>(data), size);
 
-    shown(mail::open(in, size % 2, here), in);
+    const mail::letter l = mail::open(in, size % 2, here);
+    shown(l, in);
+
+    // And each is as long as the list says, or it would not be saved.
+    for(std::size_t i = 0; i < l.about.attachments.size() && i < 8; i++)
+        JLIB_FUZZ_CHECK(mail::attached(in, size % 2, int(i), here).size() == l.about.attachments[i].size, in);
 
     try { shown(mail::open("", true, [&in](const std::string&, const std::string&) { return in; }), in); }
     catch(std::runtime_error&) {}

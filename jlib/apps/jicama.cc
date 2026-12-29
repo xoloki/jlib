@@ -221,7 +221,7 @@ int run(const options& o, const std::string& self) {
 int main(int argc, char** argv) {
     // First of all: in a box this is where it goes another way.
     sys::box::serve(argc, argv, { { mail::LETTER, mail::letter_in_a_box }, { mail::SUMMARIES, mail::summaries_in_a_box },
-                                  { mail::PICTURE, mail::picture_in_a_box }, { mail::ORIGIN, mail::origin_in_a_box },
+                                  { mail::PICTURE, mail::picture_in_a_box }, { mail::ATTACHMENT, mail::attachment_in_a_box }, { mail::ORIGIN, mail::origin_in_a_box },
                                   { mail::MESSAGE, mail::message_in_a_box } });
 
     for(int i = 1; i < argc; i++) if(std::string(argv[i]) == "--help") { usage(std::cout); return FINE; }

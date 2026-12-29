@@ -58,6 +58,7 @@ A mail that is HTML is shown as [jynx](jynx.md) shows a page, and most of the ke
 | Enter | open the link in jynx, which has the terminal until you leave it |
 | `z` | open what is quoted, or close it. A long quotation is one line at first |
 | `i` | show the picture that is chosen, if it came with the mail |
+| `s`, `S` | save what is chosen of what came with it, or all of it, in `~/Downloads` |
 | `t` | the plain text of a mail that came as both, and back |
 | `/`, `n`, `N` | look for words in it |
 | `J`, `K` | the next mail in the list, or the one before |
@@ -65,7 +66,9 @@ A mail that is HTML is shown as [jynx](jynx.md) shows a page, and most of the ke
 | `r`, `R`, `m` | as in the list |
 | Left | back to the list |
 
-What came with the mail is listed at its end. jicama cannot save it yet; `jmail ACCOUNT raw UID` has all of a mail.
+What came with the mail is listed at its end. Tab goes to each, and `s` saves it. If there is only one, `s` is enough.
+
+**Saving never replaces a file.** If there is one of that name, this one is `name (2).pdf`. What it is called was chosen by whoever sent it, so no directory is taken from that, it cannot be hidden, and what kind of file it is can be seen at its end. It is yours alone, and no program. On macOS it is marked as something that was downloaded, so that macOS looks at it, and asks, before it opens it. jicama itself opens nothing.
 
 Escape stops whatever is being waited for. If the server has hung up in the meantime, which they do after some minutes, jicama calls it again by itself.
 
@@ -129,4 +132,4 @@ A server that cannot move one mail alone is not asked to. The old way of deletin
 
 ## What it does not do
 
-It does not save what came with a mail, and does not keep a draft on the server. There are no conversations, and no two panes. It has no OAuth, so it cannot read a personal Outlook account. Only the first 2 MB of the text of a mail are shown, and it says so.
+It does not keep a draft on the server. There are no conversations, and no two panes. It has no OAuth, so it cannot read a personal Outlook account. Only the first 2 MB of the text of a mail are shown, and it says so.
