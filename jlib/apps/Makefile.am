@@ -81,8 +81,18 @@ EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/picture
              jhttpd.conf.example jhttpd.service.example \
              jhttpd.logrotate.example
 
+# Nothing where it is not built, so that whoever links one of these without a
+# need of it is not what keeps a build without it from working.
+if HAVE_SODIUM
 JCRYPT_LA  = $(top_builddir)/jlib/crypt/libjcrypt.la
+else
+JCRYPT_LA  =
+endif
+if HAVE_GPGME
 JGPG_LA    = $(top_builddir)/jlib/crypt/libjgpg.la
+else
+JGPG_LA    =
+endif
 JNET_LA    = $(top_builddir)/jlib/net/libjnet.la
 JSYS_LA    = $(top_builddir)/jlib/sys/libjsys.la
 JUTIL_LA   = $(top_builddir)/jlib/util/libjutil.la

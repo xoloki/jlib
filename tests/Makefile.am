@@ -9,8 +9,18 @@ EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh httpserver.h
 JSYS_LA   = $(top_builddir)/jlib/sys/libjsys.la
 JUTIL_LA  = $(top_builddir)/jlib/util/libjutil.la
 JAI_LA    = $(top_builddir)/jlib/ai/libjai.la
+# Nothing where it is not built, so that whoever links one of these without a
+# need of it is not what keeps a build without it from working.
+if HAVE_SODIUM
 JCRYPT_LA = $(top_builddir)/jlib/crypt/libjcrypt.la
+else
+JCRYPT_LA =
+endif
+if HAVE_GPGME
 JGPG_LA = $(top_builddir)/jlib/crypt/libjgpg.la
+else
+JGPG_LA =
+endif
 JNET_LA   = $(top_builddir)/jlib/net/libjnet.la
 JMEDIA_LA = $(top_builddir)/jlib/media/libjmedia.la
 JX_LA     = $(top_builddir)/jlib/x/libjx.la
