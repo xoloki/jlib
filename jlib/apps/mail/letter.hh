@@ -57,14 +57,22 @@ struct letter {
      * that is not here but somewhere on the web.
      */
     std::vector<int> pictures;
+
+    /**
+     * And which each link is, or -1 for one that goes somewhere, which are all
+     * that the mail has: those that are not were made here, at its end.
+     */
+    std::vector<int> files;
 };
 
 /** The names of what is done in the box. */
 extern const char* const LETTER;
 extern const char* const PICTURE;
+extern const char* const ATTACHMENT;
 
 std::string letter_in_a_box(const std::string& asked);
 std::string picture_in_a_box(const std::string& asked);
+std::string attachment_in_a_box(const std::string& asked);
 
 /** @param html as options::html, and the width is whoever shows it's */
 letter open(const std::string& raw, bool html, const elsewhere& box);
@@ -76,6 +84,9 @@ letter open(const std::string& raw, bool html, const elsewhere& box);
  * @throws util::image::error if there is none to be had of it
  */
 util::image::picture picture(const std::string& raw, bool html, int which, std::size_t width, std::size_t height, const elsewhere& box);
+
+/** The bytes of one that came with a mail, whatever they are. */
+std::string attached(const std::string& raw, bool html, int which, const elsewhere& box);
 
 /** Text that is not HTML, as part of a page: its quotations and its links. */
 util::page::content written(const std::string& text, bool flowed = false);

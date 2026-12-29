@@ -35,6 +35,7 @@ namespace mail {
 
 const char* const LETTER = "mail-letter";
 const char* const PICTURE = "mail-picture";
+const char* const ATTACHMENT = "mail-attachment";
 
 namespace {
 
@@ -391,6 +392,9 @@ void around(letter& l) {
     l.page.blocks.insert(l.page.blocks.begin(), { subject, paragraph(says), rule });
     l.page.title = subject.text.front().text;
 
+    // All that there are now go where the mail says.
+    l.files.assign(l.page.links.size(), -1);
+
     bool first = true;
 
     for(std::size_t i = 0; i < m.attachments.size(); i++) {
@@ -411,6 +415,11 @@ void around(letter& l) {
             b.text.back().picture = int(l.page.pictures.size());
             l.page.pictures.push_back({ "cid:", name });
             l.pictures.push_back(int(i));
+        }
+        else {
+            b.text.back().link = int(l.page.links.size());
+            l.page.links.push_back("");
+            l.files.push_back(int(i));
         }
 
         b.text.push_back({ ", " + a.type + ", " + how_large(a.size), page::PLAIN, -1 });
@@ -689,6 +698,27 @@ std::string picture_in_a_box(const std::string& asked) {
     t.part(net::Email(std::string(in.string())));
 
     return browser::decoded(how_large + t.bytes);
+}
+
+std::string attachment_in_a_box(const std::string& asked) {
+    unpacked in(asked);
+
+    const bool html = in.number() != 0;
+    const std::size_t which = in.number();
+
+    the_one t(html, which);
+    t.part(net::Email(std::string(in.string())));
+
+    return t.bytes;
+}
+
+std::string attached(const std::string& raw, bool html, int which, const elsewhere& box) {
+    std::string asked;
+    put(asked, std::size_t(html));
+    put(asked, std::size_t(which));
+    put(asked, raw);
+
+    return box(ATTACHMENT, asked);
 }
 
 util::image::picture picture(const std::string& raw, bool html, int which, std::size_t width, std::size_t height, const elsewhere& box) {

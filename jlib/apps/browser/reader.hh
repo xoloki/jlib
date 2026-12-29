@@ -148,6 +148,9 @@ public:
     /** Where the link that is chosen goes, or empty. */
     std::string link() const;
 
+    /** Which one that is, in content::links, or -1. */
+    int link_number() const { return m_chosen < 0 ? -1 : m_spots[std::size_t(m_chosen)].link; }
+
     /** The field that is chosen, in fields(), or -1. */
     int field() const { return m_chosen < 0 ? -1 : m_spots[std::size_t(m_chosen)].field; }
 

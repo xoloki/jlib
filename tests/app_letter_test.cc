@@ -94,6 +94,7 @@ static void is(const std::string& what, const std::string& got, const std::strin
 static bool has(const std::string& s, const std::string& what) { return s.find(what) != std::string::npos; }
 
 static std::string here(const std::string& name, const std::string& input) {
+    if(name == mail::ATTACHMENT) return mail::attachment_in_a_box(input);
     return name == mail::LETTER ? mail::letter_in_a_box(input) : mail::picture_in_a_box(input);
 }
 
@@ -212,6 +213,16 @@ static void parts() {
 
     const jlib::util::image::picture p = mail::picture(pictured(), true, 0, 400, 300, here);
     ok("which can be seen", p.width == 8 && p.height == 8 && p.rgba.size() == 256 && p.rgba[0] > 200 && p.rgba[1] < 50);
+
+    ok("each of them as it came", mail::attached(pictured(), true, 1, here) == red() && mail::attached(pictured(), true, 2, here) == "xyz" && mail::attached(pictured(), true, 7, here).empty());
+    ok("one that is no picture can be chosen, and is no link of the mail's", l.files == std::vector<int>{ 2 } && l.page.links == std::vector<std::string>{ "" });
+
+    // A mail can have a link that goes nowhere, and that is not one of these.
+    const mail::letter sly = mail::open("Content-Type: multipart/mixed; boundary=M\r\n\r\n--M\r\nContent-Type: text/html\r\n\r\n<a href=\"\">x</a> <a href=\"https://x.example/\">y</a>\r\n"
+        "--M\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nx\r\n--M--\r\n", true, here);
+    int made = 0;
+    for(const int f : sly.files) made += f >= 0;
+    ok("whatever links it has", sly.files.size() == sly.page.links.size() && made == 1 && sly.files.back() == 0, std::to_string(sly.files.size()));
 
     std::string why;
     try { mail::picture(pictured(), true, 2, 400, 300, here); } catch(jlib::util::image::error& e) { why = e.what(); }

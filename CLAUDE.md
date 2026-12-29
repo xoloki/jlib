@@ -48,7 +48,8 @@ Dependency direction: `sys` ← `util` ← `crypt` ← `net`; `gl` ← `glu` ←
   queue that no key ends, on a connection of its own; what is only fetched is cut
   off. `mail/letter` makes a page of a mail, in a box, for `browser/reader` to go
   about in; whatever that box says is held to being a page that can be shown.
-  `mail/writing` is what `$EDITOR` is given and what is made of it afterwards.
+  `mail/writing` is what `$EDITOR` is given and what is made of it afterwards, and
+  `mail/saving` names a file by what a stranger called it, and replaces none.
   `mail/listing` is the list without a terminal, `mail/panes` draws it over
   `browser/screen`, and `mail/tui` is the keys and what is waited for, each on a
   thread that a `sys::cutoff` ends. Passwords are in `sys::keychain`.

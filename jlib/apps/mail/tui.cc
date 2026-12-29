@@ -26,6 +26,7 @@
 #include <jlib/apps/mail/letter.hh>
 #include <jlib/apps/mail/listing.hh>
 #include <jlib/apps/mail/panes.hh>
+#include <jlib/apps/mail/saving.hh>
 #include <jlib/apps/mail/writing.hh>
 
 #include <jlib/net/compose.hh>
@@ -99,6 +100,7 @@ const char* const HELP =
     "  Enter            open the link, in jynx; or what is folded\n"
     "  z                open all that is quoted, or close it\n"
     "  i                show the picture that is chosen, if it came with the mail\n"
+    "  s, S             save what is chosen of what came with it, or all, in ~/Downloads\n"
     "  t                the plain text of it, or the page that it is\n"
     "  /                words in this mail       n, N           the next, the one before\n"
     "  J, K             the next mail in the list, or the one before\n"
@@ -257,13 +259,12 @@ struct errand {
         }
     }
 
-    elsewhere box() const {
-        return [cut = cut](const std::string& name, const std::string& input) {
+    /** @param output the most that may come out of it: a page of the most text there may be, or a picture, is well under this */
+    elsewhere box(std::size_t output = std::size_t(16) << 20) const {
+        return [cut = cut, output](const std::string& name, const std::string& input) {
             sys::box::limits most;
             most.memory = memory_for(input.size());
-
-            // A page of the most text there may be, or a picture, is well under this.
-            most.output = std::size_t(16) << 20;
+            most.output = output;
 
             return sys::box::run(name, input, most, cut.get());
         };
@@ -364,6 +365,8 @@ private:
     void shown(letter l, const std::shared_ptr<const std::string>& raw, unsigned long uid, bool html);
     void follow();
     void look_at(int picture);
+    int chosen_file() const;
+    void save_files(bool all);
     void browse(const std::string& url);
     int lend(std::vector<std::string> argv, std::string& wrong);
 
@@ -917,7 +920,7 @@ void mailer::shown(letter l, const std::shared_ptr<const std::string>& raw, unsi
 std::string mailer::about_picture(int which) {
     const int part = m_letter->pictures.at(std::size_t(which));
 
-    if(part >= 0) return m_page->is_open(which) ? "i closes the picture" : "i shows the picture, which came with the mail";
+    if(part >= 0) return m_page->is_open(which) ? "i closes the picture" : "i shows the picture, which came with the mail, and s saves it";
 
     return "This picture is not in the mail, and is not fetched: " + m_letter->page.pictures.at(std::size_t(which)).url;
 }
@@ -933,6 +936,46 @@ void mailer::look_at(int which) {
         const auto p = std::make_shared<util::image::picture>(mail::picture(*raw, html, part, 400, 300, e.box()));
 
         e.then = [=] { page->open_picture(which, std::move(*p)); };
+    });
+}
+
+/** Which of what came with the mail is chosen, or -1. */
+int mailer::chosen_file() const {
+    if(const int link = m_page->link_number(); link >= 0 && std::size_t(link) < m_letter->files.size()) return m_letter->files[std::size_t(link)];
+    if(const int picture = m_page->picture(); picture >= 0) return m_letter->pictures.at(std::size_t(picture));
+
+    return -1;
+}
+
+void mailer::save_files(bool all) {
+    const std::vector<attachment>& there = m_letter->about.attachments;
+    std::vector<int> which;
+
+    if(there.empty()) return say("Nothing came with this mail");
+
+    if(all) for(std::size_t i = 0; i < there.size(); i++) which.push_back(int(i));
+    else if(const int one = chosen_file(); one >= 0) which.push_back(one);
+    else if(there.size() == 1) which.push_back(0);
+    else return say("Tab goes to one of the " + std::to_string(there.size()) + " that came with it, and S saves them all");
+
+    const char* const home = std::getenv("HOME");
+    if(!home || !*home) return say("There is no home to save it in", true);
+
+    const std::string directory = std::string(home) + "/Downloads";
+
+    begin(which.size() == 1 ? "Saving it" : "Saving them", [=, this, raw = m_raw, html = m_html](errand& e) {
+        std::string last;
+
+        for(const int i : which) {
+            const attachment& a = there[std::size_t(i)];
+            const std::string bytes = attached(*raw, html, i, e.box(raw->size() + 1024));
+
+            if(e.cut->is_cut()) throw std::runtime_error("stopped");
+            if(bytes.size() != a.size) throw std::runtime_error("what came out of the mail is not what it said there is");
+            last = save(directory, file_name(a.name, a.type), bytes);
+        }
+
+        e.then = [=, this] { say(which.size() == 1 ? "Saved as ~/Downloads" + last.substr(directory.size()) : "Saved all " + std::to_string(which.size()) + " in ~/Downloads"); };
     });
 }
 
@@ -1283,6 +1326,7 @@ void mailer::follow() {
     const std::string to = m_page->link();
 
     if(to.empty()) {
+        if(m_page->link_number() >= 0) return say("s saves it in ~/Downloads");
         if(m_page->picture() >= 0) return look_at(m_page->picture());
         return say("Nothing is chosen: Tab goes to the next");
     }
@@ -1450,6 +1494,8 @@ void mailer::key_in_page(int c) {
     case '\r': case '\n': case terminal::ENTER: follow(); break;
     case 'z': r.unfold_all(); break;
     case 't': show(m_raw, m_uid, !m_html); break;
+    case 's': save_files(false); break;
+    case 'S': save_files(true); break;
     case 'J': next(1); break;
     case 'K': next(-1); break;
     case '/': asking(ask::words); break;
@@ -1527,7 +1573,7 @@ void mailer::draw() {
     else if(m_at == place::letter) {
         const int picture = m_page->picture();
 
-        m_view.says = !m_page->link().empty() ? m_page->link() + (picture >= 0 && m_letter->pictures.at(std::size_t(picture)) >= 0 ? "   " + about_picture(picture) : "")
+        m_view.says = m_page->link_number() >= 0 && m_page->link().empty() ? "s saves it in ~/Downloads" : !m_page->link().empty() ? m_page->link() + (picture >= 0 && m_letter->pictures.at(std::size_t(picture)) >= 0 ? "   " + about_picture(picture) : "")
             : picture >= 0 ? about_picture(picture) : whose(m_letter->about.from);
     }
     else if(m_at == place::review) {
