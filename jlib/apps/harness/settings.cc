@@ -358,6 +358,22 @@ std::string apply(const setting& v, options& o, state& s) {
         return "";
     }
     if(n == "cache") return onoff(o.cache);
+
+    if(n == "warm") {
+        if(!number(24 * 60)) return "warm is a number of minutes, or 0 for not at all, not '" + v.value + "'";
+
+        o.warm = unsigned(u);
+
+        return "";
+    }
+
+    if(n == "warm-every") {
+        if(!number(299) || !u) return "warm-every is a number of seconds, less than the 300 that it is kept, not '" + v.value + "'";
+
+        o.warm_every = unsigned(u);
+
+        return "";
+    }
     if(n == "stream") return onoff(o.stream);
     if(n == "color") return onoff(o.color);
     if(n == "mouse") return onoff(o.mouse);

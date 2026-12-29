@@ -63,6 +63,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -218,6 +219,16 @@ struct script {
     std::size_t cache_read = 0;
     std::size_t cache_written = 0;
 
+    /** For how many seconds after it was last read each of them is, or 0 for as
+     *  long as this runs, and when that was. */
+    double kept_for = 0;
+    std::map<std::string, std::chrono::steady_clock::time_point> last_read;
+
+    /** Requests that wanted no answer and only had something kept, which are not
+     *  in `requests`, and the last of them. */
+    std::atomic<int> warmed{0};
+    std::string warm_body;
+
     /** And how what was read ends, which says how far that goes. */
     std::string cache_upto;
 
@@ -283,6 +294,7 @@ struct native_request {
         max_tokens = unsigned(root->get("max_tokens").int_or(-1));
 
         if(!root->has("max_tokens")) return "max_tokens: Field required";
+        if(!max_tokens && asked.stream) return "max_tokens: must be at least 1 when `stream` is true";
 
         std::string so_far = root->has("tools") ? without_marks(root->arr("tools")->str()) : "";
         std::size_t marks = 0;
@@ -506,6 +518,9 @@ inline void serve(sys::socketstream& s, script& sc) {
         sc.last_authorization = q.fields().get("Authorization");
         sc.last_sent = q.fields().get(sc.models_need);
         sc.requests++;
+
+        const std::string last = sc.last_body;
+
         sc.last_body = body;
 
         // The request decides.  Lenient about a body that will not parse:
@@ -547,15 +562,31 @@ inline void serve(sys::socketstream& s, script& sc) {
 
             sc.cache_upto.clear();
 
+            const auto now = std::chrono::steady_clock::now();
+
+            if(sc.kept_for > 0)
+                for(auto it = sc.kept.begin(); it != sc.kept.end(); )
+                    if(std::chrono::duration<double>(now - sc.last_read[it->first]).count() > sc.kept_for) it = sc.kept.erase(it);
+                    else ++it;
+
             for(const std::size_t mark : theirs.marks_at)
                 for(std::size_t back = 0; back < 20 && back <= mark; back++) {
                     const std::string& all = theirs.places[mark - back];
 
-                    if(!sc.kept.count(all) || all.size() <= sc.cache_read) continue;
+                    if(!sc.kept.count(all)) continue;
 
-                    sc.cache_read = all.size();
-                    sc.cache_upto = all.substr(all.size() - std::min<std::size_t>(all.size(), 200));
+                    // Each mark has its own that it finds, which is then read.
+                    sc.last_read[all] = now;
+
+                    if(all.size() > sc.cache_read) {
+                        sc.cache_read = all.size();
+                        sc.cache_upto = all.substr(all.size() - std::min<std::size_t>(all.size(), 200));
+                    }
+
+                    break;
                 }
+
+            for(const std::string& m : theirs.marked) if(!sc.kept.count(m)) sc.last_read[m] = now;
 
             for(const std::string& m : theirs.marked) { sc.kept[m] = m.size(); sc.cache_written = std::max(sc.cache_written, m.size()); }
 
@@ -590,6 +621,22 @@ inline void serve(sys::socketstream& s, script& sc) {
                     break;
                 }
             }
+        }
+
+        // Nothing is to be said to it.
+        if(sc.native && sc.refused.empty() && !theirs.max_tokens) {
+            sc.warm_body = body;
+            sc.last_body = last;
+            sc.requests--;
+            sc.warmed++;
+
+            const std::string done = "{\"id\":\"msg_0\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":\"max_tokens\",\"stop_details\":null,"
+                                     "\"usage\":{\"input_tokens\":1,\"cache_creation_input_tokens\":" + std::to_string(sc.cache_written / 4) + ",\"cache_read_input_tokens\":" +
+                                     std::to_string(sc.cache_read / 4) + ",\"output_tokens\":0}}";
+
+            s << "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " << done.size() << "\r\nConnection: keep-alive\r\n\r\n" << done << std::flush;
+
+            continue;
         }
 
         if(!sc.refused.empty()) {

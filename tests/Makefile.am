@@ -183,6 +183,7 @@ TESTS = \
 	app_rules_test \
 	app_sandbox_test \
 	app_undo_test \
+	app_warm_test \
 	app_session_test \
 	app_settings_test \
 	app_jcode_run_test \
@@ -656,6 +657,11 @@ app_monitor_test_LDADD    = $(JUTIL_LA) $(JSYS_LA)
 app_undo_test_SOURCES  = app_undo_test.cc $(top_srcdir)/jlib/apps/harness/undo.cc
 app_undo_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_undo_test_LDADD    = $(JSYS_LA)
+
+# What a server has in its cache, kept for longer than it keeps it (#548).
+app_warm_test_SOURCES  = app_warm_test.cc scripted.hh $(top_srcdir)/jlib/apps/harness/warm.cc
+app_warm_test_CPPFLAGS = $(AM_CPPFLAGS)
+app_warm_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # Where juanaco keeps its sessions (#503).  A turn is stored as ai::openai
 # writes one, so it needs libjai.

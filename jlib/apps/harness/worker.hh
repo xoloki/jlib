@@ -177,6 +177,7 @@ struct job {
 
     bool native = false;            ///< see juanaco::native() (#548)
     bool cache = true;              ///< see options::cache
+    unsigned int warm_every = 270;  ///< see options::warm_every
 
     unsigned int rounds = 0;        ///< 0 for no limit; see state::rounds
     unsigned int attempts = 3;

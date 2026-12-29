@@ -130,8 +130,16 @@ static void kept() {
        refused(r).empty(), r.str());
     r.lasting = 0;
 
+    r.marks = { 12, 13 };
+    ok("each once where they are not the same", times(r.str(), KEEP) == 3 && refused(r).empty(), r.str());
     r.marks = { 13, 13 };
     ok("one that is named twice is marked once", times(r.str(), KEEP) == 2 && refused(r).empty(), r.str());
+
+    r.marks = { 12 };
+    r.ends_same = false;
+    r.max_tokens = 0;
+    ok("where the end is another each time, not that", times(r.str(), KEEP) == 2 && !has(r.str(), "\"last\"," + KEEP) && has(r.str(), "\"max_tokens\":0,") && refused(r).empty(), r.str());
+    r.ends_same = true;
 
     r.messages[4].content = "";
     r.marks = { 4 };
