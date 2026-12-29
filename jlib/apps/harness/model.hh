@@ -29,6 +29,7 @@
 #include <jlib/apps/harness/fetch.hh>
 #include <jlib/apps/harness/jcode.hh>
 #include <jlib/apps/harness/monitor.hh>
+#include <algorithm>
 #include <jlib/apps/harness/rules.hh>
 #include <jlib/apps/harness/session.hh>
 #include <jlib/apps/harness/undo.hh>
@@ -53,8 +54,15 @@ struct price {
     double in = 0;
     double out = 0;
 
-    double of(unsigned long long read, unsigned long long wrote) const {
-        return (in * double(read) + out * double(wrote)) / 1e6;
+    /** For a million that were written to a cache, and that were read from it. */
+    double keep = 0;
+    double kept = 0;
+
+    /** @param read all that was sent, what the cache had with it */
+    double of(unsigned long long read, unsigned long long wrote, unsigned long long cache_written = 0, unsigned long long cache_read = 0) const {
+        const unsigned long long cached = std::min(read, cache_written + cache_read);
+
+        return (in * double(read - cached) + out * double(wrote) + keep * double(cache_written) + kept * double(cache_read)) / 1e6;
     }
 };
 
@@ -236,6 +244,10 @@ struct state {
     // which says which it is.
     unsigned long long tokens_in = 0;
     unsigned long long tokens_out = 0;
+
+    /** Of `tokens_in`, what a cache had and what was written to it (#548). */
+    unsigned long long cache_read = 0;
+    unsigned long long cache_written = 0;
 
     /** What that came to, by the prices in the config, and whether some of it
      *  was by a model with none there. */
@@ -468,6 +480,16 @@ struct options {
      */
     double timeout = 600;
 
+    /**
+     * Which protocol the server speaks (#548): with nothing said, Anthropic's
+     * own where `url` is theirs, and OpenAI's anywhere else. See native().
+     */
+    enum class speech { by_url, openai, anthropic } protocol = speech::by_url;
+
+    /** Whether what is sent is to be kept for the next request, where the
+     *  protocol has that. */
+    bool cache = true;
+
     /** The build command, split on whitespace.  Empty means none at all. */
     std::string build;
 
@@ -612,6 +634,8 @@ struct event {
     // news::counts
     unsigned long long tokens_in = 0;
     unsigned long long tokens_out = 0;
+    unsigned long long cache_read = 0;
+    unsigned long long cache_written = 0;
     unsigned int context_used = 0;
     bool has_usage = false;
     bool priced = false;

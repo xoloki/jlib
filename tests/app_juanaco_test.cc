@@ -6740,6 +6740,139 @@ int main() {
     }
 
     {
+        // **The endpoint refuses what Anthropic's does**, a conversation that is
+        // not the one that something was thought in with it; see scripted.hh. So
+        // that it answers at all says that what is sent is right.
+        std::cout << "\nAnthropic's own protocol (#548):\n";
+
+        tests::tree tr;
+        tr.put("a.cc", "int a;\n");
+        tr.put("AGENTS.md", "Be brief. " + std::string(3000, 'i') + "\n");
+
+        const auto start = [&](const std::vector<std::string>& extra) {
+            std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--protocol", "anthropic", "--model", "m", "--price", "m 2 10 2.5 0.1", "--context", "16384" };
+
+            argv.insert(argv.end(), extra.begin(), extra.end());
+
+            std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+            until(*p, [](const tests::vt& v) { return v.shows("/help lists"); }, 10.0);
+
+            return p;
+        };
+
+        const auto asks = [&](tests::pty& p, const std::string& prompt, int rounds) {
+            const int n = sc.requests + rounds;
+
+            p.send(prompt + "\r");
+
+            return until(p, [&](const tests::vt& v) { return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+        };
+
+        const auto quit = [](tests::pty& p) {
+            p.send("/quit\r");
+
+            ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+        };
+
+        sc.kept.clear();
+        sc.calls_as_text = false;
+
+        int rounds = 4;
+
+        const std::function<std::vector<oa::call>(int, const std::string&)> ask_rounds = [&rounds](int round, const std::string&) {
+            return round >= rounds - 1 ? std::vector<oa::call>() : std::vector<oa::call>{ { "toolu_" + std::to_string(round), "read_file", "{\"path\":\"a.cc\",\"first\":" + std::to_string(round + 1) + "}" },
+                                                                                 { "toolu_b" + std::to_string(round), "list_files", "{\"match\":\"*.cc\", \"path\":\"\"}" } };
+        };
+        sc.asks = ask_rounds;
+        sc.content = "It is an int.";
+
+        ::setenv("THE_KEY", "sk-one", 1);
+
+        std::unique_ptr<tests::pty> p = start({ "--key-command", "printenv THE_KEY" });
+
+        ok("four rounds, with what was thought in each sent back", asks(*p, "what is it", 4) && sc.native && sc.refused.empty() && shown(*p).shows("It is an int."),
+           sc.refused + shown(*p).dump());
+        ok("  the key is where they have it", sc.last_key == "sk-one" && sc.last_version == "2026-10-21" && sc.last_authorization.empty(), sc.last_key);
+        ok("  and the model is not told of markup", sc.last_body.find("tool_call>") == std::string::npos && sc.last_body.find("read_file, search") != std::string::npos);
+        ok("  most of the last one was read from the cache", sc.cache_read > 3 * sc.cache_written && sc.cache_written > 0,
+           std::to_string(sc.cache_read) + " " + std::to_string(sc.cache_written));
+        ok("  which is said, with what it came to", shown(*p).shows("% from the cache), 80 out, $0.0") && !shown(*p).shows("did not parse"), shown(*p).dump());
+
+        // The second prompt's system turn says something about the first.
+        const int before = sc.requests;
+        std::string upto;
+        sc.asks = [&](int round, const std::string&) { if(!round && sc.requests == before + 1) upto = sc.cache_upto; return std::vector<oa::call>(); };
+        // An answer of its own, to be told by below.
+        sc.content = "Fine then.";
+        ok("the second prompt finds what is the same in both, the instructions with it", asks(*p, "ok", 1) && sc.refused.empty() && upto.find("iiii") != std::string::npos, upto);
+        sc.asks = ask_rounds;
+
+        // The first prompt is in other words now. Of so many rounds that the end
+        // of the one before is not found by looking back from the end of this.
+        rounds = 13;
+        sc.content = "It still is.";
+        ok("the next prompt, of more rounds than are looked back over", asks(*p, "and again", 13) && sc.refused.empty(), sc.refused + shown(*p).dump());
+
+        sc.asks = nullptr;
+        sc.calls.clear();
+        ok("  and one more", asks(*p, "thanks", 1) && sc.refused.empty(), sc.refused + shown(*p).dump());
+        ok("  finds all that the one before it had in common with it", sc.cache_upto.find("Fine then.") != std::string::npos, sc.cache_upto);
+        ok("  and the one after that, where that one ended", asks(*p, "bye", 1) && sc.refused.empty() && sc.cache_upto.find("It still is.") != std::string::npos, sc.cache_upto);
+        sc.content = "It is an int.";
+        ok("  with nothing in it of what was thought before", sc.last_body.find("\"thinking\"") == std::string::npos);
+
+        p->send("/stats\r");
+        ok("/stats has the share", until(*p, [](const tests::vt& v) { return v.shows("were read from the cache ("); }, 10.0), shown(*p).dump());
+
+        p->send("/compact\r");
+        ok("/compact works in it", until(*p, [](const tests::vt& v) { return v.shows("it goes on from that note"); }, 20.0) && sc.refused.empty(), sc.refused + shown(*p).dump());
+        quit(*p);
+
+        p = start({ "--resume" });
+        ok("a session goes on in it", asks(*p, "go on", 1) && sc.refused.empty(), sc.refused + shown(*p).dump());
+        quit(*p);
+
+        // How it ends otherwise.
+        p = start({});
+        sc.stop = "refusal";
+        ok("a model that will not answer says so", asks(*p, "do it", 1) && shown(*p).shows("the model would not answer: This is not to be done"), shown(*p).dump());
+        sc.stop = "error";
+        ok("a server that stops in the middle", asks(*p, "do it", 1) && shown(*p).shows("the server could not go on: Overloaded"), shown(*p).dump());
+        sc.stop = "max_tokens";
+        ok("a reply that is too long", asks(*p, "do it", 1) && shown(*p).shows("the reply was cut off"), shown(*p).dump());
+        sc.calls = { { "toolu_x", "run", "{\"command\":\"touch made\",\"writes\":true}" } };
+        ok("  with half of a call, which is not made", asks(*p, "do it", 1) && question_on(shown(*p)).empty() && tr.get("made").empty(), shown(*p).dump());
+        sc.stop.clear();
+        sc.calls.clear();
+        ok("  and it goes on after all of those", asks(*p, "well", 1) && sc.refused.empty() && shown(*p).shows("It is an int."), sc.refused + shown(*p).dump());
+        quit(*p);
+
+        p = start({ "--no-cache", "--no-stream" });
+        sc.asks = [](int round, const std::string&) { return round ? std::vector<oa::call>() : std::vector<oa::call>{ { "toolu_1", "read_file", "{\"path\":\"a.cc\"}" } }; };
+        ok("all at once, and with nothing kept", asks(*p, "what is it", 2) && sc.refused.empty() && sc.last_body.find("cache_control") == std::string::npos &&
+           shown(*p).shows("It is an int.") && !shown(*p).shows("from the cache"), sc.refused + shown(*p).dump());
+        quit(*p);
+
+        // Let go of what is oldest in the middle of a prompt.
+        for(int i = 0; i < 3; i++) tr.put("big" + std::to_string(i) + ".cc", std::string(9000, 'b') + "\n");
+        sc.asks = nullptr;
+        sc.content = std::string(6000, 'w');
+        p = start({ "--no-compact", "--context", "12000" });
+        for(const char* const one : { "one", "two" }) asks(*p, one, 1);
+        sc.asks = [](int round, const std::string&) {
+            return round >= 3 ? std::vector<oa::call>() : std::vector<oa::call>{ { "toolu_" + std::to_string(round), "read_file", "{\"path\":\"big" + std::to_string(round) + ".cc\"}" } };
+        };
+        sc.content = "Read.";
+        ok("prompts that are let go of on the way", asks(*p, "read them", 4) && sc.refused.empty() && shown(*p).shows("oldest earlier prompt(s) on the way"), sc.refused + shown(*p).dump());
+        quit(*p);
+
+        sc.asks = nullptr;
+        sc.calls.clear();
+        ::unsetenv("THE_KEY");
+    }
+
+    {
         std::cout << "\na server that never answers:\n";
 
         sc.hang = true;

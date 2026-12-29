@@ -357,7 +357,7 @@ std::size_t estimate_tokens(const std::string& text) {
 }
 
 std::string system_prompt(const std::vector<tool>& tools, format want,
-                          const std::string& example)
+                          const std::string& example, bool markup)
 {
     // The real file when there is one to show, because the example is what
     // a model copies (#465); see PLACEHOLDER.
@@ -394,7 +394,8 @@ std::string system_prompt(const std::vector<tool>& tools, format want,
         // markup is the half of the contract this end controls -- the same
         // arrangement as the filename-and-fence rules above, and for the same
         // reason.
-        asking += ".\n\nTo call one, answer with exactly this and nothing "
+        if(!markup) asking += ".\n";
+        else asking += ".\n\nTo call one, answer with exactly this and nothing "
                   "else:\n\n<tool_call>\n{\"name\": \"the tool\", "
                   "\"arguments\": {\"...\": \"...\"}}\n</tool_call>\n";
     }
@@ -457,7 +458,7 @@ std::string system_prompt(const std::vector<tool>& tools, format want,
 
 plan lay_out(const std::string& request, const std::vector<source>& files,
              std::size_t budget, const std::vector<tool>& tools, format want,
-             const source& instructions)
+             const source& instructions, bool markup)
 {
     plan out;
 
@@ -468,7 +469,7 @@ plan lay_out(const std::string& request, const std::vector<source>& files,
     // file has, so copying it costs a refusal rather than a file.
     const std::string system =
         system_prompt(tools, want, files.size() == 1 ? files[0].name
-                                                     : std::string());
+                                                     : std::string(), markup);
 
     // The two that are never dropped, costed first: without the system turn
     // the reply is in no format at all, and without the request there is
@@ -2384,7 +2385,8 @@ conversation converse(std::vector<ai::message> turns,
     // **Before a call is refused** (#600). A quarter at once, since each time
     // is one that the server has the conversation to read again from its start.
     const auto make_room = [&](std::size_t need) {
-        if(!within.context || used + need + answer <= within.context) return;
+        // Exactly full is full, as it is below, where it would be the end.
+        if(!within.context || used + need + answer < within.context) return;
 
         while(!earlier.empty() && used + need + answer > within.context - within.context / 4) {
             const std::size_t n = std::min(earlier.front(), turns.size() - 1);
@@ -2393,6 +2395,11 @@ conversation converse(std::vector<ai::message> turns,
             for(std::size_t i = 1; i <= n; i++) freed += cost_of(turns[i]);
 
             turns.erase(turns.begin() + 1, turns.begin() + 1 + std::ptrdiff_t(n));
+
+            // What was thought is tied to all that was before it (#548), and
+            // would be refused with less. All of it or none.
+            for(ai::message& m : turns) m.blocks.clear();
+
             earlier.erase(earlier.begin());
 
             used -= std::min(used, freed);
@@ -2430,7 +2437,10 @@ conversation converse(std::vector<ai::message> turns,
         // here, because only structured calls continue it. The same
         // calls_in() jserve uses, so a reply means the same either way;
         // against jserve this finds nothing, the server having taken them.
-        if(a.calls.empty() && !tools.empty()) {
+        //
+        // Not where the reply goes back as it came: what is taken out of it here
+        // would be in it there.
+        if(a.calls.empty() && !tools.empty() && a.blocks.empty()) {
             std::string rest;
 
             std::vector<ai::openai::call> lifted =
@@ -2477,6 +2487,8 @@ conversation converse(std::vector<ai::message> turns,
         for(std::size_t i = 0; i < a.calls.size(); i++)
             said.tool_calls.push_back({ a.calls[i].id, a.calls[i].name,
                                         a.calls[i].arguments });
+
+        said.blocks = a.blocks;
 
         turns.push_back(said);
 
@@ -3244,6 +3256,9 @@ std::vector<ai::message> remember(const std::vector<ai::message>& ended,
         if(m.role == "system") continue;
 
         ai::message k = m;
+
+        // Tied to what is taken out here, and it is over (#548).
+        k.blocks.clear();
 
         // That was about this prompt, and the next one has its tools.
         if(m.role == "tool") k.content = m.content.substr(0, m.content.rfind(NO_MORE));

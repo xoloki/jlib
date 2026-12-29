@@ -115,6 +115,12 @@ void prices() {
         ok("not one: [" + bad + "]", set("price", bad, o, s).find("price is a model, and dollars") == 0 &&
            o.prices.size() == 2);
 
+    // What a cache has costs less, and to put it there a little more (#548).
+    ok("with no more said, what is kept costs what it does for most", o.prices["claude-x"].keep == 3.75 && o.prices["claude-x"].kept > 0.299 && o.prices["claude-x"].kept < 0.301);
+    ok("  and it can be said", set("price", "claude-x 2 10 2.5 0.1", o, s).empty() && o.prices["claude-x"].keep == 2.5 && o.prices["claude-x"].kept == 0.1);
+    ok("  which is what it comes to", juanaco::dollars(o.prices["claude-x"].of(1000000, 100000, 100000, 800000)) == "$1.53",
+       juanaco::dollars(o.prices["claude-x"].of(1000000, 100000, 100000, 800000)));
+
     juanaco::price p;
 
     p.in = 2;
@@ -224,6 +230,52 @@ void headers() {
        f.get("Authorization") == "Bearer KEY" && f.get("x-one") == "c" && f.size() == 3);
 
     ok("  and with neither it has nothing", juanaco::sent_with("", {}).empty());
+
+    // Anthropic's own (#548).
+    const util::http::fields n = juanaco::sent_with("KEY", o.headers, true);
+    ok("in Anthropic's own protocol the key is where they have it", n.get("x-api-key") == "KEY" && !n.has("Authorization") &&
+       n.get("anthropic-version") == "2026-10-21" && n.get("x-one") == "c");
+    ok("  and the version is the one that was set", juanaco::sent_with("", { { "anthropic-version", "2023-06-01" } }, true).count("anthropic-version") == 1);
+}
+
+void protocol() {
+    std::cout << "\nwhich protocol (#548):\n";
+
+    juanaco::options o;
+    juanaco::state s;
+
+    ok("with nothing said it is everybody's", !juanaco::native(o));
+
+    for(const std::string url : { "https://api.anthropic.com/v1", "https://API.anthropic.com/v1" }) {
+        o.url = url;
+        ok("  but for theirs: " + url, juanaco::native(o));
+    }
+
+    for(const std::string url : { "https://api.anthropic.com.example.net/v1", "https://example.net/api.anthropic.com", "not a url", "" }) {
+        o.url = url;
+        ok("  and nobody else's: " + url, !juanaco::native(o));
+    }
+
+    o.url = "https://api.anthropic.com/v1";
+    ok("it can be said", set("protocol", "openai", o, s).empty() && !juanaco::native(o));
+    o.url = "http://127.0.0.1:1/v1";
+    ok("  either way", set("protocol", "anthropic", o, s).empty() && juanaco::native(o) && set("protocol", "by-url", o, s).empty() && !juanaco::native(o));
+    ok("  and is one of those", set("protocol", "on", o, s) == "protocol is openai, anthropic or by-url, not 'on'");
+    ok("what is sent is kept, unless it is not to be", o.cache && set("cache", "off", o, s).empty() && !o.cache);
+
+    // The list says what a reply may come to, and a request has to say one.
+    o.url = "https://api.anthropic.com/v1";
+    s.model = "a";
+    ok("a reply may be as long as a number that all can", juanaco::most_tokens(o, s) == 32000);
+    s.offered = ai::openai::listing::parse(R"({"data":[{"id":"a","max_input_tokens":1000000,"max_tokens":128000},{"id":"b","max_tokens":0}]})");
+    ok("  or as this one can", juanaco::most_tokens(o, s) == 128000 && s.offered[1].output == 0);
+    s.model = "b";
+    ok("  where that is said", juanaco::most_tokens(o, s) == 32000);
+    o.tokens = 500;
+    ok("  or as somebody wants it", juanaco::most_tokens(o, s) == 500);
+    o.tokens = 0;
+    o.url = "http://127.0.0.1:1/v1";
+    ok("the other protocol leaves it to the server", juanaco::most_tokens(o, s) == 0);
 }
 
 void listing() {
@@ -269,6 +321,7 @@ int main() {
     prices();
     unattended();
     headers();
+    protocol();
     listing();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": "

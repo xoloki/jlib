@@ -531,6 +531,12 @@ bool command(const std::string& line, state& s, transcript& t,
                           std::to_string(s.requests) + " request(s) in " +
                           std::to_string(s.total_elapsed) + "s");
 
+        // The number that says whether it works (#548).
+        if(s.cache_read || s.cache_written)
+            t.add(kind::note, "  of those in, " + grouped(s.cache_read) + " were read from the cache (" +
+                              std::to_string((100 * s.cache_read + s.tokens_in / 2) / std::max(1ull, s.tokens_in)) + "%) and " +
+                              grouped(s.cache_written) + " written to it");
+
         if(!s.counted)
             t.add(kind::note, "  no token count came back -- the server sent "
                               "no usage, so these are not zero, only unknown");

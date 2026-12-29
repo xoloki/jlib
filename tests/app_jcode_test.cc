@@ -4971,6 +4971,72 @@ static void where_it_stops() {
 
         ok("  none when there is room", jcode::converse(turns, { give }, std::ref(small), within).let_go == 0);
 
+        // At each number there is, and at the one that is exactly all of it.
+        {
+            bool none_cut = true;
+            std::string at;
+
+            for(unsigned int counted = 6300; counted < 6330; counted++) {
+                model exact{ { "2400" } };
+                exact.counts = counted;
+
+                const jcode::conversation e = jcode::converse(turns, { give }, std::ref(exact), within);
+
+                if(!e.cut.empty()) { none_cut = false; at += std::to_string(counted) + " "; }
+            }
+
+            ok("  and it is not the end while there is one to let go of", none_cut, at);
+        }
+
+        // What was thought goes back as it came (#548), for as long as all that was
+        // before it is there.
+        {
+            // For each request, how many replies in it had that with them, and
+            // whether an earlier prompt had just been let go of.
+            std::vector<std::pair<int, bool> > sent;
+            std::string first;
+
+            const auto through = [&](model& to) {
+                return [&](const std::vector<ai::message>& t, const std::string& declared) {
+                    int with = 0;
+
+                    for(const ai::message& one : t) if(!one.blocks.empty()) with++;
+
+                    sent.push_back({ with, !first.empty() && t[1].content != first });
+                    first = t[1].content;
+
+                    ai::openai::answer a = to(t, declared);
+                    a.blocks = "[{\"n\":" + std::to_string(sent.size()) + "}]";
+
+                    return a;
+                };
+            };
+
+            model little{ { "10", "20", "30" } };
+            const jcode::conversation kept = jcode::converse(turns, { give }, through(little), within);
+
+            ok("what was thought goes back with each reply", sent.size() == 4 && sent[0].first == 0 && sent[1].first == 1 && sent[3].first == 3 && kept.let_go == 0 &&
+               kept.turns.back().blocks == "[{\"n\":4}]", std::to_string(sent.size()));
+
+            bool any = false;
+
+            for(const ai::message& one : jcode::remember(kept.turns, "go", {}, {})) any = any || !one.blocks.empty();
+
+            ok("  and in the next prompt not at all", !any);
+
+            sent.clear();
+            first.clear();
+
+            model much{ { "1000", "5000", "6000" } };
+            const jcode::conversation made = jcode::converse(turns, { give }, through(much), within);
+
+            bool cut = false, right = true;
+
+            for(const auto& one : sent) if(one.second) { cut = true; right = right && one.first == 0; }
+
+            ok("nor when something before it was let go of", made.let_go > 0 && cut && right, std::to_string(made.let_go));
+        }
+
         // And in the next attempt they are not looked for again.
         model twice{ { "5000", "6000" } };
         int builds = 0;

@@ -21,6 +21,7 @@
 #include <jlib/apps/harness/settings.hh>
 
 #include <jlib/sys/sys.hh>
+#include <jlib/ai/anthropic.hh>
 #include <jlib/util/URL.hh>
 
 #include <algorithm>
@@ -262,8 +263,14 @@ std::string apply(const setting& v, options& o, state& s) {
             return !t.empty() && !*end && !errno && d >= 0 && d < 1e6;
         };
 
-        if(w.size() != 3 || !dollars(w[1], p.in) || !dollars(w[2], p.out))
-            return "price is a model, and dollars for a million tokens in and out, not '" + v.value + "'";
+        if((w.size() != 3 && w.size() != 5) || !dollars(w[1], p.in) || !dollars(w[2], p.out) ||
+           (w.size() == 5 && (!dollars(w[3], p.keep) || !dollars(w[4], p.kept))))
+            return "price is a model, and dollars for a million tokens in and out, and maybe for those "
+                   "written to a cache and read from it, not '" + v.value + "'";
+
+        // What Anthropic asks for most of theirs. For the newer ones it is less
+        // to read, and that is to be said: better too much here than too little.
+        if(w.size() == 3) { p.keep = 1.25 * p.in; p.kept = 0.1 * p.in; }
 
         o.prices[w[0]] = p;
 
@@ -342,6 +349,15 @@ std::string apply(const setting& v, options& o, state& s) {
     // Nor this, about any: it is not to be on for having been left on.
     if(n == "bypass") return "bypass is not a setting: it is said each time, as --bypass";
 
+    if(n == "protocol") {
+        if(v.value == "openai") o.protocol = options::speech::openai;
+        else if(v.value == "anthropic") o.protocol = options::speech::anthropic;
+        else if(v.value == "by-url") o.protocol = options::speech::by_url;
+        else return "protocol is openai, anthropic or by-url, not '" + v.value + "'";
+
+        return "";
+    }
+    if(n == "cache") return onoff(o.cache);
     if(n == "stream") return onoff(o.stream);
     if(n == "color") return onoff(o.color);
     if(n == "mouse") return onoff(o.mouse);
@@ -616,29 +632,50 @@ bool may_carry_key(const std::string& url, std::string& why) {
     return false;
 }
 
-util::http::fields sent_with(const std::string& key, const header_fields& headers) {
+bool native(const options& o) {
+    if(o.protocol != options::speech::by_url) return o.protocol == options::speech::anthropic;
+
+    try { return same_field(util::URL(o.url).get_host(), "api.anthropic.com"); }
+    catch(std::exception&) { return false; }    // which sending it will say
+}
+
+unsigned int most_tokens(const options& o, const state& s) {
+    if(o.tokens || !native(o)) return o.tokens;
+
+    for(const ai::openai::listing& l : s.offered)
+        if(l.id == s.model && l.output) return l.output;
+
+    return 32000;
+}
+
+util::http::fields sent_with(const std::string& key, const header_fields& headers, bool native) {
     util::http::fields out;
 
-    if(!key.empty()) out.add("Authorization", "Bearer " + key);
+    if(!key.empty()) {
+        if(native) out.add("x-api-key", key);
+        else out.add("Authorization", "Bearer " + key);
+    }
 
     for(const auto& h : headers) out.add(h.first, h.second);
+
+    if(native && !out.has("anthropic-version")) out.add("anthropic-version", ai::anthropic::VERSION);
 
     return out;
 }
 
 listing_request ask_for_models(const std::string& url, const std::string& key,
-                               const header_fields& headers)
+                               const header_fields& headers, bool native)
 {
-    listing_request out{ url + "/models", sent_with(key, headers) };
+    listing_request out{ url + "/models", sent_with(key, headers, native) };
 
     std::string host;
 
     try { host = util::URL(url).get_host(); }
     catch(std::exception&) { return out; }    // which sending it will say
 
-    if(!same_field(host, "api.anthropic.com")) return out;
+    if(!native && !same_field(host, "api.anthropic.com")) return out;
 
-    if(!out.send.has("anthropic-version")) out.send.add("anthropic-version", "2026-10-21");
+    if(!out.send.has("anthropic-version")) out.send.add("anthropic-version", ai::anthropic::VERSION);
 
     out.url += "?limit=1000";
 
