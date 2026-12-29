@@ -112,6 +112,7 @@ TESTS = \
 	sys_box_test \
 	sys_keychain_test \
 	sys_cutoff_test \
+	sys_password_test \
 	net_websocket_test \
 	net_http_server_test \
 	net_http_async_server_test \
@@ -492,6 +493,9 @@ net_web_test_LDADD   = $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_
 
 sys_cutoff_test_SOURCES = sys_cutoff_test.cc
 sys_cutoff_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)
+
+sys_password_test_SOURCES = sys_password_test.cc
+sys_password_test_LDADD   = $(JSYS_LA)
 
 sys_address_test_SOURCES = sys_address_test.cc
 sys_address_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)

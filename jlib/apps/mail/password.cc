@@ -20,10 +20,8 @@
 #include <jlib/apps/mail/message.hh>
 #include <jlib/apps/mail/password.hh>
 
-#include <termios.h>
-#include <unistd.h>
+#include <jlib/sys/password.hh>
 
-#include <iostream>
 #include <stdexcept>
 
 namespace jlib {
@@ -31,21 +29,7 @@ namespace apps {
 namespace mail {
 
 std::string password(const std::string& whose) {
-    std::string s;
-    struct termios was;
-
-    if(::isatty(STDIN_FILENO) && ::tcgetattr(STDIN_FILENO, &was) == 0) {
-        std::cerr << "password for " << clean(whose) << ": " << std::flush;
-
-        struct termios quiet = was;
-        quiet.c_lflag &= ~tcflag_t(ECHO);
-        ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &quiet);
-        std::getline(std::cin, s);
-        ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &was);
-
-        std::cerr << "\n";
-    }
-    else std::getline(std::cin, s);
+    std::string s = sys::password("password for " + clean(whose) + ": ");
 
     if(!s.empty() && s.back() == '\r') s.pop_back();
     if(s.empty()) throw std::runtime_error("there is no password");
