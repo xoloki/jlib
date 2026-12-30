@@ -49,7 +49,7 @@ namespace juanaco {
 class ui : public terminal {
 public:
     enum tone { plain = 0, you_tone, note_tone, tool_tone, build_tone, code_tone, ask_tone,
-                title_tone };
+                title_tone, asks_tone, edits_tone, auto_tone };
 
     /**
      * @param colour whether to use any, where the terminal has it

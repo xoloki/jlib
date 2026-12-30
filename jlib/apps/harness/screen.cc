@@ -65,6 +65,16 @@ ui::ui(bool colour, bool mouse) : terminal(mouse, false, true) {
 
         if(m_orange) init_pair(title_tone, 208, -1);
 
+        // How much is asked about (#660): a block each, and none of them red,
+        // which is --bypass. In black and not in the terminal's background,
+        // or on white it would be white on yellow. That of the 256 where there
+        // is one, since bold makes grey of the palette's in some terminals.
+        const short black = COLORS >= 256 ? 16 : COLOR_BLACK;
+
+        init_pair(asks_tone, black, short(COLOR_GREEN + bright));
+        init_pair(edits_tone, black, short(COLOR_YELLOW + bright));
+        init_pair(auto_tone, black, short(COLOR_MAGENTA + bright));
+
         // Notes are most of the screen and say the least, so grey: one
         // that reads on black and on white, or the palette's own, or
         // yellow where there is no grey at all.
@@ -642,16 +652,16 @@ void ui::status(const state& s) {
     // **What it is being asked with, on the right** (#517), where there
     // was nothing, so that the top line is the prompt's. When both do not
     // fit, the bounds go first, being what `/mode` says, then how, and
-    // then with what.
-    // That it does not ask is there for as long as anything is.
+    // then with what. How much is asked about stays (#660).
     const rules::leave leave = *s.leave;
 
     // With nothing asked about (#635) that is about the prompts that a monitor
     // wakes, where there is one.
-    const std::string asks = !s.bypass ? std::string("  ") + rules::spell(leave)
-                           : s.monitors && !s.monitors->empty() ? std::string("  monitors ") + rules::spell(leave) : "";
-    const std::string unasked = leave == rules::leave::ask ? "" : asks;
-    const std::string how = "  " + s.mode_name() + (s.build ? "  build" : "") + asks;
+    const bool watched = s.bypass && s.monitors && !s.monitors->empty();
+    const std::string whose = watched ? "  monitors" : "";
+    const std::string how = "  " + s.mode_name() + (s.build ? "  build" : "") + whose;
+
+    std::string mode = !s.bypass || watched ? std::string(" ") + rules::spell(leave) + " " : "";
 
     // **In front of all else and never left out**: the rest is cut where there
     // is no room, and this is what it is not to be mistaken about.
@@ -663,17 +673,18 @@ void ui::status(const state& s) {
         { counts + line, s.model_name() + how, loud },
         { counts + bounds + line, s.model_name() + how, terse },
         { counts + line, s.model_name() + how, terse },
-        { counts + line, s.model_name() + unasked, terse },
-        { counts + line, unasked, terse }
+        { counts + line, s.model_name() + whose, terse },
+        { counts + line, whose, terse }
     };
 
     std::string warning = terse;
 
     const std::size_t width = std::size_t(m_cols > 1 ? m_cols - 1 : 1);
+    bool fits = false;
 
     for(const std::string (&c)[3] : choices) {
         const std::size_t left = c[2].size() + chars_in(c[0], c[0].size());
-        const std::size_t right = chars_in(c[1], c[1].size());
+        const std::size_t right = chars_in(c[1], c[1].size()) + (mode.empty() ? 0 : 1 + mode.size());
 
         line = c[0];
 
@@ -681,12 +692,18 @@ void ui::status(const state& s) {
 
         line += std::string(width - left - right, ' ') + c[1];
         warning = c[2];
+        fits = true;
 
         break;
     }
 
     warning = warning.substr(0, width);
-    line = head(line, width - warning.size());
+
+    // Beside BYPASS and without whose it is, it would say the opposite.
+    if(!fits && s.bypass) mode.clear();
+
+    mode = mode.substr(0, width - warning.size());
+    line = head(line, width - warning.size() - mode.size());
 
     if(!warning.empty()) {
         attrset(A_BOLD | A_REVERSE | (m_colour ? COLOR_PAIR(you_tone) : 0));
@@ -699,6 +716,15 @@ void ui::status(const state& s) {
     mvaddstr(m_rows - 1, int(warning.size()), line.c_str());
 
     if(m_colour) attroff(COLOR_PAIR(note_tone));
+
+    if(mode.empty()) return;
+
+    attrset(A_BOLD | (!m_colour                             ? A_REVERSE
+                      : leave == rules::leave::ask          ? COLOR_PAIR(asks_tone)
+                      : leave == rules::leave::automatic    ? COLOR_PAIR(auto_tone)
+                                                            : COLOR_PAIR(edits_tone)));
+    mvaddstr(m_rows - 1, int(width - mode.size()), mode.c_str());
+    attrset(A_NORMAL);
 }
 
 }

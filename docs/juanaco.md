@@ -51,13 +51,14 @@ Lines break between words (#502), and the spaces at a break are dropped. A word 
     transcript           your prompts, the reply, tool calls, build output, edits, notes
     prompt               wrapped, up to five rows; replaced by the write question while one is up
     status line          tokens in / out, dollars, ctx used/ceiling, rounds, attempts, state and clock;
-                         at the right, the model, the edit format and the build
+                         at the right, the model, the edit format, the build, and
+                         ask, edits or auto in a colour of its own
 
 Each transcript entry carries a tag: `>` for what you typed, nothing for the model, `::` for a tool call, `|` for build output, `**` for an edit, `--` for juanaco talking about itself. Each has a colour as well (#507), bold red, magenta, green, bold green and grey in that order, with the model's own words in the terminal's colour. The colour repeats what the tag says and never replaces it. It was lost when the pad went (below), and came back when a line of the transcript became text and a look for each byte of it.
 
 The colours are the bright half of the terminal's own palette where it has sixteen or more (#517), so a theme still decides what each looks like, and the plain ones where it has eight. Notes are grey because they are most of the screen and say the least; with eight colours there is no grey, and they are yellow. A prompt is the same bold, bright red in the transcript as on the top line (#527), so one that is scrolled up to is seen to be about to take its place there. A write question is bold yellow, the one line that waits for somebody. Code in a reply is bright yellow, not bold, and cyan where there are only eight colours, since notes have the yellow there.
 
-**The top line is the prompt's alone**, and what it is asked with is at the bottom right. At the end it is the latest one, and scrolled back it is the one that the top row of the view answers (#527), so that somebody reading back can see what was asked. Above the first prompt it is empty, since nothing had been asked. It has the `> ` a prompt has everywhere else; what `--task` says is a title, which has none and stays. When the bottom line cannot hold everything, the rounds and attempts go first, being what `/mode` says, then the edit format, then the model. The counts and the state are never what goes.
+**The top line is the prompt's alone**, and what it is asked with is at the bottom right. At the end it is the latest one, and scrolled back it is the one that the top row of the view answers (#527), so that somebody reading back can see what was asked. Above the first prompt it is empty, since nothing had been asked. It has the `> ` a prompt has everywhere else; what `--task` says is a title, which has none and stays. When the bottom line cannot hold everything, the rounds and attempts go first, being what `/mode` says, then the edit format, then the model. How much is asked about stays (#660): a window with no room for all of the counts loses some of those first.
 
 **A prompt wider than the screen wraps** (#516), between words where it can, to as many as five rows, with the caret's always in view. Until then it was cut at the edge and typed blind. Nothing is dropped at a break, as it is in the transcript, because the caret has to have somewhere to be.
 
@@ -397,7 +398,7 @@ A secret counts as read however it came: agreed to, let through by an `allow`, s
 
 ### Asking less
 
-**Shift-Tab goes round three** (#570), and the right of the bottom line says which it is:
+**Shift-Tab goes round three** (#570), and the right of the bottom line says which it is, in a block of its own colour (#660): green for `ask`, yellow for `edits`, magenta for `auto`. Red is for [`BYPASS`](#no-sandbox-and-no-questions) and for none of them. With no colour it is reversed.
 
 | | an edit | a command that writes | the build |
 | --- | --- | --- | --- |

@@ -53,7 +53,8 @@
  * `ESC M`, `ESC E`) -- `REP` (`ESC[nb`), `DECSC` and `DECRC` (`ESC 7`,
  * `ESC 8`), and `CR`, `LF` and `BS`, with `LF` at the region's
  * bottom margin scrolling it. `SGR` (`ESC[...m`) is kept as far as bold and
- * the foreground colour, per cell, and style() reads it (#507). Every other
+ * the foreground colour, per cell, and style() reads it (#507), and as far as
+ * the background and reversed, which behind() reads (#660). Every other
  * CSI -- cursor visibility and the like -- is parsed and discarded, and the two character-set sequences (`ESC(B`)
  * are skipped.
  *
@@ -196,6 +197,32 @@ public:
                                : "38;5;" + std::to_string(g.fg - PALETTE));
     }
 
+    /**
+     * What is behind `text` where it first appears in row `r`: `plain`,
+     * `reversed`, or SGR's number for the background, `48;5;16` for one of the
+     * 256 (#660). `mixed` and `absent` as for style().
+     */
+    std::string behind(int r, const std::string& text) const {
+        const std::size_t c = row(r).find(text);
+
+        if(c == std::string::npos || text.empty()) return "absent";
+
+        const std::size_t at = std::size_t(r * m_cols) + c;
+        const glyph& g = m_cells[at];
+
+        for(std::size_t i = 1; i < text.size(); i++)
+            if(m_cells[at + i].bg != g.bg || m_cells[at + i].reversed != g.reversed)
+                return "mixed";
+
+        const std::string back = !g.bg         ? ""
+                               : g.bg < PALETTE ? std::to_string(g.bg)
+                                                : "48;5;" + std::to_string(g.bg - PALETTE);
+
+        if(g.reversed) return back.empty() ? "reversed" : "reversed " + back;
+
+        return back.empty() ? "plain" : back;
+    }
+
     int cursor_row() const { return m_row; }
     int cursor_col() const { return m_col; }
 
@@ -208,6 +235,8 @@ private:
         char ch = ' ';
         bool bold = false;
         int fg = 0;
+        int bg = 0;
+        bool reversed = false;
     };
 
     /** One cell; callers keep `r` and `c` inside the screen. */
@@ -217,7 +246,7 @@ private:
         m_last = ch;
 
         if(m_row >= 0 && m_row < m_rows && m_col >= 0 && m_col < m_cols)
-            cell(m_row, m_col) = glyph{ ch, m_bold, m_fg };
+            cell(m_row, m_col) = glyph{ ch, m_bold, m_fg, m_bg, m_reversed };
 
         if(m_col < m_cols - 1) m_col++;
     }
@@ -299,13 +328,15 @@ private:
         if(kind == 'E') { index(); m_col = 0; return at + 1; }
 
         // DECSC and DECRC, which keep the style along with the place.
-        if(kind == '7') { m_saved = { m_row, m_col, m_bold, m_fg }; return at + 1; }
+        if(kind == '7') { m_saved = { m_row, m_col, m_bold, m_fg, m_bg, m_reversed }; return at + 1; }
 
         if(kind == '8') {
             m_row = m_saved.row;
             m_col = m_saved.col;
             m_bold = m_saved.bold;
             m_fg = m_saved.fg;
+            m_bg = m_saved.bg;
+            m_reversed = m_saved.reversed;
 
             return at + 1;
         }
@@ -435,20 +466,25 @@ private:
 
     /** SGR. No parameter is a 0, which is back to plain. */
     void style_by(const std::vector<int>& n) {
-        if(n.empty()) { m_bold = false; m_fg = 0; }
+        if(n.empty()) { m_bold = m_reversed = false; m_fg = m_bg = 0; }
 
         for(std::size_t i = 0; i < n.size(); i++) {
-            if(n[i] == 0) { m_bold = false; m_fg = 0; }
+            if(n[i] == 0) { m_bold = m_reversed = false; m_fg = m_bg = 0; }
             else if(n[i] == 1) m_bold = true;
             else if(n[i] == 22) m_bold = false;
+            else if(n[i] == 7) m_reversed = true;
+            else if(n[i] == 27) m_reversed = false;
+            else if(n[i] == 49) m_bg = 0;
             else if(n[i] == 39) m_fg = 0;
             else if((n[i] >= 30 && n[i] <= 37) || (n[i] >= 90 && n[i] <= 97)) m_fg = n[i];
+            else if((n[i] >= 40 && n[i] <= 47) || (n[i] >= 100 && n[i] <= 107)) m_bg = n[i];
 
             // 256 and true colour bring parameters of their own, which are
             // not styles: `38;5;1` is a red, not a bold. True colour is
             // passed over.
             else if(n[i] == 38 || n[i] == 48) {
                 if(n[i] == 38 && i + 2 < n.size() && n[i + 1] == 5) m_fg = PALETTE + n[i + 2];
+                if(n[i] == 48 && i + 2 < n.size() && n[i + 1] == 5) m_bg = PALETTE + n[i + 2];
 
                 i += i + 1 < n.size() && n[i + 1] == 2 ? 4 : 2;
             }
@@ -493,6 +529,8 @@ private:
     // What the next character is written in.
     bool m_bold = false;
     int m_fg = 0;
+    int m_bg = 0;
+    bool m_reversed = false;
 
     // What DECRC goes back to: home, until something has been saved.
     struct saved {
@@ -500,6 +538,8 @@ private:
         int col = 0;
         bool bold = false;
         int fg = 0;
+        int bg = 0;
+        bool reversed = false;
     } m_saved;
 
     // The scroll region, inclusive; the whole screen until one is set.
