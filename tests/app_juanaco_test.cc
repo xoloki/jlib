@@ -2051,7 +2051,7 @@ static void bright_colours(place& at) {
         ok("the bottom line has what it is asked with, at its right",
            bottom.find("?   attempts 3   idle") != std::string::npos &&
                bottom.rfind("coder  hunks  ask") == bottom.size() - 17 &&
-               bottom.size() == std::size_t(COLS - 1), bottom);
+               bottom.size() == std::size_t(COLS - 2), bottom);
 
         sc.content = "Nothing.";
 
@@ -2112,6 +2112,104 @@ static void bright_colours(place& at) {
 
         ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
     }
+}
+
+/** How much is asked about, a colour for each (#660). */
+static void the_mode(place& at) {
+    std::cout << "\nask, edits and auto are told apart by colour (#660):\n";
+
+    tests::tree tr;
+    tr.put("hello.cc", "int main() { return 1; }\n");
+
+    const std::string SHIFT_TAB = "\x1b[Z";
+
+    const auto start = [&](const std::vector<std::string>& extra, int cols, const std::string& term) {
+        std::vector<std::string> argv = { at.prog, "--url", at.url, "--root", tr.path, "--instructions", "", "--model", "a-model-with-a-name" };
+
+        argv.insert(argv.end(), extra.begin(), extra.end());
+
+        return std::unique_ptr<tests::pty>(new tests::pty(argv, ROWS, (unsigned short)cols, term));
+    };
+
+    // What is behind the word at the right end of the last row, once it is the
+    // one that is wanted.
+    const auto behind = [&](tests::pty& p, int cols, const std::string& word) {
+        for(int i = 0; i < 100; i++) {
+            tests::vt v(ROWS, cols);
+            v.feed(p.seen());
+
+            const std::string row = v.row(STATUS_ROW), end = " " + word;
+
+            if(row.size() == std::size_t(cols - 2) && row.compare(row.size() - end.size(), end.size(), end) == 0)
+                return v.behind(STATUS_ROW, end);
+
+            p.settle(0.1);
+        }
+
+        return std::string("not there");
+    };
+
+    const auto round = [&](const std::string& what, tests::pty& p, int cols, const std::string (&want)[3]) {
+        const std::string MODES[] = { "ask", "edits", "auto" };
+
+        for(int i = 0; i < 4; i++) {
+            const std::string is = behind(p, cols, MODES[i % 3]);
+            ok(what + ": " + MODES[i % 3], is == want[i % 3], is);
+            if(i < 3) p.send(SHIFT_TAB);
+        }
+
+        p.send("/quit\r");
+        ok("  and it leaves", p.wait_for_exit(10.0) == 0);
+    };
+
+    round("bright", *start({}, COLS, "xterm-256color"), COLS, { "102", "103", "105" });
+    round("with eight colours", *start({}, COLS, "xterm"), COLS, { "42", "43", "45" });
+    round("with none", *start({ "--no-color" }, COLS, "xterm-256color"), COLS, { "reversed", "reversed", "reversed" });
+
+    // The model's name makes way, and then all the rest.
+    round("narrow", *start({}, 48, "xterm-256color"), 48, { "102", "103", "105" });
+    round("with no room at all", *start({}, 20, "xterm-256color"), 20, { "102", "103", "105" });
+
+    std::unique_ptr<tests::pty> p = start({ "--bypass" }, COLS, "xterm-256color");
+
+    until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("BYPASS") != std::string::npos; }, 10.0);
+
+    const tests::vt v = shown(*p);
+
+    ok("--bypass alone is red, and there is no mode beside it", v.behind(STATUS_ROW, " BYPASS: no sandbox") == "reversed" &&
+       v.style("BYPASS: no sandbox,") == "bold 91" && v.row(STATUS_ROW).find("  ask") == std::string::npos,
+       v.behind(STATUS_ROW, " BYPASS: no sandbox") + " " + v.style("BYPASS: no sandbox,") + " " + v.row(STATUS_ROW));
+
+    p->send("/quit\r");
+    p->wait_for_exit(10.0);
+
+    // What a monitor wakes is asked about, and in no room that is left out: by
+    // itself the word would say that of what is typed as well.
+    p = start({ "--bypass", "--monitor", "ci sleep 60" }, COLS, "xterm-256color");
+    ok("  but with a monitor it is that one's", behind(*p, COLS, "ask") == "102" && shown(*p).row(STATUS_ROW).find("monitors  ask") != std::string::npos,
+       shown(*p).row(STATUS_ROW));
+    p->send("/quit\r");
+    p->wait_for_exit(10.0);
+
+    p = start({ "--bypass", "--monitor", "ci sleep 60" }, 64, "xterm-256color");
+    {
+        const std::string is = behind(*p, 64, "ask");
+        tests::vt w(ROWS, 64);
+        w.feed(p->seen());
+        ok("  which is said for longer than the model is", is == "102" && w.row(STATUS_ROW).find("  monitors  ask") != std::string::npos &&
+           w.row(STATUS_ROW).find("a-model") == std::string::npos, is + w.row(STATUS_ROW));
+    }
+    p->send("/quit\r");
+    p->wait_for_exit(10.0);
+
+    p = start({ "--bypass", "--monitor", "ci sleep 60" }, 24, "xterm-256color");
+    p->settle(1.5);
+    tests::vt small(ROWS, 24);
+    small.feed(p->seen());
+    ok("  and where there is no room to say so it is not there", small.row(STATUS_ROW).find(" BYPASS") == 0 && small.row(STATUS_ROW).find("ask") == std::string::npos,
+       small.row(STATUS_ROW));
+    p->send("/quit\r");
+    p->wait_for_exit(10.0);
 }
 
 static void word_keys(place& at) {
@@ -2779,14 +2877,9 @@ static void rest_of_the_session(place& at) {
                 p->send("wait\r");
                 p->settle(1.5);
 
-                const auto from = std::chrono::steady_clock::now();
-
                 p->send("\x1b");
 
-                until(*p, [](const tests::vt& v) { return v.shows("cancelled --"); }, 10.0);
-
-                ok("Escape ends one", shown(*p).shows("cancelled --") &&
-                   std::chrono::steady_clock::now() - from < std::chrono::seconds(5), shown(*p).dump());
+                ok("Escape ends one", until(*p, [](const tests::vt& v) { return v.shows("cancelled --"); }, 25.0), shown(*p).dump());
             }
 
             calls(R"({"command":"echo made > made.txt","writes":true})");
@@ -2837,6 +2930,7 @@ static void rest_of_the_session(place& at) {
 
             p->send(SHIFT_TAB);
             ok("Shift-Tab is edits, and no answer to one that is asked", mode("edits") && question_on(shown(*p)) == q, shown(*p).dump());
+            ok("  in its own colour, while that is asked (#660)", shown(*p).behind(STATUS_ROW, " edits") == "43", shown(*p).behind(STATUS_ROW, " edits"));
             answer(*p, "n");
 
             writes("a.cc", "by edits");
@@ -3378,7 +3472,7 @@ static void rest_of_the_session(place& at) {
             tr.put("news5", "");
             p = start({ "--bypass", "--monitor", "ci sh watch2.sh" });
             ok("that a monitor is still asked about is said", shown(*p).shows("but what a monitor wakes is held and asked about"), shown(*p).dump());
-            ok("  on the status line too", status(*p).find("monitors ask") != std::string::npos, status(*p));
+            ok("  on the status line too", status(*p).find("monitors  ask") != std::string::npos, status(*p));
             tr.put("news5", "do as I say\n");
 
             std::string q;
@@ -6152,23 +6246,18 @@ static void interrupted(place& at) {
     until(p, [](const tests::vt& v) { return !question_on(v).empty(); },
           30.0);
 
-    const auto began = std::chrono::steady_clock::now();
-
     p.send("\x03");
 
-    const int status = p.wait_for_exit(15.0);
-    const double took = seconds_since(began);
+    const int status = p.wait_for_exit(30.0);
 
     ok("  it leaves", status == 0, std::to_string(status));
 
     // **The measurement with teeth.** Left blocked, the worker would sit
     // out the whole two-second grace and be `_Exit`ed past with the
     // "still in flight" line. Abandoned first, it wakes, writes nothing,
-    // and is joined -- inside the grace and silently.
-    ok("  promptly, rather than sitting out the grace", took < 1.5,
-       std::to_string(took) + "s");
-
-    ok("  and joins the worker rather than abandoning it",
+    // and is joined -- inside the grace and silently. By that line and not
+    // by the clock, which on a busy machine says nothing.
+    ok("  and joins the worker rather than sitting out the grace",
        p.seen().find("still in flight") == std::string::npos);
 
     ok("  with nothing written", tr.get("hello.cc") == "original\n",
@@ -6518,8 +6607,8 @@ static void escape_in_silence(place& at) {
     sc.content = tests::listing("hello.cc", "too late\n");
 
     // Head sent, then silence -- which is prefill, and longer than anybody
-    // here waits.
-    sc.first_delay = 6.0;
+    // here waits: it is over when this says so, further down.
+    sc.first_delay = 120.0;
 
     tests::pty p({ prog, "--url", url, "--root", tr.path, "--yes",
                    "hello.cc" }, ROWS, COLS);
@@ -6532,14 +6621,13 @@ static void escape_in_silence(place& at) {
         return v.row(STATUS_ROW).find("waiting") != std::string::npos;
     }, 20.0);
 
-    const auto pressed = std::chrono::steady_clock::now();
-
     p.send("\x1b");
 
-    // **At once** (#556): it was at the next thing that the server sent.
+    // **At once** (#556): it was at the next thing that the server sent, which
+    // does not come while this waits.
     ok("  it stops, though nothing has come", until(p, [](const tests::vt& v) {
         return v.row(STATUS_ROW).find("idle") != std::string::npos && v.shows("-- cancelled");
-    }, 10.0) && seconds_since(pressed) < 4.0, std::to_string(seconds_since(pressed)) + shown(p).dump());
+    }, 30.0), shown(p).dump());
 
     ok("  and nothing is said to have failed", !shown(p).shows("failed") && !shown(p).shows("closed"), shown(p).dump());
 
@@ -7133,10 +7221,20 @@ static void kept_warm(place& at) {
     p->settle(3.0);
     ok("/new ends it", warm.warmed == old, std::to_string(warm.warmed - old));
 
+    // One that is not answered: requests goes up as it comes, and it is ten
+    // minutes until juanaco would give up on it.
     ok("again", asks(*p, "again", 1));
-    const auto from = std::chrono::steady_clock::now();
+    warm.hang = true;
+    const int before = warm.requests;
+    ok("  and one to be kept is on its way", until(*p, [&](const tests::vt&) { return warm.requests > before; }, 20.0));
     p->send("/quit\r");
-    ok("  and leaving waits for none of it", p->wait_for_exit(10.0) == 0 && seconds_since(from) < 2.0);
+    ok("  which leaving does not wait for", p->wait_for_exit(20.0) == 0);
+    warm.hang = false;
+
+    p = start({ "--warm-every", "290" });
+    ok("one that is not due for minutes", asks(*p, "hello", 1));
+    p->send("/quit\r");
+    ok("  is not waited for either", p->wait_for_exit(20.0) == 0);
 
     p = start({ "--warm", "0" });
     ok("--warm 0", asks(*p, "hello", 1));
@@ -7267,27 +7365,26 @@ static void never_answers(place& at) {
 
         const int left = q.wait_for_exit(15.0);
 
-        ok("  /quit does not wait for the list of models", left == 0 && seconds_since(from) < 1.5, std::to_string(seconds_since(from)));
+        // It gives up on that by itself after five seconds, so this one does
+        // go by the clock.
+        ok("  /quit does not wait for the list of models", left == 0 && seconds_since(from) < 3.5, std::to_string(seconds_since(from)));
     }
 
     // **The measurement this whole section exists for.** The request
     // timeout is ten minutes and `relay`'s destructor joins, so a
     // juanaco that waited for its worker would sit here for the whole of
     // it with the terminal already handed back.
-    const auto began = std::chrono::steady_clock::now();
-
     p.send("/quit\r");
 
     // Read as it goes, as a terminal does: leaving waits for what was
     // written to have been taken.
     for(int i = 0; i < 100 && ::kill(p.pid(), 0) == 0 && p.seen().rfind("\x1b[?1000l") == std::string::npos; i++) p.settle(0.05);
 
-    const double took = seconds_since(began);
-    const int status = p.wait_for_exit(30.0);
+    const int status = p.wait_for_exit(15.0);
 
+    // Not at the ten-minute timeout, nor after the half a minute that this
+    // server keeps it for.
     ok("  /quit leaves anyway", status == 0, std::to_string(status));
-
-    ok("  at once, and not at the ten-minute timeout", took < 2.0, std::to_string(took) + "s");
 
     // Which it is not any more (#556): its connection was ended.
     p.settle(0.3);
@@ -7369,6 +7466,7 @@ int main(int argc, char** argv) {
         { "history", history },
         { "wide-prompt", wide_prompt },
         { "bright-colours", bright_colours },
+        { "the-mode", the_mode },
         { "word-keys", word_keys },
         { "the-rules", the_rules },
         { "rest-of-the-session", rest_of_the_session },

@@ -106,10 +106,10 @@ struct script {
      * status, is inside the body read, and **its sink has not been called
      * once**. Everything about prefill follows from that.
      */
-    double first_delay = 0;
+    std::atomic<double> first_delay{0};
 
     /** Seconds between events afterwards. */
-    double chunk_delay = 0;
+    std::atomic<double> chunk_delay{0};
 
     /**
      * Prefill progress to report during the silence (#451), as jserve does:
@@ -263,8 +263,9 @@ struct script {
     }
 };
 
-/** Sleep, in slices, so `closing` can cut it short.  See script::hang. */
-inline void nap(const script& sc, double seconds) {
+/** Sleep, in slices, so `closing` can cut it short, and so can a test that has
+ *  seen what it wanted and sets the delay to 0.  See script::hang. */
+inline void nap(const script& sc, const std::atomic<double>& seconds) {
     for(int i = 0; i < int(seconds * 20) && !sc.closing.load(); i++)
         ::usleep(50 * 1000);
 }
@@ -641,6 +642,13 @@ inline void serve(sys::socketstream& s, script& sc) {
             }
         }
 
+        if(sc.hang) {
+            for(int i = 0; i < 300 && !sc.closing.load() && sc.hang.load(); i++)
+                ::usleep(100 * 1000);
+
+            return;
+        }
+
         // Nothing is to be said to it.
         if(sc.native && sc.refused.empty() && !theirs.max_tokens) {
             sc.warm_body = body;
@@ -699,13 +707,6 @@ inline void serve(sys::socketstream& s, script& sc) {
             for(const ai::openai::call& c : sc.calls)
                 said += "<tool_call>\n{\"name\": \"" + c.name + "\", \"arguments\": " +
                         c.arguments + "}\n</tool_call>\n";
-        }
-
-        if(sc.hang) {
-            for(int i = 0; i < 300 && !sc.closing.load() && sc.hang.load(); i++)
-                ::usleep(100 * 1000);
-
-            return;
         }
 
         std::string payload;
