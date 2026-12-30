@@ -162,6 +162,7 @@ TESTS = \
 	sys_sigpipe_test \
 	sys_tls_sigpipe_test \
 	sys_tls_server_test \
+	sys_tls_host_test \
 	sys_async_tls_test \
 	sys_server_test \
 	sys_async_server_test \
@@ -429,6 +430,9 @@ sys_socket_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)
 
 sys_async_tls_test_SOURCES = sys_async_tls_test.cc certificate.hh feed.hh
 sys_async_tls_test_LDADD   = $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+sys_tls_host_test_SOURCES = sys_tls_host_test.cc certificate.hh
+sys_tls_host_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)
 
 sys_tls_server_test_SOURCES = sys_tls_server_test.cc
 sys_tls_server_test_LDADD   = $(JSYS_LA) $(OPENSSL_LIBS)

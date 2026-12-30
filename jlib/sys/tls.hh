@@ -212,6 +212,27 @@ private:
     std::shared_ptr<ssl_ctx_st> m_ctx;          // deleter is SSL_CTX_free
 };
 
+/**
+ * Have a client's handshake fail unless the certificate is good for `host`,
+ * and ask for that host's certificate.
+ *
+ * Verifying the chain without this accepts any valid certificate from any
+ * server that the trust store covers.
+ *
+ * A name is looked for among the certificate's DNS names, and an address, one
+ * that inet_pton reads, among its IP addresses: never one among the other.
+ * OpenSSL 4 has a function for each, and the one for names takes 127.0.0.1
+ * without complaint, so which it is has to be decided here. An address is
+ * without brackets, as util::URL::get_host() has it.
+ *
+ * Only a name is sent as SNI. RFC 6066 3 does not allow an address there.
+ *
+ * @throws tls_context::exception if it cannot be set up, for an empty host
+ *         too, which OpenSSL takes to mean no check. There must be no
+ *         handshake then.
+ */
+void expect_host(ssl_st* ssl, const std::string& host);
+
 }
 }
 
