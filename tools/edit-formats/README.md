@@ -48,7 +48,7 @@ The smoke test turned up a failure that is not about the format at all. A hunk f
 
 **One model, one quantisation, one temperature.** Qwen2.5-Coder-7B-Instruct-Q4_K_M at `--temp 0.2`. A stronger model might match hunks more often and elide whole files less, and a weaker one the reverse; aider's own advice is diff formats for capable models and whole files for weak ones, and this measures where one 7B coder sits.
 
-**Ten cases, once each.** The model samples, so a case that passed once can fail the next time. Enough to see a difference of kind — thousands of output tokens against tens — and not enough for a success rate to two significant figures.
+**Ten cases, once each.** There are nine now: `directory-rename` edited `jlib/sys/Directory.cc`, which went in 2.0 (#609). The model samples, so a case that passed once can fail the next time. Enough to see a difference of kind — thousands of output tokens against tens — and not enough for a success rate to two significant figures.
 
 **Edits a file at a time, with the instruction spelled out.** Every request names the change precisely and says "change nothing else". A real request is vaguer and may span files, and that makes whole-file replies longer still, not shorter.
 

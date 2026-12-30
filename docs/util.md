@@ -12,7 +12,8 @@ A map. Every type named here is documented at its declaration, and where the two
 - `jlib/util/css.hh` — as much CSS as says which of a page is shown
 - `jlib/util/page.hh` — a page as something to read, in lines or as Markdown
 - `jlib/util/Headers.hh`, `encoded_word.hh`, `content_type.hh`, `MimeType.hh`
-- `jlib/util/Date.hh`, `URL.hh`, `utf8.hh`
+- `jlib/util/dates.hh` — the dates of HTTP, of mail, of cookies and of IMAP, over `std::chrono`
+- `URL.hh`, `utf8.hh`
 - `jlib/util/util.hh` — string surgery and base64
 - `jlib/util/rfc*.hh` — grammar text, pasted from the RFCs
 
@@ -27,7 +28,7 @@ flowchart LR
     comp --> g["grammar"]
     g --> url["URL"]
     g --> http["http::Request"]
-    g --> dt["Date"]
+    g --> dt["dates"]
     g --> ct["content_type"]
     g --> ew["encoded_word"]
     g --> x["xml"]
@@ -42,7 +43,6 @@ Counting references to `abnf` against `find`/`substr` in each implementation, th
 | `conf` | 18 | 2 |
 | `URL` | 13 | 9 |
 | `http` | 12 | 7 |
-| `Date` | 12 | 8 |
 | `content_type` | 7 | 10 |
 | `encoded_word` | 6 | 5 |
 | `xml` | 5 | 3 |
@@ -129,9 +129,15 @@ Everything in this layer reads UTF-8 and says that converting to it is the calle
 
 The second reason is the more interesting one: jhttpd eventually wants to read real nginx configuration, and writing the grammar now means that later work is *implementing directives* rather than writing a parser. The expensive half is done first, on purpose.
 
-## Dates are three formats, not one
+## Dates are four formats, and not one
 
-`Date` is 988 lines because mail and HTTP disagree and both are obliged to read what the other sends: RFC 5322 with its obsolete forms, the HTTP date, and ISO 8601 — plus a `date(1)`-style custom formatter with its own directive set. It is half migrated: twelve grammar references against eight hand-parse sites, which is the state of something converted where it was worth converting.
+HTTP, mail, cookies and IMAP each have their own, and all of them have to be read as they were written thirty years ago as well. `dates.hh` has a function for each, over `std::chrono`: C++20 has a calendar, so nothing here counts days any more. HTTP and mail are read by the grammars of their RFCs. A cookie's is whatever looks like the parts of a date in any order, which is what RFC 6265 says, and no grammar would.
+
+- **Not by the language that is set.** `strftime` writes the months in it, and then nobody can read the mail or the log.
+- **There is no 31st of February in HTTP**, and a date that is none counts as if it had not been sent. In a mail it is the 3rd of March: the mail is there all the same, and is to be found near where it belongs.
+- **A year of two digits** is another one in each: HTTP goes by what is less than fifty years ahead, mail by 50, cookies by 70.
+
+`std::chrono` could write and read all of this too. But Apple's library has no `parse()` and no time zones, and is six times as slow to format one, which a server does for each request.
 
 ## Headers, folding, and encoded-words
 

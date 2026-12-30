@@ -276,8 +276,7 @@ namespace jlib {
              * second capability() call says exactly why that call exists --
              * "a man in the middle could have removed STARTTLS from that list
              * or added an AUTH mechanism to it".  Unchecked, the buffer
-             * defeats the mitigation the comment describes.  Pop3::upgrade has
-             * the same shape.
+             * defeats the mitigation the comment describes.
              *
              * So: refuse, rather than discard.  Discarding would lose a
              * server's legitimate pipelining as silently as it drops an
@@ -569,9 +568,9 @@ namespace jlib {
         /**
          * A TLS connection, optionally upgraded in place.
          *
-         * delay = false handshakes immediately, which is what imaps:// and
-         * pop3s:// want.  delay = true connects in the clear and waits for
-         * start(), which is what STARTTLS and STLS want.
+         * delay = false handshakes immediately, which is what imaps:// wants.
+         * delay = true connects in the clear and waits for start(), which is
+         * what STARTTLS wants.
          *
          * basic_sslstream was a separate class that did the first of those and
          * nothing else.  It is an alias now: "ssl" never meant the SSL

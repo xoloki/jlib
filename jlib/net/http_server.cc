@@ -21,6 +21,7 @@
 #include <jlib/net/packed_cache.hh>
 
 #include <jlib/util/abnf.hh>
+#include <jlib/util/dates.hh>
 #include <jlib/util/deflate.hh>
 #include <jlib/util/MimeType.hh>
 
@@ -81,127 +82,9 @@ namespace {
 
 namespace {
 
-    /** RFC 9110 5.6.7's IMF-fixdate, which is fixed-format and never localised. */
-    int month_of(const std::string& name) {
-        static const char* const MON[] = { "Jan", "Feb", "Mar", "Apr", "May",
-                                           "Jun", "Jul", "Aug", "Sep", "Oct",
-                                           "Nov", "Dec" };
-
-        for(int i = 0; i < 12; i++) {
-            if(name == MON[i]) return i;
-        }
-
-        return -1;
-    }
-
     /** Digits the grammar has already vouched for. */
     long number(const std::string& s) {
         return std::strtol(s.c_str(), 0, 10);
-    }
-
-    /**
-     * Parse an HTTP-date, against RFC 9110 5.6.7's grammar.
-     *
-     * **All three forms**, because the grammar is pasted in rfc9110.hh and
-     * says so: IMF-fixdate, and the two obsolete ones a recipient MUST still
-     * accept -- RFC 850's `Sunday, 06-Nov-94` and asctime's `Sun Nov  6`.
-     *
-     * The first version of this counted characters -- `s[3] != ','`,
-     * `s.compare(25, 4, " GMT")` -- and accepted only the modern form, with a
-     * note explaining why the other two were a safe thing to get wrong.  That
-     * note was unnecessary: the grammar was already in the tree, already
-     * compiled into util::http::grammar(), and reading it is both more correct
-     * and less code than the offsets were.
-     *
-     * The three alternatives are tried separately rather than through the
-     * `HTTP-date` rule above them, because their captures do not line up: a
-     * two-digit year has no rule of its own in `date2`, and asctime keeps its
-     * day inside `date3`.  Each branch below takes what its own shape names.
-     */
-    bool parse_http_date(const std::string& s, std::time_t& out) {
-        const util::abnf::grammar& g = util::http::grammar();
-
-        std::tm tm;
-
-        std::memset(&tm, 0, sizeof tm);
-
-        long year = -1;
-        long day = -1;
-
-        const util::abnf::parse_result imf = g.at("IMF-fixdate").try_parse(s);
-
-        if(imf) {
-            const util::abnf::match m = imf.root();
-
-            day = number(m["day"].str());
-            year = number(m["year"].str());
-            tm.tm_mon = month_of(m["month"].str());
-            tm.tm_hour = int(number(m["hour"].str()));
-            tm.tm_min = int(number(m["minute"].str()));
-            tm.tm_sec = int(number(m["second"].str()));
-        }
-        else {
-            const util::abnf::parse_result old = g.at("rfc850-date").try_parse(s);
-
-            if(old) {
-                const util::abnf::match m = old.root();
-                const std::string d2 = m["date2"].str();
-
-                // `date2 = day "-" month "-" 2DIGIT`, and that last 2DIGIT is
-                // the one piece of any of these with no rule to name it.  Taken
-                // from the end of a string the grammar has already shaped,
-                // which is a different thing from indexing into input nobody
-                // has checked.
-                if(d2.size() < 2) return false;
-
-                day = number(m["day"].str());
-                tm.tm_mon = month_of(m["month"].str());
-                tm.tm_hour = int(number(m["hour"].str()));
-                tm.tm_min = int(number(m["minute"].str()));
-                tm.tm_sec = int(number(m["second"].str()));
-
-                const long two = number(d2.substr(d2.size() - 2));
-
-                // RFC 6265 5.1.1's rule, which is the only one anybody wrote
-                // down: a two-digit year is 20xx below 70 and 19xx otherwise.
-                year = two < 70 ? 2000 + two : 1900 + two;
-            }
-            else {
-                const util::abnf::parse_result asc = g.at("asctime-date").try_parse(s);
-
-                if(!asc) return false;
-
-                const util::abnf::match m = asc.root();
-                const std::string d3 = m["date3"].str();
-
-                // `date3 = month SP ( 2DIGIT / ( SP DIGIT ) )` -- the day is
-                // whatever follows the month and a space, with the single-digit
-                // form padded rather than shortened.
-                const std::size_t sp = d3.find(' ');
-
-                if(sp == std::string::npos) return false;
-
-                day = number(d3.substr(sp + 1));
-                year = number(m["year"].str());
-                tm.tm_mon = month_of(m["month"].str());
-                tm.tm_hour = int(number(m["hour"].str()));
-                tm.tm_min = int(number(m["minute"].str()));
-                tm.tm_sec = int(number(m["second"].str()));
-            }
-        }
-
-        if(tm.tm_mon < 0 || day < 1 || day > 31 || year < 1900) return false;
-
-        tm.tm_mday = int(day);
-        tm.tm_year = int(year) - 1900;
-
-        const std::time_t when = ::timegm(&tm);
-
-        if(when == std::time_t(-1)) return false;
-
-        out = when;
-
-        return true;
     }
 
     /** Split a field value on commas, trimming each part. */
@@ -270,18 +153,12 @@ namespace {
         }
 
         if(q.fields().has("If-Modified-Since") && r.fields().has("Last-Modified")) {
-            std::time_t since = 0;
-            std::time_t last = 0;
-
-            if(!parse_http_date(q.fields().get("If-Modified-Since"), since))
-                return false;
-
-            if(!parse_http_date(r.fields().get("Last-Modified"), last))
-                return false;
+            const auto since = util::dates::from_http(q.fields().get("If-Modified-Since"));
+            const auto last = util::dates::from_http(r.fields().get("Last-Modified"));
 
             // Not *newer* than: equal counts as unmodified, which is what
             // makes a second request with the value just handed out a 304.
-            return last <= since;
+            return since && last && *last <= *since;
         }
 
         return false;
@@ -296,30 +173,6 @@ namespace {
      */
     void make_not_modified(server::response& r) {
         r.status(304).body(std::string());
-    }
-
-    std::string http_date(std::time_t when) {
-        static const char* const DAY[] = { "Sun", "Mon", "Tue", "Wed", "Thu",
-                                           "Fri", "Sat" };
-        static const char* const MONTH[] = { "Jan", "Feb", "Mar", "Apr", "May",
-                                             "Jun", "Jul", "Aug", "Sep", "Oct",
-                                             "Nov", "Dec" };
-
-        const std::time_t now = when;
-
-        std::tm tm;
-
-        // Spelled out rather than strftime, because strftime's %a and %b are
-        // whatever the locale says and RFC 9110 requires these exact names.
-        if(::gmtime_r(&now, &tm) == 0) return std::string();
-
-        char buf[64];
-
-        std::snprintf(buf, sizeof buf, "%s, %02d %s %04d %02d:%02d:%02d GMT",
-                      DAY[tm.tm_wday % 7], tm.tm_mday, MONTH[tm.tm_mon % 12],
-                      tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec);
-
-        return buf;
     }
 
     /**
@@ -628,17 +481,12 @@ namespace {
         // within the second, and equality is the strongest thing available
         // here.
         if(!want.empty() && want[0] != '"' && want.compare(0, 2, "W/") != 0) {
-            std::time_t asked = 0;
-            std::time_t have = 0;
-
-            if(!parse_http_date(want, asked)) return false;
-
             if(!r.fields().has("Last-Modified")) return false;
 
-            if(!parse_http_date(r.fields().get("Last-Modified"), have))
-                return false;
+            const auto asked = util::dates::from_http(want);
+            const auto have = util::dates::from_http(r.fields().get("Last-Modified"));
 
-            return asked == have;
+            return asked && have && *asked == *have;
         }
 
         if(!r.fields().has("ETag")) return false;
@@ -1055,7 +903,7 @@ namespace {
         // that becomes one.
         server::response probe;
 
-        probe.field("Last-Modified", http_date(f.st.st_mtime))
+        probe.field("Last-Modified", util::dates::http(util::dates::at(f.st.st_mtime)))
              .field("ETag", etag_for(f.st, pack));
 
         // A cache must not give one client's representation to another.
@@ -1138,7 +986,7 @@ namespace {
         r.status(partial ? 206 : 200)
          .type(type_by_extension(f.real))
          .field("Content-Length", len.str())
-         .field("Last-Modified", http_date(f.st.st_mtime))
+         .field("Last-Modified", util::dates::http(util::dates::at(f.st.st_mtime)))
          .field("ETag", etag_for(f.st, pack))
 
          // **The header that makes the line above mean something.**
@@ -1270,7 +1118,7 @@ std::string server::response::serialise(const std::string& server_name,
     // Supplied unless the handler said otherwise, so a handler that wants to
     // lie about Content-Length -- which no correct one does -- has to say so.
     if(!m_fields.has("Date")) {
-        const std::string when = http_date(std::time(0));
+        const std::string when = util::dates::http(util::dates::at(std::time(0)));
 
         if(!when.empty()) o << "Date: " << when << "\r\n";
     }

@@ -98,8 +98,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     JLIB_FUZZ_CHECK(jar.give("https://other.co.uk/a/b/c", {}, 1800000000).empty(), in);
     JLIB_FUZZ_CHECK(jar.give("https://co.uk/a/b/c", {}, 1800000000).empty(), in);
 
-    std::time_t t;
-    jlib::net::cookies::date(in, t);
     jlib::net::cookies::site(in);
 
     return 0;

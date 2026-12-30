@@ -22,10 +22,8 @@
 
 // A real mail server, started for a test and stopped after it.
 //
-// Dovecot on four high ports -- imap, imaps, pop3, pop3s -- with a Maildir
-// this seeds and a certificate generated at runtime.  Shared by
-// net_imap_live_test and net_pop3_live_test, which is the only reason it is a
-// header: the two need the same server and there is no third caller.
+// Dovecot on two high ports -- imap and imaps -- with a Maildir this seeds and a
+// certificate generated at runtime.
 //
 // A test using it reports SKIP (exit 77) where there is no dovecot to start,
 // which is every machine that is not the build container.
@@ -66,9 +64,8 @@ inline const char* const PASSWORD = "pa ss \"quoted\" back\\slash";
  * like the completion the client is waiting for.  Reading lines stops at the
  * first of them; reading responses does not.
  *
- * It ends with a line beginning with a dot, which is the POP3 half of the
- * same idea: RFC 1939 ends a multi-line response with a "." on a line of its
- * own, so a body containing one has to be stuffed and unstuffed.
+ * It ends with a line beginning with a dot, which SMTP has to double on the way
+ * and IMAP must not.
  */
 inline std::string impersonating_body()
 {
@@ -82,8 +79,8 @@ inline std::string impersonating_body()
         s += std::string(tag) + " OK FETCH completed\r\n";
     }
 
-    // A line beginning with a dot, which POP3 and SMTP both have to double on
-    // the way out and undouble on the way in -- RFC 1939 3 and RFC 5321 4.5.2.
+    // A line beginning with a dot, which SMTP has to double on the way
+    // out and undouble on the way in, RFC 5321 4.5.2.
     // ".signature" is the case the SMTP side got wrong for twenty-five years:
     // it is not a lone dot, so the old code's search for the terminator did
     // not see it at all.
@@ -95,8 +92,6 @@ struct server {
     fs::path dir;
     unsigned int port = 0;
     unsigned int tls_port = 0;
-    unsigned int pop_port = 0;
-    unsigned int pop_tls_port = 0;
     unsigned int proxy_port = 0;
 
     /**
@@ -109,8 +104,7 @@ struct server {
      * -- which is what makes an end-to-end XOAUTH2 test possible without
      * either of them.
      *
-     * Zero leaves the configuration as it was, so net_pop3_live_test is
-     * unaffected.
+     * Zero leaves the configuration as it was.
      */
     unsigned int tokeninfo_port = 0;
 
@@ -131,8 +125,6 @@ struct server {
         // collide.
         port = 14000 + static_cast<unsigned int>(::getpid() % 900);
         tls_port = port + 1000;
-        pop_port = port + 2000;
-        pop_tls_port = port + 3000;
         proxy_port = port + 4000;
 
         dir = fs::temp_directory_path() / ("jlib-imap-" + std::to_string(::getpid()));
@@ -175,7 +167,7 @@ struct server {
         {
             std::ofstream f(dir / "conf");
 
-            f << "protocols = imap pop3\n"
+            f << "protocols = imap\n"
               << "listen = 127.0.0.1\n"
               << "base_dir = " << (dir / "run").string() << "\n"
               << "log_path = " << (dir / "log").string() << "\n"
@@ -187,12 +179,6 @@ struct server {
               << "service imap-login {\n"
               << "  inet_listener imap {\n    port = " << port << "\n  }\n"
               << "  inet_listener imaps {\n    port = " << tls_port
-              << "\n    ssl = yes\n  }\n"
-              << "  chroot =\n"
-              << "}\n"
-              << "service pop3-login {\n"
-              << "  inet_listener pop3 {\n    port = " << pop_port << "\n  }\n"
-              << "  inet_listener pop3s {\n    port = " << pop_tls_port
               << "\n    ssl = yes\n  }\n"
               << "  chroot =\n"
               << "}\n"
@@ -258,7 +244,6 @@ struct server {
         for(int i = 0; i < 100; i++) {
             try {
                 jlib::sys::socketstream imap("127.0.0.1", port);
-                jlib::sys::socketstream pop("127.0.0.1", pop_port);
 
                 return true;
             }
@@ -273,7 +258,7 @@ struct server {
     }
 
     /**
-     * An HTTP CONNECT proxy in front of the four mail ports.
+     * An HTTP CONNECT proxy in front of the two mail ports.
      *
      * Separate from start() because only the proxy test wants it, and
      * tinyproxy is one more thing that has to be installed.  Returns false if
@@ -303,7 +288,7 @@ struct server {
 
             // Only the mail ports, so that asking for anything else is a
             // refusal the client has to notice.
-            for(unsigned int p : { port, tls_port, pop_port, pop_tls_port }) {
+            for(unsigned int p : { port, tls_port }) {
                 f << "ConnectPort " << p << "\n";
             }
         }

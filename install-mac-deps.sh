@@ -40,7 +40,7 @@ Not installed, and why:
   Metal         no package.  The GPU backend builds whenever the SDK is
                 present, which it is with the Command Line Tools.
 
-  live tests    the *_live_test targets want an IMAP server, a POP3 server,
+  live tests    the *_live_test targets want an IMAP server,
                 a proxy and a web server.  They skip cleanly without them.
 USAGE
 }

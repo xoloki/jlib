@@ -41,15 +41,17 @@ concurrency:
 
 jobs:
   # More at once than there are processors, which is what a test that counts on
-  # the time does not stand.
+  # the time does not stand. Once through takes some four and a half minutes, so
+  # for a pull request it is twice: that is for the job itself, and the nights are
+  # for what it is to find.
   again:
-    name: the suite again and again
+    name: repeat suite
     if: github.repository == 'xoloki/jlib'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
 
     env:
-      MINUTES: ${{ github.event_name == 'pull_request' && '30' || '120' }}
+      MINUTES: ${{ github.event_name == 'pull_request' && '5' || '120' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

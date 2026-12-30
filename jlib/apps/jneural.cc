@@ -21,7 +21,6 @@
 #include <jlib/math/matrix.hh>
 #include <jlib/util/util.hh>
 #include <jlib/util/json.hh>
-#include <jlib/sys/Directory.hh>
 #include <jlib/sys/sys.hh>
 #include <jlib/ai/neural.hh>
 
@@ -32,6 +31,7 @@
 
 #include <algorithm>
 
+#include <filesystem>
 #include <functional>
 #include <random>
 #include <mutex>
@@ -41,6 +41,20 @@
 #include <cmath>
 
 #include <Magick++.h>
+
+/** The files that are in a directory, or the directories: the same order each time. */
+static std::vector<std::string> inside(const std::string& path, bool directories) {
+    std::vector<std::string> all;
+
+    for(const auto& e : std::filesystem::directory_iterator(path)) {
+        std::error_code gone;           // a link that leads nowhere is neither
+        if(directories ? e.is_directory(gone) : e.is_regular_file(gone)) all.push_back(e.path().string());
+    }
+
+    std::sort(all.begin(), all.end());
+
+    return all;
+}
 
 std::default_random_engine generator;
 
@@ -373,8 +387,7 @@ int main(int argc, char** argv) {
     if(!test_train_path.empty()) {
         uint count = 0, correct = 0;
 
-        sys::Directory root(test_train_path);
-        auto samples = root.list_dirs(true);
+        auto samples = inside(test_train_path, true);
         for(auto sample : samples) {
             uint scount = 0, scorrect = 0;
             uint ocount = 0, ocorrect = 0;
@@ -400,8 +413,7 @@ int main(int argc, char** argv) {
             
             //std::cout << "Parsed label " << n << std::endl;
 	    
-            sys::Directory sdir(sample);
-            auto images = sdir.list_files(true);
+            auto images = inside(sample, false);
 	    
             for(auto image : images) {
                 //std::cout << "Opening image " << image << std::endl;
@@ -447,8 +459,7 @@ int main(int argc, char** argv) {
     if(!test_my_path.empty()) {
         uint count = 0, correct = 0;
 
-        sys::Directory root(test_my_path);
-        auto files = root.list_files(true);
+        auto files = inside(test_my_path, false);
         for(auto file : files) {
             if(file.find("-") != std::string::npos) {
                 std::cout << "Opening file " << file << std::endl;

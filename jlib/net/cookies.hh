@@ -138,9 +138,6 @@ public:
      */
     static std::string site(const std::string& host);
 
-    /** 5.1.1, which reads what no grammar would. @return whether it is one */
-    static bool date(const std::string& s, std::time_t& out);
-
 private:
     struct cookie {
         enum class same { none, lax, strict };

@@ -27,6 +27,8 @@
 // What it is strict about is what a client gets wrong: a command that is not
 // just as RFC 5321 has it is a 501, and one out of its order a 503.
 
+#include "unstuff.hh"
+
 #include <jlib/net/net.hh>
 #include <jlib/sys/listener.hh>
 #include <jlib/sys/sslstream.hh>
@@ -216,7 +218,7 @@ private:
 
                 if(!whole) return;
 
-                now.mail = jlib::net::dot_unstuff(text);
+                now.mail = jlib::tests::dot_unstuff(text);
 
                 bool goes;
                 { std::lock_guard<std::mutex> l(m_lock); const auto i = m_instead.find("(mail)"); goes = i == m_instead.end() || i->second.empty() || i->second[0] == '2'; if(goes) m_mails.push_back(now); }

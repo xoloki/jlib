@@ -21,6 +21,7 @@
 
 #include <jlib/net/address.hh>
 #include <jlib/net/imap_response.hh>
+#include <jlib/util/dates.hh>
 #include <jlib/util/encoding.hh>
 #include <jlib/util/util.hh>
 
@@ -67,34 +68,16 @@ constexpr known KNOWN[] = {
 #undef APPLE
 
 /** "27-Dec-2026 10:14:08 +0100" as "2026-12-27 10:14", and when that was; or "" if it is not that. */
-std::string sorted_date(std::string s, std::time_t& when) {
-    static const std::string MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
+std::string sorted_date(const std::string& s, std::time_t& when) {
+    const std::optional<util::dates::civil> c = util::dates::from_imap(s);
+    if(!c) return "";
 
-    if(s.size() < 17) return "";
-    if(s[0] == ' ') s[0] = '0';
+    when = util::dates::time_t_of(*util::dates::when(*c));
 
-    const std::size_t month = MONTHS.find(s.substr(3, 3));
-    const auto digits = [&s](std::initializer_list<int> at) { return std::all_of(at.begin(), at.end(), [&s](int i) { return s[std::size_t(i)] >= '0' && s[std::size_t(i)] <= '9'; }); };
+    char out[32];
+    std::snprintf(out, sizeof(out), "%04d-%02u-%02u %02d:%02d", c->year, c->month, c->day, c->hour, c->minute);
 
-    if(month == std::string::npos || month % 3 || !digits({ 0, 1, 7, 8, 9, 10, 12, 13, 15, 16 })) return "";
-
-    if(s.size() == 26 && digits({ 18, 19, 22, 23, 24, 25 }) && (s[21] == '+' || s[21] == '-')) {
-        const auto two = [&s](std::size_t at) { return (s[at] - '0') * 10 + s[at + 1] - '0'; };
-
-        std::tm t = {};
-        t.tm_year = two(7) * 100 + two(9) - 1900;
-        t.tm_mon = int(month / 3);
-        t.tm_mday = two(0);
-        t.tm_hour = two(12);
-        t.tm_min = two(15);
-        t.tm_sec = two(18);
-
-        when = ::timegm(&t) - (s[21] == '-' ? -1 : 1) * (two(22) * 60 + two(24)) * 60;
-    }
-
-    const std::string m = std::to_string(month / 3 + 1);
-
-    return s.substr(7, 4) + "-" + (m.size() < 2 ? "0" : "") + m + "-" + s.substr(0, 2) + " " + s.substr(12, 2) + ":" + s.substr(15, 2);
+    return out;
 }
 
 const std::string WHAT = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])";

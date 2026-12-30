@@ -20,6 +20,7 @@
 #include <jlib/net/cookies.hh>
 
 #include <jlib/util/URL.hh>
+#include <jlib/util/dates.hh>
 
 #include <arpa/inet.h>
 
@@ -148,75 +149,6 @@ std::string cookies::site(const std::string& host) {
     return shared < labels ? host.substr(starts[shared]) : host;
 }
 
-bool cookies::date(const std::string& s, std::time_t& out) {
-    // Anything but these is between two of what there is.
-    const auto part = [](unsigned char c) {
-        return !(c == 0x09 || (c >= 0x20 && c <= 0x2F) || (c >= 0x3B && c <= 0x40) || (c >= 0x5B && c <= 0x60) ||
-                 (c >= 0x7B && c <= 0x7E));
-    };
-
-    int hour = -1, minute = 0, second = 0, day = -1, month = -1, year = -1;
-
-    for(std::size_t at = 0; at < s.size(); ) {
-        while(at < s.size() && !part((unsigned char)s[at])) at++;
-
-        std::size_t end = at;
-        while(end < s.size() && part((unsigned char)s[end])) end++;
-
-        const std::string t = s.substr(at, end - at);
-        at = end;
-
-        // A number of so many digits, at a place, with no more after them.
-        const auto number = [&t](std::size_t& i, std::size_t least, std::size_t most, int& n) {
-            const std::size_t from = i;
-
-            for(n = 0; i < t.size() && t[i] >= '0' && t[i] <= '9' && i - from < most; i++) n = n * 10 + (t[i] - '0');
-
-            return i - from >= least && !(i < t.size() && t[i] >= '0' && t[i] <= '9');
-        };
-
-        int a, b, c;
-        std::size_t i = 0;
-
-        if(hour < 0 && number(i, 1, 2, a) && i < t.size() && t[i++] == ':' && number(i, 1, 2, b) && i < t.size() &&
-           t[i++] == ':' && number(i, 1, 2, c)) {
-            hour = a; minute = b; second = c;
-            continue;
-        }
-
-        i = 0;
-        if(day < 0 && number(i, 1, 2, a)) { day = a; continue; }
-
-        if(month < 0 && t.size() >= 3) {
-            static const std::string MONTHS = "janfebmaraprmayjunjulaugsepoctnovdec";
-            const std::size_t m = MONTHS.find(lower(t.substr(0, 3)));
-
-            if(m != std::string::npos && m % 3 == 0) { month = int(m / 3); continue; }
-        }
-
-        i = 0;
-        if(year < 0 && number(i, 2, 4, a)) year = a;
-    }
-
-    if(year >= 70 && year <= 99) year += 1900;
-    else if(year >= 0 && year <= 69) year += 2000;
-
-    if(hour < 0 || day < 1 || day > 31 || month < 0 || year < 1601 || hour > 23 || minute > 59 || second > 59) return false;
-
-    std::tm tm = {};
-    tm.tm_year = year - 1900;
-    tm.tm_mon = month;
-    tm.tm_mday = day;
-    tm.tm_hour = hour;
-    tm.tm_min = minute;
-    tm.tm_sec = second;
-
-    out = ::timegm(&tm);
-
-    // The 31st of February is not one.
-    return tm.tm_mon == month;
-}
-
 void cookies::take(const std::string& url, const util::http::fields& sent, std::time_t now) {
     const place p = place_of(url);
 
@@ -266,8 +198,8 @@ void cookies::take_one(const std::string& scheme, const std::string& host, const
         if(value.size() > LONGEST_ATTRIBUTE) continue;
 
         if(name == "expires") {
-            std::time_t t;
-            if(!age && date(value, t)) { c.lasts = true; c.until = t; }
+            const auto t = util::dates::from_cookie(value);
+            if(!age && t) { c.lasts = true; c.until = util::dates::time_t_of(*t); }
         }
         else if(name == "max-age") {
             const bool less = !value.empty() && value[0] == '-';

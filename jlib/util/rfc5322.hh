@@ -27,7 +27,7 @@ namespace util {
  * The parts of RFC 5322 that are not about addresses.
  *
  * Section 3.2's lexical tokens, which the mail RFCs share, and section 3.3's
- * date-time, which is read by jlib::util::Date.
+ * date-time, which is read by jlib::util::dates::from_mail().
  *
  * Here rather than in jlib/net because three grammars need them and only one
  * of the three is about addresses.  RFC 2045 5.1 says its Content-Type

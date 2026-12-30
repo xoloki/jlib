@@ -20,6 +20,8 @@
 // Making a mail, and whether it is still the same one when it has been read
 // again, by the part of this library that reads what anybody sends.
 
+#include "unstuff.hh"
+
 #include <jlib/net/Email.hh>
 #include <jlib/net/address.hh>
 #include <jlib/net/compose.hh>
@@ -154,7 +156,7 @@ static void texts() {
         const std::string m = net::compose(some(text));
         const std::string bad = sound(m);
         // As it is once it has been on its way.
-        return bad.empty() ? text_of(net::Email(net::dot_unstuff(net::on_the_wire(m)))) : bad;
+        return bad.empty() ? text_of(net::Email(jlib::tests::dot_unstuff(net::on_the_wire(m)))) : bad;
     };
 
     std::string all;
@@ -210,7 +212,7 @@ static void files() {
     d.files = { { "a.bin", "", bytes }, { "na\xc3\xafve \"x\".PNG", "Image/PNG", "x" }, { "", "text/html; x=\"\nBcc: eve@evil.example", "" } };
 
     const std::string m = net::compose(d);
-    const net::Email e(net::dot_unstuff(net::on_the_wire(m)));
+    const net::Email e(jlib::tests::dot_unstuff(net::on_the_wire(m)));
     std::vector<net::Email> parts;
     for(const net::Email& p : e) parts.push_back(p);
 
@@ -225,7 +227,7 @@ static void files() {
     // Somebody who sends on what they got has what divides that in it.
     net::draft again = some(m);
     again.files = { { "mail.eml", "message/rfc822", m } };
-    const net::Email twice(net::dot_unstuff(net::on_the_wire(net::compose(again))));
+    const net::Email twice(jlib::tests::dot_unstuff(net::on_the_wire(net::compose(again))));
     std::vector<std::string> two;
     for(const net::Email& p : twice) two.push_back(p.data());
     ok("a mail in a mail", two.size() == 2 && two[1] == m, std::to_string(two.size()));

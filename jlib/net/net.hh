@@ -53,18 +53,6 @@ namespace jlib {
         
         
         /**
-         * Undo what is done to a body that ends in a "." on a line by itself:
-         * RFC 1939 3 and RFC 5321 4.5.2 have a line that begins with one begin
-         * with two. on_the_wire() does it, in smtp.hh.
-         *
-         * The terminating "." is not part of the body and is not expected
-         * here; Pop3::read_body() takes it off.
-         *
-         * By value deliberately: data is modified and returned.
-         */
-        std::string dot_unstuff(std::string data);
-
-        /**
          * Are these two the same person?
          *
          * Both sides are parsed and compared without regard to case.  Anything
@@ -101,16 +89,14 @@ namespace jlib {
          *        is the only route out, and telling them nothing is worse than
          *        failing.
          *
-         * One function because there were nearly two.  Imap4::connect had
+         * Imap4::connect had
          *
          *     std::vector<std::string> pvec = util::tokenize(m_url["proxy"], ":");
          *     phost = pvec[0];
          *     pport = util::int_value(pvec[1]);
          *
          * which indexes pvec[1] with no size check, so "?proxy=host" with no
-         * port read off the end of the vector.  Pop3::connect did not read the
-         * parameter at all -- it was accepted by the URL parser, stored, and
-         * ignored, so pop3s://host/?proxy=p:3128 connected direct.
+         * port read off the end of the vector.
          */
         bool proxy_of(const jlib::util::URL& url, std::string& host, unsigned int& port);
 
