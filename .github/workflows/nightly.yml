@@ -1,6 +1,9 @@
+# What takes longer than anybody waits for a pull request.
+#
 # The fuzz targets for a good part of the night, going on from where the night
 # before left off. linux.yml has them for a minute each, from the seeds, which is
-# for what a change has just broken; this is to find what nobody has.
+# for what a change has just broken; this is to find what nobody has. And the
+# suite again and again, for the tests that fail now and then.
 #
 # It says so by failing, and GitHub writes to whoever last changed the schedule.
 # What was found is in the log, and by itself among the run's artifacts:
@@ -25,6 +28,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/nightly.yml
+      - tools/ci/again.sh
       - tools/ci/fuzz.sh
       - tests/fuzz/inner.sh
 
@@ -36,6 +40,28 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # More at once than there are processors, which is what a test that counts on
+  # the time does not stand.
+  again:
+    name: the suite again and again
+    if: github.repository == 'xoloki/jlib'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    env:
+      MINUTES: ${{ github.event_name == 'pull_request' && '30' || '120' }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build -t jlib-ci .
+
+      - name: Again and again
+        run: docker run --rm --init --memory 14g --memory-swap 14g jlib-ci sh tools/ci/again.sh "$MINUTES"
+
   fuzz:
     name: long fuzz
     if: github.repository == 'xoloki/jlib'
