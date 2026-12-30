@@ -497,6 +497,7 @@ It is made with `bwrap`, from the package `bubblewrap`, 0.8 or later, at `/usr/b
 - **It can connect only to servers that it started itself.** This machine is one of its own to it, so a server that you have running cannot be reached, with `network = loopback` either. That takes `network = all`.
 - **`/tmp` is one of its own**, kept until juanaco ends. Others have sockets in the real one.
 - **What it makes under a name that is closed is taken away when it has ended.** `bwrap` is told of files and not of names, so what is there when a command starts is closed, and what is not there yet can be made: an `AGENTS.md` in another directory, a skill, a git hook. juanaco looks when the command is over and nothing of it is running any more, moves such a file out of the project to `~/.local/share/juanaco/taken/`, and says so to you and to the model, which sees the command as one that failed. **Until then it is there**, for whatever else is running on your machine.
+- **A file outside of the project that you agree to, and that is not there yet**, is made somewhere else and moved to its place when the command has ended. What the command writes beside it is not kept, and it is told so.
 - **A rebase is refused before it begins**, on macOS too, since it could not go on. The model can ask for it outside.
 - **`network = all` opens sockets that have no path as well**, since those belong to the network: X11 has one on some machines, and whoever can speak to it can type for you.
 

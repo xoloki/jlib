@@ -80,7 +80,8 @@ public:
             const std::string& w = words[i];
             const auto next = [&]() { return words.at(++i); };
 
-            if(w == "--bind" || w == "--bind-try" || w == "--dev-bind") { const std::string from = next(); mount(next(), from, true); }
+            if(w == "--bind" || w == "--dev-bind") { const std::string from = next(); mount(next(), from, true); }
+            else if(w == "--bind-try") { const std::string from = next(), to = next(); if(there(from)) mount(to, from, true); }
             else if(w == "--ro-bind") { const std::string from = next(); mount(next(), from, false); }
             else if(w == "--ro-bind-try") { const std::string from = next(), to = next(); if(there(from)) mount(to, from, false); }
             else if(w == "--tmpfs" || w == "--dev" || w == "--proc") mount(next(), "", true);
@@ -264,6 +265,55 @@ static void machines(const std::string& top) {
         more.apart = false;
         const machine t(bwrap::confining(at, more));
         ok("in somebody's session, not their terminal", t.said.find("--new-session") == std::string::npos && t.from("/dev/tty") == "/dev/null");
+    }
+
+    std::cout << "one that may write what is not there yet:\n";
+    {
+        put(home + "/away/theirs", "theirs\n");
+        fs::create_directories(top + "/new");
+        int asked = 0;
+        const auto dir = [&] { asked++; return top + "/new"; };
+
+        sandbox::manner more = how;
+        more.box.write = { home + "/cargo", root + "/sub/yet", home + "/no/such/dir" };
+        ok("one that is, or is in the project, takes nothing", bwrap::made_elsewhere(at, more, dir).instead().empty() && asked == 0);
+
+        more.box.write = { home + "/away/file", home + "/away/dir" };
+        const bwrap::made_elsewhere made(at, more, dir);
+        bwrap::places it = at;
+        it.instead = made.instead();
+        const std::string there = it.instead.size() == 1 ? it.instead.begin()->second : "";
+        {
+            const std::vector<std::string> words = bwrap::confining(it, more);
+            const machine m(words);
+            ok("two in one directory are in the same place", asked == 1 && there == top + "/new/0" && m.from(home + "/away/file") == there + "/file", shown(words));
+            ok("  and what else is there is not seen", m.from(home + "/away/theirs") == there + "/theirs" && !m.reads(home + "/.ssh/id"));
+        }
+        {
+            sandbox::manner both = more;
+            both.box.read = { home + "/away" };
+            const machine m(bwrap::confining(it, both));
+            ok("  unless it may be read", m.reads(home + "/away/theirs") && !m.writes(home + "/away/theirs") && m.from(home + "/away/file") == there + "/file");
+        }
+
+        put(there + "/file", "made\n");
+        put(there + "/dir/x", "x\n");
+        put(there + "/theirs", "");
+        put(there + "/other", "x\n");
+        const std::vector<std::string> said = made.set_right();
+        ok("it is where it was to be", slurp(home + "/away/file") == "made\n" && slurp(home + "/away/dir/x") == "x\n");
+        ok("  and nothing else is touched", slurp(home + "/away/theirs") == "theirs\n" && !fs::exists(home + "/away/other"));
+        ok("  which is said", said.size() == 1 && said[0].find(home + "/away/other was written by it, which it may not") == 0, said.empty() ? "" : said[0]);
+
+        fs::remove(home + "/away/file");
+        fs::remove_all(top + "/new/0");
+        const bwrap::made_elsewhere late(at, [&] { sandbox::manner m = how; m.box.write = { home + "/away/file" }; return m; }(), dir);
+        put(late.instead().begin()->second + "/file", "made\n");
+        put(home + "/away/file", "by hand\n");
+        ok("one that somebody else has made is left", late.set_right().size() == 1 && slurp(home + "/away/file") == "by hand\n");
+
+        more.reads_only = true;
+        ok("and one that only reads writes none", bwrap::made_elsewhere(at, more, dir).instead().empty());
     }
 
     std::cout << "one that is about git:\n";

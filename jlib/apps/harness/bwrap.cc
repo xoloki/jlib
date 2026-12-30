@@ -335,6 +335,30 @@ std::vector<std::string> repositories(const places& at) {
     return all;
 }
 
+std::vector<std::string> entries(const std::string& dir) {
+    std::vector<std::string> all;
+    std::error_code failed;
+
+    for(fs::directory_iterator i(dir, failed), end; !failed && i != end; i.increment(failed)) all.push_back(i->path().string());
+
+    std::sort(all.begin(), all.end());
+
+    return all;
+}
+
+/** To where there is nothing yet, on another disk as well. @return whether it did */
+bool move(const std::string& from, const std::string& to) {
+    if(::rename(from.c_str(), to.c_str()) == 0) return true;
+
+    std::error_code failed;
+
+    fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::copy_symlinks, failed);
+
+    if(!failed) fs::remove_all(from, failed);
+
+    return !failed;
+}
+
 void add(std::vector<std::string>& to, const std::vector<std::string>& more) { to.insert(to.end(), more.begin(), more.end()); }
 
 }
@@ -371,6 +395,9 @@ std::vector<std::string> confining(const places& at, const manner& how) {
 
     const auto may = [&](const std::string& path, bool write) { open[path] = open[path] || write; };
 
+    // Before there is anything else in it.
+    std::vector<std::string> readable = how.box.read;
+
     for(const std::string& r : at.repository) may(r, false);
     for(const std::string& r : how.box.read) may(r, false);
     for(const std::string& p : how.box.write) may(p, !how.reads_only);
@@ -395,9 +422,26 @@ std::vector<std::string> confining(const places& at, const manner& how) {
     for(const std::string& h : at.homes)
         if(!opened(h, false) && is(h, S_IFDIR)) { add(w, { "--tmpfs", h }); covered.push_back(h); }
 
+    if(!how.reads_only) for(const auto& [dir, other] : at.instead) may(dir, false);
+
     for(const auto& [path, write] : open) {
         // To mount what may only be read would close what may be written.
         if(!write && opened(path, true)) continue;
+
+        const auto other = at.instead.find(path);
+
+        if(!how.reads_only && other != at.instead.end()) {
+            add(w, { "--bind", other->second, path });
+
+            // What could be read there still can, if that is any of it.
+            const bool seen = std::any_of(readable.begin(), readable.end(), [&](const std::string& r) { return within(path, r); }) ||
+                              std::none_of(covered.begin(), covered.end(), [&](const std::string& c) { return within(path, c); });
+
+            if(seen && !within(path, "/tmp"))
+                for(const std::string& e : entries(path)) if(!is(e, S_IFLNK)) add(w, { "--ro-bind-try", e, e });
+
+            continue;
+        }
 
         add(w, { write ? "--bind-try" : "--ro-bind-try", path, path });
     }
@@ -501,13 +545,7 @@ std::vector<std::string> watch::set_right(const std::string& into) const {
 
         fs::create_directories(parent(aside), failed);
 
-        if(::rename(path.c_str(), aside.c_str()) != 0) {
-            // On another disk.
-            failed.clear();
-            fs::copy(path, aside, fs::copy_options::recursive | fs::copy_options::copy_symlinks, failed);
-
-            if(!failed) fs::remove_all(path, failed);
-        }
+        move(path, aside);
 
         if(is(path, 0)) {
             said.push_back(name + " was made by it, which it may not, and COULD NOT BE MOVED AWAY: look at it before anything else is run");
@@ -530,6 +568,55 @@ std::vector<std::string> watch::set_right(const std::string& into) const {
         said.push_back(path.substr(within(path, m_at.root) ? m_at.root.size() + 1 : 0) + " was taken away by it, which it may not, and is " +
                        (failed ? "GONE" : "there again"));
     }
+
+    return said;
+}
+
+made_elsewhere::made_elsewhere(const places& at, const manner& how, const std::function<std::string()>& dir) {
+    if(how.reads_only) return;
+
+    std::vector<std::string> open = how.box.write;
+
+    open.push_back(at.root);
+
+    std::string top;
+
+    for(const std::string& p : how.box.write) {
+        const std::string in = parent(p);
+
+        if(is(p, 0) || !is(in, S_IFDIR)) continue;
+
+        // It can be made there, by whoever may write all of that.
+        if(std::any_of(open.begin(), open.end(), [&](const std::string& o) { return o != p && is(o, 0) && within(in, o); })) continue;
+
+        if(top.empty()) top = dir();
+
+        const auto [other, is_new] = m_instead.try_emplace(in, top + "/" + std::to_string(m_instead.size()));
+
+        if(is_new) {
+            if(::mkdir(other->second.c_str(), 0700) != 0) throw std::runtime_error("no directory could be made to write " + p + " in");
+
+            for(const std::string& e : entries(in)) m_there.insert(e);
+        }
+
+        m_agreed.insert(p);
+    }
+}
+
+std::vector<std::string> made_elsewhere::set_right() const {
+    std::vector<std::string> said;
+
+    for(const auto& [dir, other] : m_instead)
+        for(const std::string& e : entries(other)) {
+            const std::string to = dir + (dir == "/" ? "" : "/") + e.substr(other.size() + 1);
+
+            // What something else was mounted on.
+            if(m_there.count(to)) continue;
+
+            if(!m_agreed.count(to)) said.push_back(to + " was written by it, which it may not, and is gone");
+            else if(is(to, 0)) said.push_back(to + " was made by somebody else meanwhile, and what it wrote there is gone");
+            else if(!move(e, to)) said.push_back(to + " could not be written");
+        }
 
     return said;
 }

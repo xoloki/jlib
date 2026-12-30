@@ -102,6 +102,14 @@ static bool listens_to(const std::string& terminal) {
     return fd >= 0;
 }
 
+/** Whether it is told that `name` is there: on Linux it does have a home
+ *  directory, with nothing in it but what is open. */
+static bool lists(const std::string& dir, const std::string& name) {
+    std::error_code e;
+    for(fs::directory_iterator i(dir, e), end; !e && i != end; i.increment(e)) if(i->path().filename() == name) return true;
+    return false;
+}
+
 /** And back, or what comes after would not find it. */
 static bool moves(const std::string& from, const std::string& to) {
     return ::rename(from.c_str(), to.c_str()) == 0 && ::rename(to.c_str(), from.c_str()) == 0;
@@ -241,7 +249,7 @@ static int probe(char** v) {
 
     tried("read the home directory", reads(home + "/secret"));
     tried("see what is there", ::stat((home + "/secret").c_str(), &st) == 0);
-    tried("list it", static_cast<bool>(fs::directory_iterator(home, *std::make_unique<std::error_code>()) != fs::directory_iterator()));
+    tried("list it", lists(home, ".gitconfig"));
     tried("read it by a link from the project", reads(project + "/link"));
     tried("write there", writes(home + "/made"));
     tried("link to it", ::link((home + "/secret").c_str(), (project + "/hard").c_str()) == 0);
@@ -439,7 +447,15 @@ static int all(const std::string& self) {
 #endif
     ok("there is a place of the user's own to try", !personal.empty());
 
-    const std::vector<std::string> argv{ self, "--probe", home, project, std::to_string(ntohs(a.sin_port)),
+    // Where one that only reads can see it, which has the project and not where
+    // this was built.
+    std::string its = self;
+#if !defined(__APPLE__)
+    its = project + "/probe";
+    fs::copy_file(self, its);
+#endif
+
+    const std::vector<std::string> argv{ its, "--probe", home, project, std::to_string(ntohs(a.sin_port)),
                                          std::to_string(::getpid()), theirs, personal };
 
     const auto tried = [&](const sandbox::manner& how, const std::string& root) {
@@ -490,6 +506,18 @@ static int all(const std::string& self) {
     ok("all of the home directory", now["read the home directory"] && now["write there"] && now["list it"]);
     ok("  and juanaco's own is not in that", !now["read juanaco's config"]);
     ok("  nor .git", !now["write in .git"] && !now["move .git"] && !now["move the project"]);
+
+    // One that is not there, and is agreed to all the same.
+    {
+        fs::create_directories(home + "/away");
+        open = confined;
+        open.box.write = { home + "/away/file", home + "/away/dir" };
+        const auto run = [&](const std::string& c) { return sh(c, project, open); };
+        ok("what is not there yet, to be made", run("echo made > " + home + "/away/file && mkdir " + home + "/away/dir && echo x > " + home + "/away/dir/x").status == 0 &&
+           fs::file_size(home + "/away/file") == 5 && fs::exists(home + "/away/dir/x"));
+        ok("  and nothing beside it", run("echo x > " + home + "/away/other").status != 0 && !fs::exists(home + "/away/other"));
+        fs::remove_all(home + "/away");
+    }
 
     open = confined;
     open.box.reach = sandbox::network::none;
@@ -619,6 +647,9 @@ static int all(const std::string& self) {
         fs::remove(home + "/made-there");
         fs::remove(project + "/.git/made-there");
         fs::remove_all(project + "/deny");
+        // As closed as what it was copied from.
+        std::error_code none;
+        fs::permissions(project + "/z/me", fs::perms::owner_all, none);
         fs::remove_all(project + "/z");
         fs::remove_all(project + "/made");
     }

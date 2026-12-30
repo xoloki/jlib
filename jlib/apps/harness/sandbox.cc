@@ -29,6 +29,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -661,6 +662,16 @@ outcome run_on_linux(const std::vector<std::string>& argv, const std::string& ro
         for(const std::string& w : its.box.write)
             if(within(o, w)) { std::error_code failed; std::filesystem::create_directories(o, failed); }
 
+    std::unique_ptr<passing> elsewhere;
+
+    const bwrap::made_elsewhere made(at, confined ? its : manner(), [&] {
+        elsewhere = std::make_unique<passing>("/juanaco-new-");
+
+        return elsewhere->at;
+    });
+
+    at.instead = made.instead();
+
     const std::vector<std::string> words = confined ? bwrap::confining(at, its) : bwrap::closing(at, its);
     const bool network = !how.lent.empty() || (!how.reads_only && how.box.reach != network::none);
 
@@ -673,6 +684,7 @@ outcome run_on_linux(const std::vector<std::string>& argv, const std::string& ro
         std::string said;
 
         for(const std::string& l : watch.set_right(kept_out())) said += "\njuanaco: " + l;
+        for(const std::string& l : made.set_right()) said += "\njuanaco: " + l;
 
         return said;
     };

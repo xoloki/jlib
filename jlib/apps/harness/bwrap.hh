@@ -40,6 +40,7 @@
 
 #include <jlib/apps/harness/sandbox.hh>
 
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -62,6 +63,9 @@ struct places {
     std::string scratch;                    ///< `$TMPDIR`
     std::string tmp;                        ///< what is `/tmp` to one that writes
     std::string lent;                       ///< the home of one that is lent something
+
+    /** Directories and what is there in place of each; see `made_elsewhere`. */
+    std::map<std::string, std::string> instead;
 };
 
 /**
@@ -102,6 +106,31 @@ private:
     places m_at;
     manner m_how;
     std::map<std::string, std::string> m_before;
+};
+
+/**
+ * What may be written outside of the project and is not there yet, on which
+ * nothing can be mounted either. **To make it takes writing in the directory
+ * that it is in**, which nobody has agreed to. So there is another directory in
+ * that one's place, with what it has in it to be read, and what was made there
+ * by a name that was agreed to is moved to where it is to be, when it is over.
+ */
+class made_elsewhere {
+public:
+    /** @param dir an empty directory, for as long as this is. Only asked for if
+     *             there is something to be put in it. */
+    made_elsewhere(const places& at, const manner& how, const std::function<std::string()>& dir);
+
+    /** For `places::instead`. */
+    const std::map<std::string, std::string>& instead() const { return m_instead; }
+
+    /** Move it. @return a line about each that could not be, or that was made
+     *  there and nobody has agreed to */
+    std::vector<std::string> set_right() const;
+
+private:
+    std::map<std::string, std::string> m_instead;
+    std::set<std::string> m_agreed, m_there;
 };
 
 /**

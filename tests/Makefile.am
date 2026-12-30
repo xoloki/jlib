@@ -648,6 +648,8 @@ app_bwrap_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_sandbox_test_SOURCES  = app_sandbox_test.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc \
                             $(top_srcdir)/jlib/apps/harness/rules.cc
 app_sandbox_test_CPPFLAGS = $(AM_CPPFLAGS)
+# None: it is copied, and run where the ones of this build are not to be seen.
+app_sandbox_test_LDADD    =
 
 # A page from the web, for a model to read (#518).
 app_fetch_test_SOURCES  = app_fetch_test.cc certificate.hh httpserver.hh $(top_srcdir)/jlib/apps/harness/fetch.cc \
