@@ -511,11 +511,12 @@ namespace jlib {
                 // is connected to the proxy, and the certificate has to belong
                 // to the server that was asked for.
                 if(!m_verify_host.empty()) {
-                    SSL_set_hostflags(m_ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-                    if(!SSL_set1_host(m_ssl, m_verify_host.c_str())) {
-                        throw typename Base::exception(this->print("SSL_set1_host", 0));
+                    try {
+                        expect_host(m_ssl, m_verify_host);
                     }
-                    SSL_set_tlsext_host_name(m_ssl, m_verify_host.c_str());
+                    catch(tls_context::exception& e) {
+                        throw typename Base::exception(e.what());
+                    }
                 }
 
                 // It writes, and whoever is at the other end may have gone, or
@@ -530,7 +531,7 @@ namespace jlib {
             /**
              * Answer one, and nothing else.
              *
-             * No SSL_set1_host and no SNI: there is no name to check, because
+             * No expect_host() and no SNI: there is no name to check, because
              * the client has not offered a certificate and by the note on
              * tls_context is not asked to.  SNI is something a client sends and
              * a server may read; reading it would mean choosing a certificate

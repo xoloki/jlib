@@ -20,6 +20,8 @@
 
 #include <jlib/sys/tls.hh>
 
+#include <arpa/inet.h>
+
 #include <openssl/err.h>
 #include <chrono>
 #include <cstring>
@@ -31,6 +33,7 @@
 #include <openssl/params.h>
 #include <openssl/rand.h>
 #include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 
 namespace jlib {
 namespace sys {
@@ -552,6 +555,36 @@ SSL* tls_context::new_ssl() const {
     if(ssl == 0) throw exception("SSL_new: " + why());
 
     return ssl;
+}
+
+void expect_host(SSL* ssl, const std::string& host) {
+    // OpenSSL would read only as far as a NUL, and check what is before it.
+    if(host.empty() || host.find('\0') != std::string::npos)
+        throw tls_context::exception("no host to check the certificate against");
+
+    unsigned char bytes[16];
+
+    const bool address = ::inet_pton(AF_INET, host.c_str(), bytes) == 1 ||
+        ::inet_pton(AF_INET6, host.c_str(), bytes) == 1;
+
+    ERR_clear_error();
+
+    SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+
+#if OPENSSL_VERSION_NUMBER >= 0x40000000L
+    const int set = address ? SSL_set1_ipaddr(ssl, host.c_str())
+                            : SSL_set1_dnsname(ssl, host.c_str());
+#else
+    // Tells them apart itself, and is deprecated in 4.
+    const int set = SSL_set1_host(ssl, host.c_str());
+#endif
+
+    if(set != 1)
+        throw tls_context::exception("cannot check a certificate against \"" + host +
+                                     "\": " + why());
+
+    if(!address && SSL_set_tlsext_host_name(ssl, host.c_str()) != 1)
+        throw tls_context::exception("cannot ask for \"" + host + "\": " + why());
 }
 
 }

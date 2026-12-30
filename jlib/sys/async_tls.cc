@@ -254,12 +254,8 @@ task<void> async_tls::handshake() {
         // The same verification the blocking path does, and for the same
         // reason: verifying the chain without checking the name accepts any
         // valid certificate from any server the trust store covers.
-        SSL_set_hostflags(m_ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-
-        if(!SSL_set1_host(m_ssl, m_verify_host.c_str()))
-            throw exception(why(m_ssl, "SSL_set1_host", 0));
-
-        SSL_set_tlsext_host_name(m_ssl, m_verify_host.c_str());
+        try { expect_host(m_ssl, m_verify_host); }
+        catch(tls_context::exception& e) { throw exception(e.what()); }
     }
 
     for(;;) {
