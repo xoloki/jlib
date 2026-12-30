@@ -46,7 +46,9 @@
 #include <thread>
 #include <vector>
 
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 namespace tests = jlib::tests;
 
@@ -835,6 +837,126 @@ static void contents(const httpserver::server& s) {
     n.ended();
 }
 
+/**
+ * Never the browser of whoever runs this: what opens a page here is a script,
+ * that writes down what it was given.
+ */
+static void in_another_browser(const httpserver::server& s) {
+    std::cout << "\nin another browser:\n";
+
+    char name[] = "/tmp/jlib-outside-XXXXXX";
+    const std::string dir = ::mkdtemp(name);
+    const std::string path = std::getenv("PATH") ? std::getenv("PATH") : "";
+
+    const auto opens = [&](const std::string& what) {
+        for(const char* const p : { "/open", "/xdg-open" }) {
+            std::ofstream(dir + p) << "#!/bin/sh\n" << what << "\n";
+            ::chmod((dir + p).c_str(), 0755);
+        }
+    };
+    const auto given = [&] {
+        std::ifstream in(dir + "/given");
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const auto soon = [](const std::function<bool()>& is) {
+        for(int i = 0; i < 200 && !is(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        return is();
+    };
+
+    // It writes on what it has for a terminal as well, which is not to be this one.
+    opens("echo all over the screen; echo and here >&2; for a; do echo \"<$a>\"; done >> " + dir + "/given");
+    ::setenv("PATH", (dir + ":" + path).c_str(), 1);
+    ::setenv("DISPLAY", ":99", 1);
+
+    {
+        jynx j({ s.url("/long?a=1&b='$(x)'") });
+        j.says("/long");
+        j.keys("O");
+        ok("O opens the page", j.says("Opened in your browser") && soon([&] { return !given().empty(); }), j.dump());
+        ok("and it is one word, whatever is in it", given() == "<" + s.url("/long?a=1&b='$(x)'") + ">\n", given());
+
+        j.keys("v");
+        j.shows("Source of");
+        j.keys("O");
+        ok("from its source it is the page as well", soon([&] { return given() == "<" + s.url("/long?a=1&b='$(x)'") + ">\n<" + s.url("/long?a=1&b='$(x)'") + ">\n"; }), given());
+        ok("nothing that it writes is on the screen", !j.screen().shows("all over the screen") && !j.screen().shows("and here"), j.dump());
+
+        j.keys("?");
+        j.shows("open this page in the browser");
+        j.keys("O");
+        ok("help is no page of the web", j.says("jynx's own"), j.dump());
+
+        opens("exit 3");
+        j.keys(BACK);
+        j.until([](const tests::vt& v) { return !v.shows("open this page in the browser"); });
+        j.keys("O");
+        ok("if it could not be, that is said", j.says("did not open it") && j.says("ended with 3"), j.dump());
+        j.keys("q");
+        ok("and jynx goes on, and leaves", j.ended() == 0);
+    }
+
+    opens("echo wrong >> " + dir + "/wrong");
+
+    {
+        std::ofstream(dir + "/page.html") << "<p>a page of here";
+        jynx j({ dir + "/page.html" });
+        j.shows("a page of here");
+        j.keys("O");
+        ok("a file does not go there", j.says("Only a page of the web"), j.dump());
+        j.keys("q");
+        j.ended();
+    }
+
+    {
+        jynx j({ s.url("/shop") });
+        j.shows("Shop");
+        j.keys("\t\t\t");
+        j.until([](const tests::vt& v) { return v.row(23).find("Name") != std::string::npos; });
+        j.keys("\rme\r");
+        j.keys("\t\t\t");
+        j.says("Enter sends it");
+        j.keys(ENTER);
+        j.shows("/enter");
+        j.keys("O");
+        ok("nor does the answer to a form", j.says("the answer to a form"), j.dump());
+        j.keys("q");
+        j.ended();
+    }
+
+#ifndef __APPLE__
+    ::unsetenv("DISPLAY");
+    ::unsetenv("WAYLAND_DISPLAY");
+
+    {
+        jynx j({ s.url("/long") });
+        j.shows("Long");
+        j.keys("O");
+        ok("nor anything where there is no screen", j.says("There is no screen here"), j.dump());
+        j.keys("q");
+        j.ended();
+    }
+#else
+    // Not in Linux: jynx is started by a script of libtool's here, which wants a PATH.
+    ::setenv("PATH", "/nonexistent", 1);
+
+    {
+        jynx j({ s.url("/long") });
+        j.shows("Long");
+        j.keys("O");
+        ok("nor is there anything to open it with, where there is nothing", j.says("which knows your browser"), j.dump());
+        j.keys("q");
+        j.ended();
+    }
+#endif
+
+    ok("and none of those was opened", !std::ifstream(dir + "/wrong"));
+
+    ::setenv("PATH", path.c_str(), 1);
+    ::unsetenv("DISPLAY");
+    for(const char* const p : { "/open", "/xdg-open", "/given", "/page.html", "/wrong" }) std::remove((dir + p).c_str());
+    ::rmdir(dir.c_str());
+}
+
 static void the_mouse(const httpserver::server& s) {
     std::cout << "\nthe mouse:\n";
 
@@ -934,6 +1056,7 @@ int main() {
     looking_at_pictures(s);
     what_it_is_made_of(s);
     contents(s);
+    in_another_browser(s);
     the_mouse(s);
     other_ways_in_and_out(s);
 

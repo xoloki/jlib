@@ -33,6 +33,7 @@ The title is at the top, and the bottom line says where the page is from, or whe
 | `i` | show the picture that is chosen, or put it away |
 | `>`, `<` | along, for code that is wider than the screen |
 | `v` | what the page is made of, and back |
+| `O` | open this page in the browser that this machine has |
 | `L` | stay logged in to this site the next time as well, or do not any more |
 | `K` | forget all cookies, and so whoever you have logged in as |
 | `?`, `q` | help, leave |
@@ -46,6 +47,8 @@ The title is at the top, and the bottom line says where the page is from, or whe
 **Forms can be filled in.** Tab stops at a field as it does at a link, and Enter types into it on the bottom line, ticks it, chooses from it, or presses it. A form with one field to type in is sent by Enter, and any other by its button; the bottom line says where a button sends to, and says so if that is not encrypted. `s` goes straight to a page's search box, which is often in a header that is folded away.
 
 A password is stars, and nothing typed into a page is kept to be brought back with Up. The answer to a form that was sent with POST is not asked for again, by `r` or by going back to it, since that would send it again.
+
+**`O` is for a page that jynx cannot show**, one that is made by its scripts for one. It opens it in the browser that your machine has, by `open` on macOS and `xdg-open` on Linux. That one runs scripts and fetches everything, and it does not know who you are logged in as here. Only a page of the web goes there: not a file, and not the answer to a form.
 
 **`v` shows the source**, as it came and before anything was made of it, and asks the site for nothing. `/` looks for words in it. Lines are folded to the window. What cannot be seen, or would do something to a terminal, is there in bold by its number: `<U+202E>` turns around the text that comes after it, say. Of a very long page there are the first 8 MB.
 

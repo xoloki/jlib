@@ -19,6 +19,7 @@
 
 #include <jlib/apps/browser/browse.hh>
 #include <jlib/apps/browser/open.hh>
+#include <jlib/apps/browser/outside.hh>
 #include <jlib/apps/browser/pictures.hh>
 #include <jlib/apps/browser/reader.hh>
 #include <jlib/apps/browser/screen.hh>
@@ -75,6 +76,7 @@ const char* const HELP =
     "  o                a new address            e              change this one\n"
     "  Left, Backspace  back                     Right          forward\n"
     "  r                again, from the site     Escape         stop waiting for it\n"
+    "  O                open this page in the browser that this machine has\n"
     "\n"
     "Looking for something\n"
     "  /                words in this page       n, N           the next, the one before\n"
@@ -292,6 +294,7 @@ private:
     void follow();
     void anyway();
     void source();
+    void outside();
 
     void look_at(int picture);
     std::string about_picture(int picture, bool in_link);
@@ -329,6 +332,7 @@ private:
     std::vector<visit> m_visits;
     std::size_t m_at = 0;
 
+    std::shared_ptr<handed> m_handed;       ///< to the browser that is not this one
     std::shared_ptr<errand> m_errand;
     want m_want = want::go;
     std::size_t m_which = 0;
@@ -361,7 +365,7 @@ browser::visit browser::made(const std::string& url, web::page p) {
             "What it says is: " + v.page->refused + ".",
             "Some sites want a browser that runs scripts, or none that is a program. jynx does not pretend to be "
             "another one.",
-            "a shows what it sent instead of the page."
+            "a shows what it sent instead of the page, and O opens it in your browser."
         });
 
         v.view = std::make_shared<reader>(std::make_shared<const page::content>(says.content));
@@ -553,7 +557,7 @@ void browser::arrived() {
     const bool refused = v.refused;
     const web::page& p = *v.page;
 
-    if(p.scripts) say("There is next to nothing in this page until its scripts are run, and jynx does not run them.", true);
+    if(p.scripts) say("There is next to nothing in this page until its scripts are run. O opens it in your browser.", true);
     else if(p.status >= 400 && !refused) say(host_of(v.url) + " answered " + std::to_string(p.status), true);
 
     if(m_want == want::go) {
@@ -836,6 +840,21 @@ void browser::source() {
     push(made(SOURCE_URL, std::move(p)));
 }
 
+/** Give this page to the browser that this machine has, which is somebody else there. */
+void browser::outside() {
+    // Its source is of the page before it.
+    const visit& v = m_visits[m_visits[m_at].url == SOURCE_URL ? m_at - 1 : m_at];
+
+    if(ours(v.url)) return say("This is jynx's own, and no page of the web");
+    if(v.sent) return say("This is the answer to a form, which your browser has not sent", true);
+
+    try {
+        m_handed = open_outside(v.url);
+        say("Opened in your browser: " + host_of(v.url));
+    }
+    catch(std::exception& x) { say(x.what(), true); }
+}
+
 // -- Keys
 
 void browser::asking(ask what, const std::string& with) {
@@ -995,6 +1014,7 @@ void browser::key(int c) {
         break;
     case 'a': anyway(); break;
     case 'v': source(); break;
+    case 'O': outside(); break;
 
     case 'c': open_contents(); break;
 
@@ -1135,6 +1155,17 @@ int browser::run(const start& from) {
 
                 if(waited != m_waited) m_dirty = true;
                 m_waited = waited;
+            }
+        }
+
+        if(m_handed) {
+            std::unique_lock<std::mutex> hold(m_handed->lock);
+
+            if(m_handed->done) {
+                const std::string wrong = m_handed->wrong;
+                hold.unlock();
+                m_handed.reset();
+                if(!wrong.empty()) { say(wrong, true); m_dirty = true; }
             }
         }
 
