@@ -97,7 +97,7 @@ namespace jlib {
          * the stall the marginal cost is 0.164ms a request against 0.900ms for
          * a fresh TLS connection.
          *
-         * Every protocol jlib speaks -- HTTP, IMAP, POP3 -- is request and
+         * Every protocol jlib speaks -- HTTP, IMAP, SMTP -- is request and
          * response, which is the case Nagle's coalescing cannot help and its
          * waiting can only hurt.  The streambuf layer already coalesces: it
          * buffers to BUF_SIZE and writes once.

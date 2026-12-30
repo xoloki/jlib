@@ -73,19 +73,6 @@
     "max_lost": 0
   },
   {
-    "id": "directory-rename",
-    "file": "jlib/sys/Directory.cc",
-    "kind": "rename locals in one function",
-    "request": "In Directory::list_subdirs, rename the local variable `d` to `paths` and the local variable `ret` to `subdirs`. Change nothing else, and in no other function.",
-    "must": [
-      "std::vector<std::string> paths\\s*=",
-      "subdirs\\.push_back\\(Directory\\(paths\\[i\\]\\)\\)",
-      "return subdirs;"
-    ],
-    "must_not": [],
-    "max_lost": 6
-  },
-  {
     "id": "quant-upper",
     "file": "jlib/ai/quant.hh",
     "kind": "change three strings",

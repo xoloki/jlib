@@ -43,23 +43,6 @@
 namespace jlib {
     namespace net {
 
-        std::string dot_unstuff(std::string data) {
-            std::string::size_type p = 0;
-
-            while(p < data.size()) {
-                if(data[p] == '.') {
-                    data.erase(p, 1);
-                }
-
-                const std::string::size_type nl = data.find("\r\n", p);
-                if(nl == data.npos) break;
-
-                p = nl + 2;
-            }
-
-            return data;
-        }
-
         bool same_address(const std::string& p_addr1, const std::string& p_addr2) {
             // An address that could not be read is not the same as anything,
             // and that includes another address that could not be read.

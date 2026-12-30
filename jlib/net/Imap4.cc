@@ -308,7 +308,7 @@ namespace jlib {
                                                          pport));
                 } else {
                     // In the constructor because that is where the
-                    // handshake is; see Pop3::connect.
+                    // handshake is.
                     sock.reset(new sys::sslstream(m_host, m_port, false,
                                               -1, m_timeout, sys::address_check(), m_cut));
                 }

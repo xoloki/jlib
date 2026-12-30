@@ -125,22 +125,6 @@ static void how_long() {
     k.tell(x, { "a=4; Expires=Thu, 01 Jan 1970 00:00:00 GMT" });
     is("or taken back so", k.at(x), "b=2");
     ok("and all of them forgotten", k.c.clear() == 1 && k.at(x).empty() && k.c.size() == 0);
-
-    std::time_t t = 0;
-    std::string wrong;
-    const std::time_t want = 784111777;
-
-    for(const char* const s : { "Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994",
-                                "08:49:37 6 november 1994", "Sun, 06-Nov-1994 08:49:37 UTC" })
-        if(!cookies::date(s, t) || t != want) wrong += std::string(s) + "; ";
-
-    ok("a date however it is written", wrong.empty(), wrong);
-    wrong.clear();
-
-    for(const char* const s : { "", "soon", "31 Feb 2030 00:00:00", "1 Jan 2030", "1 Jan 2030 24:00:00", "1 Jan 1600 00:00:00", "0 Jan 2030 00:00:00" })
-        if(cookies::date(s, t)) wrong += std::string(s) + "; ";
-
-    ok("and not what is none", wrong.empty(), wrong);
 }
 
 static void what_is_not_kept() {

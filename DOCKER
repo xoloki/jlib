@@ -44,7 +44,7 @@ Dockerfile, with a build of the library that clang has instrumented:
 A plain `docker build` skips it, clang included.
 
 The image also installs dovecot, nginx and tinyproxy, for the *_live_test
-programs: net_imap_live_test, net_pop3_live_test, net_http_live_test and
+programs: net_imap_live_test, net_http_live_test and
 sys_proxy_live_test.  Each starts a real server on a high port, drives jlib
 against it, and stops it again.
 

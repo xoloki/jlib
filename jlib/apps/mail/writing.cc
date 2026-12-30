@@ -23,6 +23,7 @@
 
 #include <jlib/net/address.hh>
 
+#include <jlib/util/dates.hh>
 #include <jlib/util/encoded_word.hh>
 #include <jlib/util/utf8.hh>
 #include <jlib/util/util.hh>
@@ -140,14 +141,12 @@ std::string quoted(const std::string& text) {
 
 /** "27 Dec 2026 at 10:14", by the clock on the wall here. */
 std::string said_when(std::time_t t) {
-    static const char* const MONTHS[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    if(!t) return "";
 
-    std::tm a = {};
-    if(!t || !::localtime_r(&t, &a)) return "";
-
+    const util::dates::civil a = util::dates::local(util::dates::at(t));
     const auto two = [](int n) { return (n < 10 ? "0" : "") + std::to_string(n); };
 
-    return std::to_string(a.tm_mday) + " " + MONTHS[a.tm_mon] + " " + std::to_string(a.tm_year + 1900) + " at " + two(a.tm_hour) + ":" + two(a.tm_min);
+    return std::to_string(a.day) + " " + util::dates::month_name(a.month) + " " + std::to_string(a.year) + " at " + two(a.hour) + ":" + two(a.minute);
 }
 
 /** One line of a stranger's, which is not to be two. */

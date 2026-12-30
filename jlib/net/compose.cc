@@ -22,6 +22,7 @@
 #include <jlib/net/address.hh>
 
 #include <jlib/util/Headers.hh>
+#include <jlib/util/dates.hh>
 #include <jlib/util/utf8.hh>
 #include <jlib/util/util.hh>
 
@@ -146,21 +147,6 @@ std::string nobodys(std::size_t bytes) {
     return util::base64url::encode(raw);
 }
 
-/** 3.3, by the clock on the wall here. */
-std::string date(std::time_t t) {
-    static const char* const DAYS[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-    static const char* const MONTHS[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-
-    std::tm a = {};
-    if(!::localtime_r(&t, &a)) throw compose_error("that is no date");
-
-    const auto two = [](long n) { return (n < 10 ? "0" : "") + std::to_string(n); };
-    const long off = std::abs(a.tm_gmtoff / 60);
-
-    return std::string(DAYS[a.tm_wday]) + ", " + std::to_string(a.tm_mday) + " " + MONTHS[a.tm_mon] + " " + std::to_string(a.tm_year + 1900) + " " +
-        two(a.tm_hour) + ":" + two(a.tm_min) + ":" + two(a.tm_sec) + " " + (a.tm_gmtoff < 0 ? "-" : "+") + two(off / 60) + two(off % 60);
-}
-
 /** Its headers and itself, for a mail that is only this or for the first part of one. */
 void write_text(const std::string& text, util::Headers& h, std::string& body) {
     if(!util::utf8_valid(text)) throw compose_error("the text is not UTF-8");
@@ -237,7 +223,7 @@ std::string compose(const draft& d) {
     if(!d.to.empty()) h.set("To", listed(d.to));
     if(!d.cc.empty()) h.set("Cc", listed(d.cc));
     h.set_text("Subject", one_line(d.subject, "the subject"));
-    h.set("Date", date(d.date ? d.date : std::time(nullptr)));
+    h.set("Date", util::dates::mail(util::dates::at(d.date ? d.date : std::time(nullptr))));
     h.set("Message-ID", "<" + nobodys(18) + "@" + from.domain() + ">");
 
     // 3.6.4: what that one went back to, and then that one.

@@ -17,40 +17,143 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// The Date: header, read against RFC 5322 section 3.3.
-//
-// Live: Email::operator< parses both sides every time a mailbox is sorted by
-// date.  What was there guessed a strftime format token by token, and could
-// not fail -- is_timezone() returned true for every possible input, so the two
-// "couldn't parse" throws below it were unreachable and any string at all
-// produced a format that strptime then half-applied.
-
-#include <jlib/util/Date.hh>
-#include <jlib/util/rfc5322.hh>
+// The dates of HTTP, of mail, of cookies and of IMAP.
 
 #include <jlib/util/abnf.hh>
+#include <jlib/util/dates.hh>
+#include <jlib/util/rfc5322.hh>
 
+#include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string>
 
-using jlib::util::Date;
+namespace dates = jlib::util::dates;
 
 static int failures = 0;
 
 static void ok(const std::string& what, bool good, const std::string& detail = "") {
     if(!good) ++failures;
     std::cout << (good ? "  ok   " : "  FAIL ") << what;
-    if(!detail.empty()) std::cout << ": " << detail;
+    if(!good && !detail.empty()) std::cout << ": " << detail;
     std::cout << "\n";
 }
 
-static time_t when(const char* s) {
-    try { return Date::parse_rfc5322(s); }
-    catch(Date::exception&) { return -1; }
+static void is(const std::string& what, const std::string& have, const std::string& want) { ok(what, have == want, have + " and not " + want); }
+
+/** -1 for none, which none of these is. */
+static std::time_t seconds(const std::optional<dates::instant>& t) { return t ? dates::time_t_of(*t) : -1; }
+
+static std::time_t when(const char* s) { return seconds(dates::from_mail(s)); }
+
+static void zone(const char* tz) {
+    ::setenv("TZ", tz, 1);
+    ::tzset();
 }
 
+/** The one that RFC 9110 has as its example. */
+static const std::time_t SUNDAY = 784111777;
+
+static void the_calendar() {
+    std::cout << "the calendar:\n";
+
+    const dates::civil c = dates::utc(dates::at(SUNDAY));
+
+    ok("what there is of one", c.year == 1994 && c.month == 11 && c.day == 6 && c.hour == 8 && c.minute == 49 && c.second == 37 && c.weekday == 0 && c.offset == 0);
+    ok("and back", seconds(dates::when(c)) == SUNDAY);
+
+    std::string wrong;
+    for(long long t = -62167219200; t < 253402300800; t += 86400 * 37 + 3601) {
+        const dates::civil x = dates::utc(dates::at(t));
+        if(seconds(dates::when(x)) != t && t != -1) wrong = std::to_string(t);
+    }
+    ok("from the year 0 to 9999", wrong.empty(), wrong);
+
+    is("before that is the beginning", dates::http(dates::at(std::numeric_limits<std::time_t>::min() / 4)), "Sat, 01 Jan 0000 00:00:00 GMT");
+    is("and after it the end", dates::http(dates::at(std::numeric_limits<std::time_t>::max() / 4)), "Fri, 31 Dec 9999 23:59:59 GMT");
+
+    for(const dates::civil& none : { dates::civil{ 2026, 2, 30 }, { 2026, 13, 1 }, { 2026, 0, 1 }, { 2026, 1, 0 }, { 2026, 1, 32 }, { 1900, 2, 29 }, { 10000, 1, 1 }, { -1, 1, 1 },
+                                     { 2026, 1, 1, 24 }, { 2026, 1, 1, 0, 60 }, { 2026, 1, 1, 0, 0, 61 }, { 2026, 1, 1, -1 } })
+        ok("there is no " + std::to_string(none.year) + "-" + std::to_string(none.month) + "-" + std::to_string(none.day) + " " + std::to_string(none.hour), !dates::when(none));
+
+    ok("there is a 29 February 2000, and a 60th second", dates::when({ 2000, 2, 29 }) && dates::when({ 2016, 12, 31, 23, 59, 60 }));
+
+    ok("the names", std::string(dates::month_name(1)) == "Jan" && std::string(dates::month_name(12)) == "Dec" && std::string(dates::month_name(0)).empty() &&
+       std::string(dates::month_name(13)).empty() && std::string(dates::day_name(6)) == "Sat" && std::string(dates::day_name(7)).empty());
+    ok("and by them", dates::month_of("Jan") == 1 && dates::month_of("december") == 12 && dates::month_of("Foo") == 0 && dates::month_of("Ja") == 0 && dates::month_of("") == 0 && dates::month_of("anf") == 0);
+}
+
+static void here() {
+    std::cout << "\nwhere this machine is:\n";
+
+    // Without the names of places, which a machine may have no file for.
+    zone("NST3:30");
+    is("half an hour to the west", dates::mail(dates::at(SUNDAY)), "Sun, 6 Nov 1994 05:19:37 -0330");
+    zone("XXX-5:45");           // a name of less than three letters is none, in Linux
+    is("a quarter of one to the east", dates::mail(dates::at(SUNDAY)), "Sun, 6 Nov 1994 14:34:37 +0545");
+    zone("XXX12");
+    is("where it is another day", dates::mail(dates::at(SUNDAY)), "Sat, 5 Nov 1994 20:49:37 -1200");
+
+    zone("CET-1CEST,M3.5.0,M10.5.0/3");
+    is("in winter", dates::mail(dates::at(SUNDAY)), "Sun, 6 Nov 1994 09:49:37 +0100");
+    is("and in summer", dates::mail(dates::at(1782900000)), "Wed, 1 Jul 2026 12:00:00 +0200");
+    ok("it is read again wherever it was written", when(dates::mail(dates::at(SUNDAY)).c_str()) == SUNDAY);
+    is("a server's is not of here", dates::http(dates::at(SUNDAY)), "Sun, 06 Nov 1994 08:49:37 GMT");
+    zone("UTC");
+}
+
+static void of_http() {
+    std::cout << "\nof HTTP, RFC 9110 5.6.7:\n";
+
+    for(const char* const s : { "Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994" })
+        ok(s, seconds(dates::from_http(s)) == SUNDAY, std::to_string(seconds(dates::from_http(s))));
+
+    const auto year = [](const std::string& two, int now) {
+        const auto t = dates::from_http("Sunday, 06-Nov-" + two + " 08:49:37 GMT", *dates::when({ now, 6, 1 }));
+        return t ? dates::utc(*t).year : 0;
+    };
+
+    ok("a year of two digits is this century's", year("26", 2026) == 2026 && year("70", 2026) == 2070, std::to_string(year("70", 2026)));
+    ok("or the last one's, if that would be more than 50 years ahead", year("77", 2026) == 1977 && year("99", 2026) == 1999, std::to_string(year("77", 2026)));
+
+    for(const char* const s : { "", "soon", "Sun, 31 Feb 2030 00:00:00 GMT", "Sun, 06 Nov 1994 24:49:37 GMT", "Sun, 06 Nov 1994 08:60:37 GMT", "Sun, 00 Nov 1994 08:49:37 GMT",
+                                "Sun, 06 Nov 1994 08:49:37", "Sun, 06 Nov 1994 08:49:37 +0100", "Sun, 6 Nov 1994 08:49:37 GMT", "Sun, 06 Nov 1994 08:49:37 GMT " })
+        ok(std::string("not \"") + s + "\"", !dates::from_http(s));
+}
+
+static void of_a_cookie() {
+    std::cout << "\nof a cookie, RFC 6265 5.1.1:\n";
+
+    for(const char* const s : { "Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994", "08:49:37 6 november 1994", "Sun, 06-Nov-1994 08:49:37 UTC" })
+        ok(s, seconds(dates::from_cookie(s)) == SUNDAY, std::to_string(seconds(dates::from_cookie(s))));
+
+    ok("two digits are by its own rule", seconds(dates::from_cookie("6 Nov 69 08:49:37")) == seconds(dates::from_cookie("6 Nov 2069 08:49:37")) &&
+       seconds(dates::from_cookie("6 Nov 70 08:49:37")) == seconds(dates::from_cookie("6 Nov 1970 08:49:37")));
+
+    for(const char* const s : { "", "soon", "31 Feb 2030 00:00:00", "1 Jan 2030", "1 Jan 2030 24:00:00", "1 Jan 1600 00:00:00", "0 Jan 2030 00:00:00", "1 Jan 2030 00:00:60", "1 2030 00:00:00" })
+        ok(std::string("not \"") + s + "\"", !dates::from_cookie(s));
+}
+
+static void of_imap() {
+    std::cout << "\nof IMAP, RFC 3501:\n";
+
+    const auto c = dates::from_imap(" 6-Nov-1994 09:49:37 +0100");
+
+    ok("as it is on the clock there", c && c->year == 1994 && c->month == 11 && c->day == 6 && c->hour == 9 && c->minute == 49 && c->offset == 60 && c->weekday == 0);
+    ok("and when that was", c && seconds(dates::when(*c)) == SUNDAY);
+    ok("to the west", seconds(dates::when(*dates::from_imap("05-Nov-1994 20:49:37 -1200"))) == SUNDAY);
+
+    for(const char* const s : { "", " 6-Nov-1994 09:49:37", " 6-Foo-1994 09:49:37 +0100", "31-Feb-1994 09:49:37 +0100", " 6-Nov-1994 25:49:37 +0100", " 6-Nov-1994 09:49:37 0100 ",
+                                " 6/Nov/1994 09:49:37 +0100", " x-Nov-1994 09:49:37 +0100", "  -Nov-1994 09:49:37 +0100", " 6 Nov-1994 09:49:37 +0100",
+                                " 6-Nov 1994 09:49:37 +0100", " 6-Nov-1994T09:49:37 +0100", " 6-Nov-1994 09.49:37 +0100", " 6-Nov-1994 09:49.37 +0100", " 6-Nov-1994 09:49:37T+0100",
+                                " 6-Nov-1994 09:49:37 *0100", " 6-Nov-19x4 09:49:37 +0100", " 6-Nov-1994 0x:49:37 +0100", " 6-Nov-1994 09:49:37 +01x0" })
+        ok(std::string("not \"") + s + "\"", !dates::from_imap(s));
+}
+
+// -- Of mail, RFC 5322
+
 static void the_canonical_example() {
-    std::cout << "RFC 5322 appendix A.1.1:\n";
+    std::cout << "\nRFC 5322 appendix A.1.1:\n";
 
     // The date on the RFC's own example message.
     ok("Fri, 21 Nov 1997 09:55:06 -0600",
@@ -174,38 +277,14 @@ static void zones() {
 static void it_can_fail_now() {
     std::cout << "\nwhat it refuses:\n";
 
-    // The whole of #93.  is_timezone() was:
-    //
-    //     // i used to actually give a damn about this field, for now
-    //     // i'm just going to call anything I don't recognize a timezone
-    //     return true;
-    //
-    // and it was the last test in both branches of the classifier, so nothing
-    // ever reached a throw and every one of these produced a format string.
     for(const char* s : { "garbage", "", "   ", "not a date at all",
                           "Mon, 25 Aug 2026",            // no time
                           "25 Aug 2026 14:30:00",        // no zone
                           "Mon, 32 Foo 2026 25:99 -0700",// no such month
                           "Mon, 25 Aug 2026 14:30:00 -07", // short zone
                           "Mon, 25 Aug 2026 1:2:3 -0700" }) {
-        ok(std::string("\"") + s + "\"", !Date::valid(s));
+        ok(std::string("\"") + s + "\"", !dates::from_mail(s));
     }
-
-    // And it says where.
-    std::string msg;
-
-    try { Date::parse_rfc5322("Mon, 32 Foo 2026 25:99 -0700"); }
-    catch(Date::exception& e) { msg = e.what(); }
-
-    ok("with a column", msg.find("column") != std::string::npos, msg);
-
-    // set() throws too, which is the entry point Email uses.
-    bool threw = false;
-
-    try { Date d; d.set("garbage"); }
-    catch(Date::exception&) { threw = true; }
-
-    ok("and set() does not silently produce a wrong time", threw);
 }
 
 static void the_grammar_itself() {
@@ -262,14 +341,26 @@ static void the_grammar_itself() {
        when("Thu, 01 Mar 1900 00:00:00 +0000") -
        when("Wed, 28 Feb 1900 00:00:00 +0000") == 86400);
 
-    // Shape, not sense.  "30 Feb" parses and rolls over, which is what the
-    // disclaimer at the bottom is about.
-    ok("30 February parses, because the grammar checks shape",
-       Date::valid("Wed, 30 Feb 2000 00:00:00 +0000"));
+    ok("30 February is 1 March, since a mail with a wrong date is still a mail",
+       when("Wed, 30 Feb 2000 00:00:00 +0000") == when("Wed, 01 Mar 2000 00:00:00 +0000"));
+}
+
+static void no_end_of_digits() {
+    std::cout << "\nmore digits than there are years:\n";
+
+    ok("is no date", !dates::from_mail("Sat, 01 Jan 99999999999999999999 00:00:00 +0000") && !dates::from_mail("Sat, 01 Jan 10000 00:00:00 +0000"));
+    ok("the last one is", when("Fri, 31 Dec 9999 23:59:59 +0000") == 253402300799);
 }
 
 int main() {
     std::cout << std::unitbuf;
+    zone("UTC");
+
+    the_calendar();
+    here();
+    of_http();
+    of_a_cookie();
+    of_imap();
 
     the_canonical_example();
     real_headers();
@@ -277,26 +368,9 @@ int main() {
     zones();
     it_can_fail_now();
     the_grammar_itself();
+    no_end_of_digits();
 
-    // What a green run does NOT establish.
-    //
-    // Not that the date is real.  The grammar checks shape, not sense:
-    // "31 Feb", "25:99:99" and a day of 99 all parse, and the arithmetic
-    // rolls them over into the following month or day rather than refusing
-    // them.  RFC 5322 does not require a parser to reject them and mail
-    // contains them; a client that dropped a message because its clock was
-    // wrong would be worse than one that filed it a day late.
-    //
-    // Not the local-time accessors.  parse_rfc5322 returns an absolute
-    // instant; Date::set(time_t) then runs it through localtime, so year(),
-    // hour() and the rest depend on TZ.  Nothing here sets TZ, so those are
-    // not asserted -- what is asserted is the time_t, which does not.
-    //
-    // Not -0000.  RFC 5322 3.3 distinguishes it from +0000: it means the zone
-    // is unknown rather than that the sender was at UTC.  There is nowhere in
-    // a time_t to keep that, so both read as zero.
-    //
-    // Not the other direction.  Date::get() still builds its output with the
-    // strftime-style code this branch did not touch.
+    std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures << " failure(s)\n";
+
     return failures ? 1 : 0;
 }

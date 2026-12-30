@@ -19,6 +19,7 @@
 
 // Sending a mail, to a server that does what it should and to some that do not.
 
+#include "unstuff.hh"
 #include "certificate.hh"
 #include "smtpserver.hh"
 
@@ -84,7 +85,7 @@ static void wire() {
     ok("nothing is nothing", on_the_wire("").empty());
 
     for(const char* const s : { "a\r\n\r\n.\r\nb\r\n", "..\r\n...\r\n", ".\r\n" })
-        ok("and it comes back as it was", jlib::net::dot_unstuff(on_the_wire(s)) == s);
+        ok("and it comes back as it was", jlib::tests::dot_unstuff(on_the_wire(s)) == s);
 
     // It put one byte in at a time, each time moving all that came after.
     const auto from = std::chrono::steady_clock::now();

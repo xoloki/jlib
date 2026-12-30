@@ -21,6 +21,7 @@
 // Both ends of sending a mail: what a server may answer, and what somebody may
 // write. A mail that is made is read again, and has to say the same.
 
+#include "../unstuff.hh"
 #include "check.hh"
 
 #include <jlib/net/Email.hh>
@@ -83,7 +84,7 @@ static void mail(const std::string& in)
 
     for(const char c : made) JLIB_FUZZ_CHECK((unsigned char)c < 0x7F && ((unsigned char)c >= 0x20 || c == '\n' || c == '\t' || c == '\r'), in);
 
-    net::Email e(net::dot_unstuff(net::on_the_wire(made)));
+    net::Email e(jlib::tests::dot_unstuff(net::on_the_wire(made)));
 
     int headers = 0;
     for(const auto& f : e.headers()) headers += !f.name.empty();
