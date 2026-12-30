@@ -374,6 +374,15 @@ static void references_against_a_base() {
     is("https://x.org/d/", "mailto:joe@example.com", "mailto:joe@example.com");
     is("file:///a/b", "../../c", "file:///c");
 
+    // A path does not turn into a host when its dots are gone, and what comes
+    // of it is the same when it is resolved again.  Found by tests/fuzz/url.cc.
+    is("https://x.org/d/", "https:/..//", "https:/.//");
+    is("https://x.org/d/", "https:/..//evil.example/", "https:/.//evil.example/");
+    is("https://x.org/d/", "https:..///joxe\xb3", "https:/.//joxe%B3");
+    is("https://x.org/d/", "https:/.//evil.example/", "https:/.//evil.example/");
+    is("file:/a/b", "/..//c", "file:/.//c");
+    is("https://x.org/d/", "/..//c", "https://x.org//c");
+
     ok("without a base it is left alone", URL::resolve("", "../x") == "../x");
 }
 
