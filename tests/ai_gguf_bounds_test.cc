@@ -27,8 +27,10 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -36,8 +38,23 @@ namespace ai = jlib::ai;
 
 static const char* PATH = "ai_gguf_bounds_test.gguf";
 
-/** A file holding one f32 tensor, "t", of this shape, and 4096 bytes of data. */
-static void write_file(const std::vector<std::uint64_t>& shape) {
+/** The most that was asked for at once. */
+static std::size_t most = 0;
+
+void* operator new(std::size_t n) {
+    if(n > most) most = n;
+    if(void* const p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+
+/** A file holding one tensor, "t", of this shape, f32 if nothing is said, and 4096 bytes of data. */
+static void write_file(const std::vector<std::uint64_t>& shape, std::uint32_t type = 0) {
     std::ofstream f(PATH, std::ios::binary);
 
     auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<char*>(&v), 4); };
@@ -52,7 +69,7 @@ static void write_file(const std::vector<std::uint64_t>& shape) {
     f.write("t", 1);
     u32(static_cast<std::uint32_t>(shape.size()));
     for(std::uint64_t d : shape) u64(d);
-    u32(0);                             // f32
+    u32(type);
     u64(0);                             // offset
 
     // Past the padding to the alignment, and then some.
@@ -93,12 +110,31 @@ int main() {
         write_file(shape);
 
         std::string why;
+        most = 0;
 
         try { const ai::gguf g(PATH); }
         catch(ai::gguf::exception& e) { why = e.what(); }
 
-        if(why.find("ends before tensor 't' does") == std::string::npos) {
+        if(why.find("ends before tensor 't' does") == std::string::npos || most > 1000000) {
             std::cerr << "ai_gguf_bounds_test: a file that is too short for " << shape[0] << ": " << why << "\n";
+            ++failures;
+        }
+    }
+
+    // A type that is not read here has no size that the file could be held to.
+    // It may be there, for somebody who wants the others, and is refused before
+    // there is room made for it.
+    for(const std::uint32_t type : { 2u, 7u, 15u, 99u }) {
+        write_file({ 65535, 65535 }, type);
+
+        std::string why;
+        most = 0;
+
+        try { const ai::gguf g(PATH); g.read("t"); }
+        catch(ai::gguf::exception& e) { why = e.what(); }
+
+        if(why.find("does not dequantise") == std::string::npos || most > 1000000) {
+            std::cerr << "ai_gguf_bounds_test: type " << type << ": " << why << ", and " << most << " bytes\n";
             ++failures;
         }
     }

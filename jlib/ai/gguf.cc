@@ -219,6 +219,14 @@ void gguf::read_index(std::uint64_t count) {
     }
 }
 
+/** Whether it is one of those that are read here, and so has a size. */
+static bool known(gguf::tensor_type t) {
+    switch(t) {
+    case gguf::tensor_type::f32: case gguf::tensor_type::f16: case gguf::tensor_type::q8_0: case gguf::tensor_type::q6_k: case gguf::tensor_type::q4_k: return true;
+    default: return false;
+    }
+}
+
 gguf::gguf(const std::string& path)
     : m_path(path),
       m_file(path, std::ios::binary)
@@ -265,10 +273,9 @@ gguf::gguf(const std::string& path)
     const std::uint64_t size = static_cast<std::uint64_t>(m_file.tellg());
 
     for(const tensor_info& t : m_tensors) {
-        std::uint64_t bytes = 0;
+        if(!known(t.type)) continue;                // read() refuses it
 
-        try { bytes = stored_bytes(t.type, t.elements()); }
-        catch(const exception&) { continue; }       // of a type that is not read here either
+        const std::uint64_t bytes = stored_bytes(t.type, t.elements());
 
         if(m_data_offset > size || t.offset > size - m_data_offset || bytes > size - m_data_offset - t.offset)
             throw exception(path + " ends before tensor '" + t.name + "' does: is all of it there?");
@@ -362,6 +369,13 @@ std::string gguf::type_name(tensor_type t) {
 }
 
 math::matrix<float> gguf::read(const tensor_info& t) const {
+    // Before there is room made for it: of these nobody has looked whether the
+    // file has as much as it says.
+    if(!known(t.type))
+        throw exception("tensor '" + t.name + "' is " + type_name(t.type) +
+                        ", which this does not dequantise -- f32, f16, q8_0, "
+                        "q4_K and q6_K are all it reads");
+
     const std::uint64_t n = t.elements();
 
     const unsigned int rows = t.shape.empty()
@@ -453,10 +467,7 @@ math::matrix<float> gguf::read(const tensor_info& t) const {
         break;
     }
 
-    default:
-        throw exception("tensor '" + t.name + "' is " + type_name(t.type) +
-                        ", which this does not dequantise -- f32, f16, q8_0, "
-                        "q4_K and q6_K are all it reads");
+    default: break;                     // which known() is not
     }
 
     if(!m_file)
