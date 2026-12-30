@@ -35,9 +35,10 @@ for p in jynx jicama juanaco jicuna jhttpd; do
     n=0
     for f in $(dpkg -L "$p" | grep '^/usr/bin/.'); do
         if ldd "$f" | grep 'not found'; then fail "$f wants a library that is not installed"; fi
-        # jcode has no --help, and says how it is used while it fails.
-        "$f" --help > /tmp/help 2>&1 || [ "$f" = /usr/bin/jcode ] || { cat /tmp/help; fail "$f --help"; }
+        "$f" --help > /tmp/help 2>&1 || { cat /tmp/help; fail "$f --help"; }
         grep -q '^usage:' /tmp/help || { cat /tmp/help; fail "$f does not say how it is used"; }
+        "$f" --version > /tmp/version 2>&1 || { cat /tmp/version; fail "$f --version"; }
+        grep -q "^$(basename "$f") (jlib) [0-9]" /tmp/version || { cat /tmp/version; fail "$f does not say which version it is"; }
         n=$((n + 1))
     done
     [ "$n" -gt 0 ] || fail "there is no program in $p"

@@ -35,6 +35,7 @@
 #include <jlib/ai/generate.hh>
 #include <jlib/ai/model.hh>
 #include <jlib/ai/tokenizer.hh>
+#include <jlib/apps/version.hh>
 
 #ifdef HAVE_METAL
 #include <jlib/metal/backend.hh>
@@ -130,7 +131,8 @@ void usage(std::ostream& o, const char* argv0) {
       << "  --seed N        for a repeatable run at a temperature above 0\n"
       << "  --raw           continue the prompt instead of answering it,\n"
       << "                  which is what a base model wants\n"
-      << "  --help\n";
+      << "  --help\n"
+      << "  --version\n";
 }
 
 bool parse(int argc, char** argv, options& o) {
@@ -140,6 +142,7 @@ bool parse(int argc, char** argv, options& o) {
         const std::string a = argv[i];
 
         if(a == "--help" || a == "-h") { usage(std::cout, argv[0]); std::exit(0); }
+        else if(a == "--version") { jlib::apps::print_version(std::cout, "jchat"); std::exit(0); }
         else if(a == "--raw") o.raw = true;
         else if(a.size() > 2 && a.compare(0, 2, "--") == 0) {
             if(i + 1 >= argc) {

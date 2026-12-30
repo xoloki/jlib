@@ -56,6 +56,7 @@
  */
 
 #include <jlib/apps/color.hh>
+#include <jlib/apps/version.hh>
 
 #include <jlib/glfw/Plot.hh>
 
@@ -702,10 +703,14 @@ int main(int argc, char** argv) {
             silent = true;
         else if((a == "-w" || a == "--window") && i + 1 < argc)
             side = std::atoi(argv[++i]);
+        else if(a == "--version") {
+            jlib::apps::print_version(std::cout, "jhypermusic");
+            return 0;
+        }
         else {
             std::cerr << "usage: " << argv[0]
                       << " [-d DIMENSION] [-t SECONDS] [-v VOICES] [-s SPIN]"
-                      << " [-p DOPPLER] [-w PIXELS] [-q]\n"
+                      << " [-p DOPPLER] [-w PIXELS] [-q] [--version]\n"
                       << "  an n-cube turning, with a voice at every corner:\n"
                       << "  pitch from its colour, level from how near it is,\n"
                       << "  and both shifted by how fast it is moving away.\n"

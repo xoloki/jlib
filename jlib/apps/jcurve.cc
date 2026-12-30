@@ -34,6 +34,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <jlib/apps/version.hh>
 #include <jlib/crypt/curve.hh>
 #include <jlib/crypt/groth.hh>
 #include <jlib/crypt/schnorr.hh>
@@ -112,6 +113,7 @@ void usage(std::ostream& out) {
         << "  --message-in FILE  the message is every byte of FILE, a last newline\n"
         << "                     too; at most 16 MiB\n"
         << "  --help\n"
+        << "  --version\n"
         << "\n"
         << "A FILE that is read may be -, for stdin.  For a secret, a value or a\n"
         << "blind, 64 hex digits are not taken for a file name: say ./NAME.\n";
@@ -669,6 +671,7 @@ void run(int argc, char** argv) {
         };
 
         if(a == "--help") { usage(std::cout); return; }
+        else if(a == "--version") { jlib::apps::print_version(std::cout, "jcurve"); return; }
         else if(COMMANDS.count(a)) {
             if(!command.empty())
                 throw usage_error("one command, and each flag once");

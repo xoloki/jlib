@@ -52,6 +52,7 @@
 #include <jlib/ai/generate.hh>
 #include <jlib/ai/model.hh>
 #include <jlib/ai/tokenizer.hh>
+#include <jlib/apps/version.hh>
 
 #include <jlib/util/utf8.hh>
 
@@ -592,10 +593,13 @@ bool parse(int argc, char** argv, options& o) {
                       << "                  name or id; repeatable\n"
                       << "  --repeat F      discourage a token already\n"
                       << "                  seen; 1 is off (default 1)\n"
-                      << "  --seed N\n";
+                      << "  --seed N\n"
+                      << "  --help\n"
+                      << "  --version\n";
 
             std::exit(0);
         }
+        else if(a == "--version") { jlib::apps::print_version(std::cout, "jalpaca"); std::exit(0); }
         else if(a.size() > 2 && a.compare(0, 2, "--") == 0) {
             if(i + 1 >= argc) {
                 std::cerr << "jalpaca: " << a << " wants a value\n";

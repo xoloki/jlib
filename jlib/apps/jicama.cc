@@ -32,6 +32,7 @@
 #include <jlib/apps/mail/password.hh>
 #include <jlib/apps/mail/tui.hh>
 #include <jlib/apps/mail/writing.hh>
+#include <jlib/apps/version.hh>
 
 #include <jlib/sys/box.hh>
 #include <jlib/sys/keychain.hh>
@@ -92,6 +93,7 @@ void usage(std::ostream& to) {
           "  --plain             no colours\n"
           "  --no-mouse          leave the mouse to the terminal: dragging selects\n"
           "  --help\n"
+          "  --version\n"
           "\n"
           "A mail is written with $EDITOR. To send from an account that is a URL it has\n"
           "to say how: imaps://NAME@SERVER/?send=SERVER&from=ADDRESS\n"
@@ -225,6 +227,7 @@ int main(int argc, char** argv) {
                                   { mail::MESSAGE, mail::message_in_a_box } });
 
     for(int i = 1; i < argc; i++) if(std::string(argv[i]) == "--help") { usage(std::cout); return FINE; }
+    for(int i = 1; i < argc; i++) if(std::string(argv[i]) == "--version") { jlib::apps::print_version(std::cout, "jicama"); return FINE; }
 
     try {
         const options o = read_options(argc, argv);

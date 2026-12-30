@@ -2,7 +2,7 @@
 # <json.h> directly, so anything compiling against them needs those -I flags.
 JAI_LA = $(top_builddir)/jlib/ai/libjai.la
 
-AM_CPPFLAGS = -I$(top_srcdir) \
+AM_CPPFLAGS = -I$(top_srcdir) -DJLIB_APPS_VERSION='"$(PACKAGE_VERSION)"' \
 	$(GPGME_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
 # Every program below is gated on the conditionals its _LDADD needs.  The
@@ -72,7 +72,7 @@ EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/outside
              harness/session.hh harness/settings.hh harness/skill.hh harness/terminal.hh harness/undo.hh \
              harness/warm.hh harness/worker.hh \
              mail/account.hh mail/letter.hh mail/listing.hh mail/message.hh mail/panes.hh mail/parts.hh mail/password.hh \
-             mail/saving.hh mail/sender.hh mail/tui.hh mail/writing.hh \
+             mail/saving.hh mail/sender.hh mail/tui.hh mail/writing.hh version.hh \
              jhttpd.conf.example jhttpd.service.example \
              jhttpd.logrotate.example
 

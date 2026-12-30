@@ -49,6 +49,7 @@
 #include <jlib/apps/browser/browse.hh>
 #include <jlib/apps/browser/logins.hh>
 #include <jlib/apps/browser/open.hh>
+#include <jlib/apps/version.hh>
 #include <jlib/net/web.hh>
 #include <jlib/sys/box.hh>
 #include <jlib/util/page.hh>
@@ -123,6 +124,7 @@ void usage(std::ostream& to) {
           "  --max-time N    seconds for all of a page; as long as it takes\n"
           "  --anyway        print a refusal as if it were the page\n"
           "  --help\n"
+          "  --version\n"
           "\n"
           "Printing ends with 0; 1 if there was no page; 3 if the site refused; and\n"
           "4 if there was a page and it is an error's, a 404's say.\n";
@@ -174,6 +176,7 @@ int parse(int argc, char** argv, options& o) {
         double n = 0;
 
         if(a == "--help" || a == "-h") { usage(std::cout); return FINE; }
+        else if(a == "--version") { jlib::apps::print_version(std::cout, "jynx"); return FINE; }
         else if(a == "--dump") o.dump = true;
         else if(a == "--no-mouse") o.mouse = false;
         else if(a == "--no-cookies") o.web.jar.reset();
