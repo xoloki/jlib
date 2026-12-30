@@ -71,8 +71,7 @@ required="json-c openssl@3"
 #   libsodium    the elliptic curve code, and password hashing
 #   portaudio    audio output; jlib/media builds without it but is mute
 #   glfw         the current windowing backend, and the 4-D apps
-#   imagemagick  the jneural image classifiers
-optional="gpgme libsodium portaudio glfw imagemagick"
+optional="gpgme libsodium portaudio glfw"
 
 case "$mode" in
     minimal) packages="$toolchain $required" ;;
