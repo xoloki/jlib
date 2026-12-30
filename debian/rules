@@ -30,13 +30,6 @@ override_dh_auto_configure:
 override_dh_auto_test:
 	dh_auto_test || { echo "jlib: the test suite failed"; exit 1; }
 
-# **jlib takes everything, then gives one file back.**
-#
-# The alternative is enumerating the binaries, and bin_PROGRAMS is mostly
-# conditional -- alpaca, curve, neural, media, x, xjoy, joy, glx, glfw --
-# so a list here would be right on the machine it was written on and short by
-# one every time a dependency appears or goes. Taking the directory and
-# removing the file that belongs to the other package cannot drift.
 # **The unit names absolute paths; the package installs to absolute paths; and
 # nothing else in this build relates the two.**  A mismatch is invisible until
 # `systemctl start` on the target machine, where it fails with "No such file
@@ -61,24 +54,34 @@ override_dh_auto_test:
 # That is the property that failed on a live server -- `jlib depends on
 # libgl1; however: Package libgl1 is not installed` -- and it is computed by
 # the same tool that will be believed at install time.
+#
+# Asked of every package but the ones that are meant to have it, so that a new
+# one is asked too.
 override_dh_shlibdeps:
 	dh_shlibdeps
 	@set -e; \
-	bad=`grep -hoE '(libgl1|libglfw3|libglu1|libportaudio2|libx11-6|jlib-gl)[^,]*' \
-	     debian/jlib.substvars 2>/dev/null || true`; \
-	if [ -n "$$bad" ]; then \
-	    echo "jlib would depend on an X11 stack:"; \
-	    echo "$$bad"; \
-	    echo "(a headless server installing jlib for sockets and strings"; \
-	    echo " should not acquire one -- see debian/split-by-linkage.sh)"; \
-	    exit 1; \
-	fi
-	@echo "jlib: Depends names no GL, X or audio runtime"
-	@if grep -E '(libgpgme|jlib-gpg)' debian/jlib.substvars; then \
-	    echo "jlib would depend on GPG, which is for jlib-gpg to do"; \
-	    exit 1; \
-	fi
-	@echo "jlib: nor GPG"
+	for p in `dh_listpackages`; do \
+	    case "$$p" in jlib-gl|jlib-demos) continue ;; esac; \
+	    bad=`grep -hoE '(libgl1|libglfw3|libglu1|libportaudio2|libx11-6|jlib-gl)[^,]*' \
+	         debian/$$p.substvars 2>/dev/null || true`; \
+	    if [ -n "$$bad" ]; then \
+	        echo "$$p would depend on an X11 stack:"; \
+	        echo "$$bad"; \
+	        echo "(a headless server installing jlib for sockets and strings"; \
+	        echo " should not acquire one -- see debian/split-by-linkage.sh)"; \
+	        exit 1; \
+	    fi; \
+	    echo "$$p: Depends names no GL, X or audio runtime"; \
+	done
+	@set -e; \
+	for p in `dh_listpackages`; do \
+	    case "$$p" in jlib-gpg) continue ;; esac; \
+	    if grep -E '(libgpgme|jlib-gpg)' debian/$$p.substvars 2>/dev/null; then \
+	        echo "$$p would depend on GPG, which is for jlib-gpg to do"; \
+	        exit 1; \
+	    fi; \
+	    echo "$$p: nor GPG"; \
+	done
 
 override_dh_builddeb:
 	@set -e; \
@@ -129,12 +132,20 @@ override_dh_compress:
 # program that speaks HTTP.
 #
 # Derived rather than enumerated, because a list is the thing that goes stale:
-# a new GL program added to jlib/apps would otherwise land in jlib and put
-# libgl1 back into a headless server's dependency set, and nothing would say
-# so until somebody tried to install it.
+# a new library that links GL would otherwise land in jlib and put libgl1 back
+# into a headless server's dependency set, and nothing would say so until
+# somebody tried to install it.
+#
+# **jlib-demos takes every program, then gives back the ones that another
+# package names.**  A program that is named in a .install has to be there, or
+# dh_install fails: the ones we ask people to install cannot go missing
+# because a dependency was.  The rest are mostly conditional, so a list of them
+# would be right only on the machine it was written on.
 override_dh_install:
 	dh_install
-	rm -f debian/jlib/usr/bin/jhttpd
+	for p in `sed -n 's|^usr/bin/||p' debian/*.install`; do \
+	    rm debian/jlib-demos/usr/bin/$$p || exit 1; \
+	done
 	# Debian policy: no .la files for shared libraries.  find, not a glob:
 	# the libraries install to a multiarch directory, usr/lib/<triplet>/.
 	find debian/jlib/usr/lib -name '*.la' -delete
