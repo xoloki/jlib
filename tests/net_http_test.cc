@@ -664,9 +664,8 @@ static void the_proxy_parameter_is_read_one_way() {
        host == "::1" && port == 3128, host + ":" + std::to_string(port));
 
     // Imap4 indexed pvec[1] with no size check, so this read off the end of a
-    // vector.  Pop3 did not read the parameter at all and connected direct,
-    // which is worse: a caller who asked for a proxy, perhaps because it is
-    // the only route out, silently did not get one.
+    // vector.  To connect direct is worse: a caller who asked for a proxy,
+    // perhaps because it is the only route out, silently does not get one.
     for(const char* bad : { "host", "host:", ":3128", "host:nope", "host:0",
                             "host:99999" }) {
         bool threw = false;

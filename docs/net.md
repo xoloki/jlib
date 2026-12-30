@@ -8,7 +8,6 @@ A map. Every type named here is documented at its declaration, and where the two
 - `jlib/net/Imap4.hh`, `imap_response.hh`, `rfc3501.hh` — IMAP
 - `jlib/net/compose.hh`, `smtp.hh` — making a mail, and sending it
 - `jlib/net/authentication.hh` — what a server found of where a mail is from, RFC 8601
-- `jlib/net/Pop3.hh` — POP3
 - `jlib/net/address.hh`, `rfc5322.hh` — addresses
 - `jlib/net/oauth.hh` — OAuth2 and XOAUTH2
 - `jlib/net/Email.hh`, `jlib/util/Headers.hh` — one mail, and its headers
@@ -122,7 +121,7 @@ Gmail has wanted it since 2022 and Outlook.com has required it for personal acco
 
 ## One generation left
 
-The protocol layer is 51–65% comment and carries its reasoning: `http`, `Imap4`, `imap_response`, `address`, `oauth`, `Pop3`, `net`.
+The protocol layer is 51–65% comment and carries its reasoning: `http`, `Imap4`, `imap_response`, `address`, `oauth`, `net`.
 
 There was a second generation until 2.0: `MailBox`, `MailFolder`, `MBox` and what was made of them, from 1999, with asynchronous ones on top. They went when nothing used them any more. They named a mail by its number, which moves when another program deletes one, and one mail in a mailbox file could be made to look like two. What `jmail` does it does by UID, in `jlib/apps/mail/account`.
 

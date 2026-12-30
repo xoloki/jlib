@@ -456,7 +456,7 @@ int main() {
 
         bool threw = false;
 
-        // Bounded, for the same reason as its POP3 twin: this connection is
+        // Bounded, since this connection is
         // expected to fail and the failure is a silence, so without a deadline
         // it waits for the *server* to give up. Three minutes, each time.
         try {

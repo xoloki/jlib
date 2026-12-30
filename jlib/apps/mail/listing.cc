@@ -19,6 +19,8 @@
 
 #include <jlib/apps/mail/listing.hh>
 
+#include <jlib/util/dates.hh>
+
 #include <algorithm>
 
 namespace jlib {
@@ -65,17 +67,13 @@ void listing::settle() {
 std::string when(std::time_t t, std::time_t now) {
     if(!t) return "";
 
-    static const char* const MONTHS[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-
-    std::tm a = {}, b = {};
-    if(!::localtime_r(&t, &a) || !::localtime_r(&now, &b)) return "";
-
+    const util::dates::civil a = util::dates::local(util::dates::at(t)), b = util::dates::local(util::dates::at(now));
     const auto two = [](int n) { return (n < 10 ? "0" : "") + std::to_string(n); };
 
-    if(a.tm_year != b.tm_year) return std::to_string(a.tm_year + 1900) + "-" + two(a.tm_mon + 1) + "-" + two(a.tm_mday);
-    if(a.tm_yday != b.tm_yday) return std::to_string(a.tm_mday) + " " + MONTHS[a.tm_mon];
+    if(a.year != b.year) return std::to_string(a.year) + "-" + two(int(a.month)) + "-" + two(int(a.day));
+    if(a.month != b.month || a.day != b.day) return std::to_string(a.day) + " " + util::dates::month_name(a.month);
 
-    return two(a.tm_hour) + ":" + two(a.tm_min);
+    return two(a.hour) + ":" + two(a.minute);
 }
 
 }

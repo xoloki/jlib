@@ -332,8 +332,8 @@ static void cancellation() {
 /**
  * A deadline against a peer that never speaks.
  *
- * The shape #166 asks for -- "Pop3 and Imap4 wait forever by default, and a
- * wedged server hangs the caller" -- and the one a slow-loris defence takes:
+ * The shape #166 asks for -- a mail client that waits forever by default,
+ * whose caller a wedged server hangs -- and the one a slow-loris defence takes:
  * not a timeout threaded through every call, but a timer that cancels what is
  * in flight.
  *

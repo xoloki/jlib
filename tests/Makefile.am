@@ -3,7 +3,7 @@
 AM_CPPFLAGS = -I$(top_srcdir) \
 	$(GPGME_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
-EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh httpserver.hh keychain.hh packed.hh pty.hh vt.hh \
+EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh unstuff.hh httpserver.hh keychain.hh packed.hh pty.hh vt.hh \
              scripted.hh html5lib wpt css-parsing-tests css-browser image
 
 JSYS_LA   = $(top_builddir)/jlib/sys/libjsys.la
@@ -143,7 +143,6 @@ TESTS = \
 	net_http_live_test \
 	net_imap_live_test \
 	sys_proxy_live_test \
-	net_pop3_live_test \
 	net_mime_test \
 	net_same_address_test \
  \
@@ -165,8 +164,8 @@ TESTS = \
  \
 	util_test \
 	util_codec_test \
+	util_dates_test \
 	util_url_test \
-	util_date_test \
 	util_rfc2047_test \
 	util_headers_test \
 	util_xml_test \
@@ -291,9 +290,6 @@ net_email_received_test_LDADD   = $(JNET_LA)
 net_mime_test_SOURCES           = net_mime_test.cc
 net_mime_test_LDADD             = $(JNET_LA) $(JUTIL_LA)
 
-net_pop3_live_test_SOURCES      = net_pop3_live_test.cc
-net_pop3_live_test_LDADD        = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
-
 sys_proxy_live_test_SOURCES     = sys_proxy_live_test.cc
 sys_proxy_live_test_LDADD       = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
@@ -320,6 +316,9 @@ net_http_async_server_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL
 
 sys_relay_test_SOURCES = sys_relay_test.cc
 sys_relay_test_LDADD   = $(JSYS_LA)
+
+util_dates_test_SOURCES         = util_dates_test.cc
+util_dates_test_LDADD           = $(JUTIL_LA)
 
 util_deflate_test_SOURCES = util_deflate_test.cc
 util_deflate_test_LDADD   = $(JUTIL_LA) $(JSYS_LA)
@@ -461,9 +460,6 @@ util_test_LDADD   = $(JUTIL_LA)
 
 util_rfc2047_test_SOURCES       = util_rfc2047_test.cc
 util_rfc2047_test_LDADD         = $(JUTIL_LA)
-
-util_date_test_SOURCES          = util_date_test.cc
-util_date_test_LDADD            = $(JUTIL_LA)
 
 util_url_test_SOURCES           = util_url_test.cc
 util_url_test_LDADD             = $(JUTIL_LA)

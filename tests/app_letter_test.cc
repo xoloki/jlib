@@ -406,7 +406,7 @@ static void lists() {
     is("yesterday, if that was an hour ago", mail::when(now - 11 * 3600, now), "26 Dec");
     is("last year", mail::when(now - 400 * 86400L, now), "2025-11-22");
     is("never", mail::when(0, now), "");
-    is("a year that has too many digits for a clock", mail::when(std::time_t(1) << 62, now), "");
+    is("one that no calendar here has is the last there is", mail::when(std::time_t(1) << 62, now), "9999-12-31");
 
     is("a folder's name", mail::account::spelled("INBOX"), "INBOX");
     is("one with an accent", mail::account::spelled("[Gmail]/Envoy&AOk-s"), "[Gmail]/Envoyés");

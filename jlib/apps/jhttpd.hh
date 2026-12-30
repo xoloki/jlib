@@ -27,6 +27,7 @@
 #include <jlib/sys/sync.hh>
 #include <jlib/sys/sys.hh>
 #include <jlib/util/conf.hh>
+#include <jlib/util/dates.hh>
 
 #include <atomic>
 #include <functional>
@@ -398,39 +399,18 @@ inline std::string escaped(const std::string& field) {
     return out;
 }
 
-/**
- * Month and day names in the C locale, shared by both log formats.
- *
- * Spelled out rather than taken from `strftime`, because `%b` and `%a` follow
- * the locale: a server started under a different `LANG` would write a log
- * whose dates no existing parser reads, and the failure would be invisible
- * until something tried to read it.
- */
-inline constexpr const char* const MONTH_NAME[] = {
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-};
-
-inline constexpr const char* const DAY_NAME[] = {
-    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
-};
-
 /** Combined's date: 17/Sep/2026:12:00:00 +0000, and always UTC. */
 inline std::string log_date(std::time_t when) {
-    const char* const* MONTH = MONTH_NAME;
-
-    std::tm tm;
-
     // UTC rather than local time.  A log that changes meaning twice a year is
     // one whose timestamps cannot be compared across the change, and the hour
     // that repeats in autumn is the one an incident will land in.
-    ::gmtime_r(&when, &tm);
+    const jlib::util::dates::civil c = jlib::util::dates::utc(jlib::util::dates::at(when));
 
     char buf[64];
 
-    std::snprintf(buf, sizeof buf, "%02d/%s/%04d:%02d:%02d:%02d +0000",
-                  tm.tm_mday, MONTH[tm.tm_mon], tm.tm_year + 1900,
-                  tm.tm_hour, tm.tm_min, tm.tm_sec);
+    std::snprintf(buf, sizeof buf, "%02u/%s/%04d:%02d:%02d:%02d +0000",
+                  c.day, jlib::util::dates::month_name(c.month), c.year,
+                  c.hour, c.minute, c.second);
 
     return buf;
 }
@@ -572,15 +552,13 @@ inline bool level_named(const std::string& name, level& out) {
  * a server whose clock is UTC, as a server's should be, is indistinguishable.
  */
 inline std::string error_date(std::time_t sec, long usec) {
-    std::tm tm;
-
-    ::gmtime_r(&sec, &tm);
+    const jlib::util::dates::civil c = jlib::util::dates::utc(jlib::util::dates::at(sec));
 
     char buf[64];
 
-    std::snprintf(buf, sizeof buf, "%s %s %02d %02d:%02d:%02d.%06ld %04d",
-                  DAY_NAME[tm.tm_wday], MONTH_NAME[tm.tm_mon], tm.tm_mday,
-                  tm.tm_hour, tm.tm_min, tm.tm_sec, usec, tm.tm_year + 1900);
+    std::snprintf(buf, sizeof buf, "%s %s %02u %02d:%02d:%02d.%06ld %04d",
+                  jlib::util::dates::day_name(c.weekday), jlib::util::dates::month_name(c.month),
+                  c.day, c.hour, c.minute, c.second, usec, c.year);
 
     return buf;
 }

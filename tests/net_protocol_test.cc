@@ -18,16 +18,9 @@
  *
  */
 
-// Framing: where a message ends, and how a byte that looks like the end is
-// kept from being mistaken for one.
-//
-// POP3 terminates a body with a "." on a line by itself, and calls the escaping
-// that makes that safe "transparency"; IMAP does not, and counts octets instead.
-// SMTP does as POP3, and is in net_smtp_test.  All three were wrong here in the same way -- each
-// trusted something that is not the framing to tell it where the framing was.
+// Framing: where a message ends in IMAP, which says how many octets it has.
+// SMTP has a line with a "." for that, and is in net_smtp_test.
 
-#include <jlib/net/net.hh>
-#include <jlib/net/Pop3.hh>
 #include <jlib/net/imap_response.hh>
 
 #include <iostream>
@@ -35,7 +28,6 @@
 #include <sstream>
 #include <string>
 
-using jlib::net::Pop3;
 namespace imap = jlib::net::imap;
 
 static int failures = 0;
@@ -58,76 +50,6 @@ static std::string show(const std::string& s) {
     }
 
     return out;
-}
-
-static void pop3_framing() {
-    std::cout << "\nPOP3 multi-line responses, RFC 1939 3:\n";
-
-    {
-        std::istringstream is("From: a@b\r\n\r\nhello\r\n.\r\n+OK next command\r\n");
-
-        const std::string body = Pop3::read_body(is);
-
-        ok("the body ends at the dot",
-           body == "From: a@b\r\n\r\nhello\r\n", show(body));
-    }
-
-    {
-        // And the stream is left where the next command's response starts.
-        // This is the failure the old code caused: it read the octet count out
-        // of the "+OK 1234 octets" line, and where that count was absent,
-        // approximate, or counting CRLF as one octet rather than two, the rest
-        // of the message stayed in the socket and the next command read it as
-        // its own response.
-        std::istringstream is("hello\r\n.\r\n+OK 3 messages\r\n");
-        Pop3::read_body(is);
-
-        std::string next;
-        std::getline(is, next);
-
-        ok("and the stream is left at the next response",
-           next == "+OK 3 messages\r", show(next));
-    }
-
-    {
-        std::istringstream is("a\r\n..\r\n...b\r\n.\r\n");
-
-        const std::string body = Pop3::read_body(is);
-
-        ok("dots are unstuffed on the way past",
-           body == "a\r\n.\r\n..b\r\n", show(body));
-    }
-
-    {
-        // sys::getline erases *every* trailing CR, which is right for a
-        // command response and wrong for message content.  read_body takes
-        // exactly one CRLF off, so a body line that genuinely ends in CR
-        // survives.
-        std::istringstream is("ends in a cr\r\r\n.\r\n");
-
-        const std::string body = Pop3::read_body(is);
-
-        ok("a body line ending in CR keeps it",
-           body == "ends in a cr\r\r\n", show(body));
-    }
-
-    {
-        std::istringstream is(".\r\n");
-
-        ok("an empty body is empty", Pop3::read_body(is).empty());
-    }
-
-    {
-        // A truncated message is not a short message.  Returning what arrived
-        // would hand a caller half an email with no indication of it.
-        std::istringstream is("hello\r\nworld\r\n");
-
-        bool threw = false;
-        try { Pop3::read_body(is); }
-        catch(Pop3::exception&) { threw = true; }
-
-        ok("a connection that drops mid-body throws", threw);
-    }
 }
 
 static void imap_literals() {
@@ -178,12 +100,11 @@ static void imap_literals() {
 int main() {
     std::cout << std::unitbuf;
 
-    pop3_framing();
     imap_literals();
 
     // What a green run does NOT establish.
     //
-    // Not that jlib speaks SMTP, POP3 or IMAP correctly.  Every one of these
+    // Not that jlib speaks IMAP correctly.  Every one of these
     // is a pure function over a buffer, tested against a std::istringstream;
     // no server was involved and none of the connect, authenticate or command
     // sequencing around them is exercised here.  What is established is that

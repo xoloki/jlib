@@ -32,7 +32,7 @@ usage: ./install-ubuntu-deps.sh [minimal|full] [-n|--dry-run]
 Not installed by either mode, because they are services rather than
 libraries and installing them changes what the machine does:
 
-  live tests    dovecot-imapd dovecot-pop3d tinyproxy nginx-light
+  live tests    dovecot-imapd tinyproxy nginx-light
                 (the *_live_test targets skip cleanly without them)
 
   .deb building debhelper dh-autoreconf fakeroot
