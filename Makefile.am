@@ -2,7 +2,7 @@ ACLOCAL_AMFLAGS = -I m4
 
 SUBDIRS = jlib tests tools/perf
 
-EXTRA_DIST = autogen.sh install-ubuntu-deps.sh install-mac-deps.sh DOCKER TODO.md LICENSE NOTICE
+EXTRA_DIST = autogen.sh install-ubuntu-deps.sh install-mac-deps.sh LICENSE NOTICE
 
 # The architecture documents, which are the map the headers cannot be: each
 # one spans files, and none of it belongs at any single declaration.
@@ -29,6 +29,9 @@ EXTRA_DIST += $(doc_DATA)
 #
 # The corpus persists between runs under ~/.cache/jlib-fuzz, so a long run
 # starts from everything every earlier run learned rather than from the seeds.
+#
+# In a clone of the repository: it is run in the image of the Dockerfile, which
+# is not in a release's archive.
 FUZZ_SECONDS = 600
 FUZZ_TARGET =
 
