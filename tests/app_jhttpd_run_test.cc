@@ -117,7 +117,10 @@ public:
             ::_exit(127);
         }
 
-        up = until([this] { return count(log(), "listening on") > 0 && port() != 0; });
+        // What it says last, which with a certificate is how long that has.
+        const bool dated = config.find("ssl_certificate ") != std::string::npos;
+
+        up = until([&] { return port() != 0 && (!dated || count(log(), "certificate expires in") + count(log(), "certificate EXPIRED") > 0); });
     }
 
     ~running() {
@@ -145,9 +148,13 @@ public:
 
     /** Send the signal, and wait for the log to say that it is done with it. */
     bool reload() {
-        const std::size_t before = count(log(), "reload");
+        // A certificate that is "not reloaded" is said before that. What needs a
+        // restart is said after it, and that is not waited for: there may be none.
+        const auto done = [this] { return count(log(), "] reloaded ") + count(log(), "] reload refused"); };
+        const std::size_t before = done();
+
         ::kill(pid, SIGHUP);
-        return until([&] { return count(log(), "reload") > before && count(log(), "\n") > 0; }) && (::usleep(50000), true);
+        return until([&] { return done() > before; }) && (::usleep(50000), true);
     }
 
     std::map<std::string, int> ask(int times) const {
@@ -298,6 +305,29 @@ static void the_certificate() {
     ok("one that has expired is an error from the start", old.log().find("certificate EXPIRED 10 day(s) ago") != std::string::npos, old.log());
 }
 
+/** It says that it listens some time before it is all there. */
+static void a_signal_at_once() {
+    std::cout << "a signal as soon as it listens:\n";
+
+    const std::string conf = "pid pid;\n" + BASE + "}\n";
+    int stopped = 0, reloaded = 0;
+
+    for(int i = 0; i < 10; i++) {
+        running r(conf);
+        ::kill(r.pid, SIGTERM);
+        if(until([&] { return ::waitpid(r.pid, nullptr, WNOHANG) == r.pid; }, 5)) { stopped++; r.pid = -1; }
+    }
+
+    ok("it stops, ten times of ten", stopped == 10, std::to_string(stopped));
+
+    for(int i = 0; i < 10; i++) {
+        running r(conf);
+        reloaded += r.reload();
+    }
+
+    ok("or reads its config again", reloaded == 10, std::to_string(reloaded));
+}
+
 static void somewhere_else() {
     std::cout << "a daemon, which is somewhere else by then:\n";
 
@@ -378,6 +408,7 @@ int main() {
     packs("", true);
     packs("  gzip off;\n", false);
     the_certificate();
+    a_signal_at_once();
     somewhere_else();
 
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << "\n";

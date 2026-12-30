@@ -105,6 +105,27 @@ for source in tests/fuzz/*.cc; do
         echo "  $target: CRASHED (rc=$?) -- see the saved unit"
         status=1
     fi
+
+    # Of those that get to the same places only the smallest, for a corpus that
+    # is kept from one run to the next: it is read at the start of each, and
+    # would come to be all that there is time for. If that comes to nothing, it
+    # stays as it is.
+    if [ -n "${FUZZ_MINIMIZE:-}" ]; then
+        rm -rf "/tmp/small_$target"
+        mkdir "/tmp/small_$target"
+
+        if "/tmp/fuzz_$target" -merge=1 -timeout=5 -artifact_prefix=/tmp/ \
+            "/tmp/small_$target" "/corpus/$target" > "/tmp/small_$target.log" 2>&1 &&
+           [ -n "$(ls -A "/tmp/small_$target")" ]
+        then
+            echo "  $target: $(find "/corpus/$target" -type f | wc -l) kept as $(find "/tmp/small_$target" -type f | wc -l)"
+            find "/corpus/$target" -type f -delete
+            cp -R "/tmp/small_$target/." "/corpus/$target/"
+        else
+            echo "  $target: not made smaller"
+            tail -5 "/tmp/small_$target.log"
+        fi
+    fi
 done
 
 # A name with a typing mistake in it would otherwise run nothing, and pass.

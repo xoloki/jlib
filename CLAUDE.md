@@ -124,6 +124,11 @@ for a minute (`tools/ci/fuzz.sh`), and the suite on a machine with nothing optio
 a clean Ubuntu and has jhttpd serve there; those of a commit on master can be had from its run, with
 `gh run download`. macOS is not in it, and is for whoever makes the change.
 
+`.github/workflows/nightly.yml` runs the fuzz targets for 40 minutes each, every night, from what the nights
+before have learned. If one finds something the run fails, and has the input: `gh run download RUN -n found`,
+and then `tests/fuzz/repro.sh TARGET FILE`. It also runs the suite for two hours, over and over and with too much
+at once (`tools/ci/again.sh`), and says which tests failed how often.
+
 `tools/perf/` holds the measurement programs — decode and prefill timing, a
 per-kernel breakdown, and what the device will actually move. Built only with
 `--enable-perf` and never by `make check`: they need a model file, take

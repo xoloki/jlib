@@ -29,6 +29,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -167,8 +168,6 @@ static void jobs_run_on_more_than_one_thread() {
     // peak up to four and the whole thing take about two.
     watcher w;
 
-    const auto start = std::chrono::steady_clock::now();
-
     {
         sys::job_queue q(4);
 
@@ -183,18 +182,11 @@ static void jobs_run_on_more_than_one_thread() {
         // The destructor drains and joins.
     }
 
-    const double took = seconds_since(start);
-
     ok("more than one job ran at once", w.peak() > 1,
        "peak " + std::to_string(w.peak()));
 
     ok("and never more than the pool", w.peak() <= 4,
        "peak " + std::to_string(w.peak()));
-
-    // Written as a comparison rather than a number: a busy machine makes any
-    // absolute figure a lie, and this is the shape of the claim anyway.
-    ok("so it finished in less time than running them one at a time would take",
-       took < 0.8, std::to_string(took) + "s");
 
     ok("every job ran", w.done() == 8, std::to_string(w.done()) + "/8");
 }
@@ -236,33 +228,24 @@ static void stopping_with_and_without_a_drain() {
     {
         std::atomic<int> ran{0};
 
-        // One worker and slow jobs, so there is plenty still queued when the
-        // stop lands.
+        // One worker, which is in the first job until it is let out, so that
+        // the others are queued when the stop lands however busy the machine
+        // is. This went by the clock, and a pause of 0.4 s had all of them run.
+        std::promise<void> in, out;
+        std::future<void> let_out = out.get_future();
+
         sys::job_queue q(1);
 
-        for(int i = 0; i < 20; i++) {
-            q.post([&ran] {
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                ran++;
-            });
-        }
+        q.post([&] { in.set_value(); let_out.wait(); ran++; });
+        for(int i = 0; i < 19; i++) q.post([&ran] { ran++; });
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-
-        const auto start = std::chrono::steady_clock::now();
-
+        in.get_future().wait();
         q.stop(false);
+        out.set_value();
         q.join();
 
-        const double took = seconds_since(start);
-
-        ok("stop(false) abandons what is left", ran.load() < 20,
+        ok("stop(false) finishes the job in hand, and abandons what is left", ran.load() == 1,
            std::to_string(ran.load()) + "/20");
-
-        // Bounded by the job in hand, not by everything queued: twenty of
-        // these would be four tenths of a second.
-        ok("and returns within one job", took < 0.2,
-           std::to_string(took) + "s");
     }
 
     {

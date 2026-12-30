@@ -1130,9 +1130,11 @@ int main(int argc, char** argv) {
             std::thread        m_thread;
         };
 
-        std::sig_atomic_t stops = sys::wakeup::count(SIGINT) +
-                                  sys::wakeup::count(SIGTERM);
-        std::sig_atomic_t hups = jhttpd::hups();
+        // From none, and not from how many there have been by now: one that came
+        // while this was starting has not been seen to by anybody. A SIGTERM was
+        // forgotten like that, and the server went on until it was killed.
+        std::sig_atomic_t stops = 0;
+        std::sig_atomic_t hups = 0;
 
         std::thread worker([&] {
             while(reloading.load()) {

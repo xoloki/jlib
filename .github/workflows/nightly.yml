@@ -1,0 +1,123 @@
+# What takes longer than anybody waits for a pull request.
+#
+# The fuzz targets for a good part of the night, going on from where the night
+# before left off. linux.yml has them for a minute each, from the seeds, which is
+# for what a change has just broken; this is to find what nobody has. And the
+# suite again and again, for the tests that fail now and then.
+#
+# It says so by failing, and GitHub writes to whoever last changed the schedule.
+# What was found is in the log, and by itself among the run's artifacts:
+#
+#     gh run download RUN -n found
+#     tests/fuzz/repro.sh TARGET FILE
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 1 * * *"
+
+  # By hand, for as long as one likes.
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: How long for each target
+        default: "2400"
+
+  # A minute, if it is this that is changed: it cannot be tried in any other way
+  # before it is on master.
+  pull_request:
+    paths:
+      - .github/workflows/nightly.yml
+      - tools/ci/again.sh
+      - tools/ci/fuzz.sh
+      - tests/fuzz/inner.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # More at once than there are processors, which is what a test that counts on
+  # the time does not stand.
+  again:
+    name: the suite again and again
+    if: github.repository == 'xoloki/jlib'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    env:
+      MINUTES: ${{ github.event_name == 'pull_request' && '30' || '120' }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build -t jlib-ci .
+
+      - name: Again and again
+        run: docker run --rm --init --memory 14g --memory-swap 14g jlib-ci sh tools/ci/again.sh "$MINUTES"
+
+  fuzz:
+    name: long fuzz
+    if: github.repository == 'xoloki/jlib'
+    runs-on: ubuntu-24.04
+
+    # Four at a time, which is some three and a half hours. It is GitHub that
+    # ends a job after six.
+    timeout-minutes: 350
+
+    env:
+      SECONDS_EACH: ${{ github.event_name == 'pull_request' && '60' || inputs.seconds || '2400' }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build --target fuzz -t jlib-fuzz .
+
+      # The inputs that got somewhere, each somewhere else. A cache cannot be
+      # written over, so each night has its own and begins with the newest there
+      # is. GitHub throws away the old ones. A pull request can read this one, but
+      # what it writes is only for itself.
+      - name: What is known
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fuzz/corpus
+          key: corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: corpus-
+
+      - name: Fuzz
+        run: |
+          mkdir -p ~/fuzz/corpus ~/fuzz/found
+          docker run --rm --init --memory 14g --memory-swap 14g -e FUZZ_MINIMIZE=1 \
+            -v ~/fuzz/corpus:/corpus -v ~/fuzz/found:/artifacts \
+            jlib-fuzz sh tools/ci/fuzz.sh "$SECONDS_EACH"
+
+      # Also if something was found, or every night until it is mended would begin
+      # where this one did.
+      - name: Whose it is
+        if: ${{ !cancelled() }}
+        run: sudo chown -R "$USER" ~/fuzz
+
+      - name: Keep what is known
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fuzz/corpus
+          key: corpus-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Keep what was found
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: found
+          path: ~/fuzz/found
+          if-no-files-found: ignore
+          retention-days: 30
