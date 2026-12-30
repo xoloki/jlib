@@ -94,7 +94,7 @@ const char* const HELP =
     "\n"
     "In a mail\n"
     "  Space, PgDn      a screen on              b, PgUp        a screen back\n"
-    "  Down, j          a line on                Up, k          a line back\n"
+    "  Down             a line on                Up             a line back\n"
     "  g, Home          the top                  G, End         the end\n"
     "  Tab              the next link            Shift-Tab      the one before\n"
     "  Enter            open the link, in jynx; or what is folded\n"
@@ -104,7 +104,7 @@ const char* const HELP =
     "  t                the plain text of it, or the page that it is\n"
     "  v                what it is made of, all its headers with it, and back\n"
     "  /                words in this mail       n, N           the next, the one before\n"
-    "  J, K             the next mail in the list, or the one before\n"
+    "  j, k             the next mail, or the one before, as in the list\n"
     "  d, a, U, u       as in the list; after d and a the next mail is opened\n"
     "  r, R, m          as in the list\n"
     "  >, <             along, for what is too wide\n"
@@ -1496,6 +1496,10 @@ void mailer::key_in_list(int c) {
 void mailer::key_in_page(int c) {
     reader& r = page();
 
+    // In a mail they are for the next mail, as they are in the list. What is no
+    // mail has no next, and there they are for a line, as in jynx.
+    if(m_at == place::letter && (c == 'j' || c == 'k')) return next(c == 'j' ? 1 : -1);
+
     switch(c) {
     case ' ': case terminal::PAGE_ON: case 6: r.page(1); return;
     case 'b': case terminal::PAGE_BACK: case 2: r.page(-1); return;
@@ -1533,8 +1537,6 @@ void mailer::key_in_page(int c) {
     case 't': show(m_raw, m_uid, !m_html); break;
     case 's': save_files(false); break;
     case 'S': save_files(true); break;
-    case 'J': next(1); break;
-    case 'K': next(-1); break;
 
     case 'i':
         if(r.picture() >= 0) look_at(r.picture());
