@@ -19,9 +19,9 @@
  */
 
 /**
- * jserve -- an OpenAI-compatible endpoint in front of a GGUF model.
+ * jicuna -- an OpenAI-compatible endpoint in front of a GGUF model.
  *
- *     jserve --port 8080 tiny=tinyllama-1.1b-chat-v1.0.Q8_0.gguf
+ *     jicuna --port 8080 tiny=tinyllama-1.1b-chat-v1.0.Q8_0.gguf
  *     OPENAI_API_BASE=http://127.0.0.1:8080/v1 OPENAI_API_KEY=x \
  *         aider --model openai/tiny
  *
@@ -48,7 +48,7 @@
 #include <jlib/ai/generate.hh>
 #include <jlib/ai/openai.hh>
 #include <jlib/ai/sampler.hh>
-#include <jlib/apps/jserve.hh>
+#include <jlib/apps/jicuna.hh>
 #include <jlib/sys/await.hh>
 #include <jlib/sys/relay.hh>
 
@@ -157,7 +157,7 @@ bool parse(int argc, char** argv, options& o) {
 
         if(a.size() > 2 && a.compare(0, 2, "--") == 0) {
             if(i + 1 >= argc) {
-                std::cerr << "jserve: " << a << " wants a value\n";
+                std::cerr << "jicuna: " << a << " wants a value\n";
 
                 return false;
             }
@@ -177,7 +177,7 @@ bool parse(int argc, char** argv, options& o) {
             else if(a == "--seed")
                 o.sampling.seed = std::uint64_t(std::atoll(v.c_str()));
             else {
-                std::cerr << "jserve: no such option " << a << "\n";
+                std::cerr << "jicuna: no such option " << a << "\n";
 
                 return false;
             }
@@ -239,7 +239,7 @@ int run(ai::backend<T>& b, const options& o) {
     e.wire(s);
 
     s.transport().on_error([](const std::exception& x, const sys::peer&) {
-        if(!stopping) std::cerr << "jserve: " << x.what() << "\n";
+        if(!stopping) std::cerr << "jicuna: " << x.what() << "\n";
     });
 
     running = &s;
@@ -261,7 +261,7 @@ int run(ai::backend<T>& b, const options& o) {
 
     const joining stopper{std::thread(wait_and_stop)};
 
-    std::cerr << "jserve: " << s.url("/v1") << "\n";
+    std::cerr << "jicuna: " << s.url("/v1") << "\n";
 
     for(const std::pair<std::string, std::string>& m : o.models)
         std::cerr << "  " << m.first << " -> " << m.second << "\n";
@@ -289,7 +289,7 @@ int main(int argc, char** argv) {
 
     // Armed before the handlers, so each always has somewhere to write.
     if(!sys::wakeup::arm())
-        std::cerr << "jserve: no pipe for signals; stopping will be abrupt\n";
+        std::cerr << "jicuna: no pipe for signals; stopping will be abrupt\n";
 
     std::signal(SIGINT, sys::wakeup::on_signal);
     std::signal(SIGTERM, sys::wakeup::on_signal);
@@ -300,13 +300,13 @@ int main(int argc, char** argv) {
 
         try { gpu.reset(new jlib::metal::backend<_Float16>); }
         catch(std::exception& e) {
-            std::cerr << "jserve: no Metal backend (" << e.what() << ")\n";
+            std::cerr << "jicuna: no Metal backend (" << e.what() << ")\n";
         }
 
         if(gpu) return run<_Float16>(*gpu, o);
 #endif
 
-        std::cerr << "jserve: running on the CPU in float -- this will be "
+        std::cerr << "jicuna: running on the CPU in float -- this will be "
                   << "very slow\n";
 
         ai::host_backend<float> b;
@@ -314,7 +314,7 @@ int main(int argc, char** argv) {
         return run<float>(b, o);
     }
     catch(std::exception& e) {
-        std::cerr << "jserve: " << e.what() << "\n";
+        std::cerr << "jicuna: " << e.what() << "\n";
 
         return 1;
     }

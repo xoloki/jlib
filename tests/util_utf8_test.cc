@@ -33,7 +33,7 @@
 // ends, which is arithmetic and wants no terminal.
 //
 // It is in jlib/util rather than beside jalpaca because the screen is not the
-// only place a partial sequence is a problem: jserve sends one SSE event per
+// only place a partial sequence is a problem: jicuna sends one SSE event per
 // token, so the same four bytes become four JSON texts that do not parse
 // (#249).  A terminal reassembles adjacent bytes and a JSON parser does not,
 // which is why one of those was invisible and the other is an exception in
@@ -184,7 +184,7 @@ static void a_lead_byte_that_is_never_finished() {
 static void where_a_fragment_may_be_cut() {
     std::cout << "\nwhether a fragment ends on a character boundary:\n";
 
-    // The other question the same table answers, and the one jserve needs
+    // The other question the same table answers, and the one jicuna needs
     // (#249): not "is this valid" but "may this be handed on as it stands".
     using jlib::util::utf8_ends_mid_character;
 

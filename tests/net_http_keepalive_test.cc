@@ -708,7 +708,7 @@ static void a_stream_that_fails_is_visibly_unfinished() {
  *
  * **Both bugs this guards were live and neither was visible.**  A route
  * registered as an async_stream_handler may still decide, once it has seen the
- * request, to answer with one complete response -- jserve does exactly that
+ * request, to answer with one complete response -- jicuna does exactly that
  * for a non-streaming completion and for every refusal.  Two things went wrong
  * on that path and each hid the other:
  *
@@ -722,7 +722,7 @@ static void a_stream_that_fails_is_visibly_unfinished() {
  * separates them: it fails on the first bug by never being answered, and on
  * the second by being read as starting inside the stray chunk.
  *
- * Found by pointing curl at two of jserve's completions and noticing the
+ * Found by pointing curl at two of jicuna's completions and noticing the
  * second reply said close.
  */
 static void a_streaming_route_that_answers_whole() {

@@ -19,7 +19,7 @@
  */
 
 /**
- * jcode -- a coding harness over jserve.
+ * jcode -- a coding harness over jicuna.
  *
  * The loop #242 was about: read the files, lay out a request that fits, send
  * it down a connection that stays open, stream the reply, read the edits out
@@ -40,7 +40,7 @@
  *
  * ## Loopback, and why the URL is a flag rather than a default to reach past
  *
- * It talks to jserve, which says in its own header that it is for loopback.
+ * It talks to jicuna, which says in its own header that it is for loopback.
  * Nothing here authenticates, and an OpenAI-compatible endpoint on the far
  * side of a network is somebody's paid API with a key this does not carry.
  */
@@ -79,7 +79,7 @@ struct options {
      * The context to lay out against, in tokens.
      *
      * **Told, not asked.** Nothing in the OpenAI protocol says how big a
-     * model's context is -- jserve knows, because it is in the GGUF, and
+     * model's context is -- jicuna knows, because it is in the GGUF, and
      * `/v1/models` answers names and nothing else. Extending it is worth
      * doing and is not this program's to do.
      */
@@ -95,7 +95,7 @@ struct options {
      * `net::http::options` defaults to 30 because "a mail client is supposed
      * to sit on a quiet IMAP connection and an HTTP client is not". That is
      * right for a token exchange and wrong here: **an inference server is
-     * quiet precisely while it is working**, and jserve's own header says a
+     * quiet precisely while it is working**, and jicuna's own header says a
      * generation takes as long as it takes and deliberately bounds nothing.
      *
      * Measured: the first request against a freshly loaded 7B model failed at
@@ -146,7 +146,7 @@ struct options {
      * Which shape to ask the model to answer in.
      *
      * **`hunks`, measured** (#480). `whole` was the default because it was
-     * what jserve was verified against end to end; #348 kept both because
+     * what jicuna was verified against end to end; #348 kept both because
      * the two fail differently and the choice should be measured. It was,
      * in tools/edit-formats: with the build loop on, hunks were 9 of 10
      * correct in under two minutes a case, and a whole-file attempt took
@@ -452,7 +452,7 @@ int main(int argc, char** argv) {
                             got += d.content;
 
                             // Pieces, put back together by index: whole
-                            // from jserve, in fragments from a server that
+                            // from jicuna, in fragments from a server that
                             // streams as OpenAI does (#499).
                             oa::gather(a.calls, d.calls);
 

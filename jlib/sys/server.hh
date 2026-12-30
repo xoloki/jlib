@@ -368,7 +368,7 @@ public:
          * **only as fresh as the last write.** A handler that produces one
          * whole answer after a minute of work never writes until it is
          * finished, so it never finds out at all, and spends the minute on a
-         * reply nobody will read. That is jserve's non-streaming path.
+         * reply nobody will read. That is jicuna's non-streaming path.
          *
          * `recv(MSG_PEEK)` rather than polling for readability, and the
          * difference matters: on a kept-alive connection readable may be a

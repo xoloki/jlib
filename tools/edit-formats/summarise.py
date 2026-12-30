@@ -21,7 +21,7 @@
     tools/edit-formats/summarise.py /tmp/formats-1 /tmp/formats-2 ...
 
 **Why runs are merged at all.** The first run of this lost its server partway
-through -- a background task's time limit killed jserve -- and every case after
+through -- a background task's time limit killed jicuna -- and every case after
 that "failed" in no time, which is a connection refused and not a result. The
 lost cases were rerun in smaller batches. A result for the same case and format
 in a later directory replaces the earlier one, so the order of the arguments is

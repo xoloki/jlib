@@ -156,7 +156,7 @@ struct reply {
  * Never throws and never writes anything: a reply is data, and the decision to
  * put it on disk is apply()'s.
  *
- * **A block whose fence never closes is refused, always.** jserve stops at the
+ * **A block whose fence never closes is refused, always.** jicuna stops at the
  * context wall and a whole-file reply cut short is a corrupted file -- the
  * same hazard #256 is about, arriving from the other side. That refusal is the
  * load-bearing one here.

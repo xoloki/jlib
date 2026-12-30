@@ -458,7 +458,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
             // The protocol's own answer to a stream having no usage block (#450),
             // and the only way the context number below is ever non-zero on the
-            // default path. jserve sends it only because this asks.
+            // default path. jicuna sends it only because this asks.
             req.include_usage = j.stream;
 
             req.max_tokens = j.tokens;
@@ -524,7 +524,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
                     // **Where Escape lands.** Returning false abandons the
                     // body, which closes the socket -- and a closed socket is
-                    // what jserve notices, in `peer_gone()` between tokens
+                    // what jicuna notices, in `peer_gone()` between tokens
                     // and since #402 during prefill as well. So this frees
                     // the server's model rather than merely stopping the
                     // listening.
@@ -548,7 +548,7 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
                             show(d.content);
 
                             // Pieces, put back together by index: whole
-                            // from jserve, in fragments from a server that
+                            // from jicuna, in fragments from a server that
                             // streams as OpenAI does (#499).
                             oa::gather(a.calls, d.calls);
                         }

@@ -206,7 +206,7 @@ TESTS = \
 	app_account_live_test \
 	app_jmail_test \
 	app_reader_test \
-	app_jserve_test \
+	app_jicuna_test \
 	$(GPG_TESTS) \
 	$(X_TESTS) \
 	$(METAL_TESTS) \
@@ -625,7 +625,7 @@ util_utf8_test_SOURCES  = util_utf8_test.cc
 
 # The edit format, with no model and no network: recorded replies in, a temp
 # tree out (#265).  jcode.cc is compiled into the test rather than a library
-# because jcode is an app, and this is the same arrangement jserve.hh has.
+# because jcode is an app, and this is the same arrangement jicuna.hh has.
 app_jcode_test_SOURCES  = app_jcode_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
                           $(top_srcdir)/jlib/apps/harness/listing.cc \
                           $(top_srcdir)/jlib/apps/harness/rules.cc \
@@ -710,11 +710,11 @@ app_jcode_run_test_SOURCES = app_jcode_run_test.cc scripted.hh
 app_jcode_run_test_LDADD   = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) \
                              $(JSYS_LA)
 
-# jserve's endpoint with a fake engine: the real server, the real client, the
+# jicuna's endpoint with a fake engine: the real server, the real client, the
 # real wire format, and a scripted model (#236).
-app_jserve_test_SOURCES  = app_jserve_test.cc
-app_jserve_test_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
-app_jserve_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
+app_jicuna_test_SOURCES  = app_jicuna_test.cc
+app_jicuna_test_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
+app_jicuna_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
 
 ai_chat_test_SOURCES  = ai_chat_test.cc
 ai_chat_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)

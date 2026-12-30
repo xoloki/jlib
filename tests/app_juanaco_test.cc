@@ -283,7 +283,7 @@ static void skeleton(place& at) {
 
     // **Pointed at a port nothing can be listening on.** A typed prompt
     // is a request now, and left on the default URL this section would
-    // either hang on somebody's jserve or pass differently depending on
+    // either hang on somebody's jicuna or pass differently depending on
     // whether one happened to be running. Port 1 needs root to bind, so
     // a refusal is the only thing that can happen -- which is itself
     // worth one assertion below.
@@ -4897,7 +4897,7 @@ static void prefill_progress(place& at) {
     const std::string& url = at.url;
 
     // **`reading N of M`, from what the server says** (#451). The
-    // scripted endpoint reports progress through a silence, as jserve
+    // scripted endpoint reports progress through a silence, as jicuna
     // does, and the status line shows it rather than `waiting`.
     std::cout << "\nprefill progress on the status line (#451):\n";
 
@@ -6654,7 +6654,7 @@ static void escape_in_prefill(place& at) {
     const std::string& url = at.url;
 
     // **And with a server that reports prefill, it lands at the next
-    // report** (#451). A live run against jserve saw it: Escape at
+    // report** (#451). A live run against jicuna saw it: Escape at
     // `reading 1024 of 2797`, idle 2.77 seconds later, one report's
     // interval, with no token yet.
     std::cout << "\nEscape during prefill that is being reported:\n";
@@ -6787,7 +6787,7 @@ static void model(place& at) {
        shown(p).shows("offered: m (4096), other (2048)"), shown(p).dump());
 
     // **Two offered and none chosen, so the ceiling is not guessed.**
-    // jserve uses the first, but the protocol does not say so, and a
+    // jicuna uses the first, but the protocol does not say so, and a
     // ceiling read off the wrong model is the number #437's warning
     // would be judged against.
     ok("  with two offered and none chosen, the ceiling is not guessed",

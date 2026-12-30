@@ -717,7 +717,7 @@ static void the_agent_loop() {
        !lifted_id.empty() && lifted_id == answered_id,
        "[" + lifted_id + "] [" + answered_id + "]");
 
-    ok("  with the markup taken out of the text, as jserve takes it",
+    ok("  with the markup taken out of the text, as jicuna takes it",
        said_content.find("<tool_call>") == std::string::npos &&
            said_content.find("Let me look.") != std::string::npos,
        said_content);
@@ -2517,7 +2517,7 @@ static void a_block_with_no_name() {
 static void a_reply_that_stopped() {
     std::cout << "\na reply that stopped inside a block:\n";
 
-    // jserve runs into the context wall and the reply ends mid-file.  What is
+    // jicuna runs into the context wall and the reply ends mid-file.  What is
     // in hand is the beginning of a file, and writing it would leave a
     // corrupted one where a whole one was -- #256 from the other side.
     const jcode::reply r = jcode::parse(

@@ -1828,7 +1828,7 @@ int main() {
     //
     // Not a mask over a library defect: every SSL call in jlib that can write
     // is guarded, and this branch fixed three that were not. It is the same
-    // line jhttpd and jserve both carry, for the same reason.
+    // line jhttpd and jicuna both carry, for the same reason.
     std::signal(SIGPIPE, SIG_IGN);
 
     std::cout << std::unitbuf;

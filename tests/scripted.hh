@@ -26,9 +26,9 @@
  *
  * An OpenAI-compatible endpoint that answers whatever it was told to.
  *
- * ## Why not jserve
+ * ## Why not jicuna
  *
- * jserve needs a GGUF, which is #236's bargain, and the point of a client
+ * jicuna needs a GGUF, which is #236's bargain, and the point of a client
  * test is the *client*. This answers in the real wire format over a real
  * socket and decides nothing, so what a model would actually have said stays
  * untested by anything here -- and always will be.
@@ -52,7 +52,7 @@
  * passes for a client that waited for all of it.
  *
  * So `first_delay` stands in for prefill -- head sent, then silence, which is
- * exactly what jserve does and what #451 is about -- and `chunk_delay` stands
+ * exactly what jicuna does and what #451 is about -- and `chunk_delay` stands
  * in for the decode rate.
  */
 
@@ -112,7 +112,7 @@ struct script {
     std::atomic<double> chunk_delay{0};
 
     /**
-     * Prefill progress to report during the silence (#451), as jserve does:
+     * Prefill progress to report during the silence (#451), as jicuna does:
      * each a `: prefill DONE TOTAL` comment, `first_delay` after the last
      * one before the reply. Empty is a server that says nothing.
      */
@@ -205,7 +205,7 @@ struct script {
      * Why the last request was refused, or empty (#499). **A tool result
      * must name a call made before it**, as Anthropic requires: one with no
      * `tool_call_id`, or one naming no call, is answered with a 400 in that
-     * server's words. jserve never checked, so nothing here did, and the
+     * server's words. jicuna never checked, so nothing here did, and the
      * first real server found it.
      */
     std::string refused;
@@ -819,7 +819,7 @@ inline void serve(sys::socketstream& s, script& sc) {
             if(!sc.native) events.push_back(
                 ai::openai::event(ai::openai::chunk("id", "m", 1, last)));
 
-            // Only when asked, as jserve does -- see request::include_usage
+            // Only when asked, as jicuna does -- see request::include_usage
             // for why a client that did not ask must not be sent one. The
             // counts are the same plausible ones the whole reply carries.
             if(!sc.native && sc.include_usage)
@@ -837,7 +837,7 @@ inline void serve(sys::socketstream& s, script& sc) {
             // nothing was wrong with the delays; the response was simply not
             // shaped like a stream.
             //
-            // jserve sends chunked SSE, which is what makes incremental
+            // jicuna sends chunked SSE, which is what makes incremental
             // delivery the only thing a reader can do -- a chunk is a unit
             // the framing itself delimits. So this sends chunked too, which
             // is the same rule as reading `stream` out of the request: a

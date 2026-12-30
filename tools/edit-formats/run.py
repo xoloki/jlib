@@ -299,7 +299,7 @@ def main():
     p.add_argument("--build", default=os.path.join(REPO, "build"))
     p.add_argument("--context", type=int, default=16384)
 
-    # Passed on every request rather than left to how jserve was started, so
+    # Passed on every request rather than left to how jicuna was started, so
     # the setting a result was measured at is in the harness, not in a shell.
     p.add_argument("--temp", type=float, default=0.2)
     p.add_argument("--out", required=True, help="where logs and results go")

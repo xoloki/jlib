@@ -2,7 +2,7 @@
 
 Whole files or search/replace hunks: which one a real coding harness should ask a model for. Measured rather than argued, against a real model, on copies of real jlib files.
 
-    ./jlib/apps/jserve --port 8099 coder=Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf &
+    ./jlib/apps/jicuna --port 8099 coder=Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf &
     python3 tools/edit-formats/run.py --jcode build/jlib/apps/jcode \
         --url http://127.0.0.1:8099/v1 --model coder --out /tmp/formats
 
@@ -58,7 +58,7 @@ The smoke test turned up a failure that is not about the format at all. A hunk f
 
 ## Results, 2026-11-26
 
-Qwen2.5-Coder-7B-Instruct-Q4_K_M at `--temp 0.2`, through jserve on an M-series laptop, jcode at master `82b42d3`. Merged from three batches with `summarise.py` — the first lost its server partway through, and the lost cases were rerun.
+Qwen2.5-Coder-7B-Instruct-Q4_K_M at `--temp 0.2`, through jicuna on an M-series laptop, jcode at master `82b42d3`. Merged from three batches with `summarise.py` — the first lost its server partway through, and the lost cases were rerun.
 
 | case | hunks, as jcode handled it | hunks, re-applied under the real name | whole |
 | --- | --- | --- | --- |

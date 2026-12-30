@@ -86,7 +86,7 @@ struct call {
 
     /**
      * Which call a streamed piece belongs to, or -1 when the chunk did not
-     * say -- which is how jserve sends a call, whole (#499).
+     * say -- which is how jicuna sends a call, whole (#499).
      */
     int index = -1;
 };
@@ -98,7 +98,7 @@ struct call {
  * A piece whose `index` matches a call already there is **appended** to it:
  * its `arguments` added on, and its id and name taken if the call had none.
  * Anything else is a new call -- including a whole one with no index, as
- * jserve sends, which is why a jserve reply comes out the same as it did when
+ * jicuna sends, which is why a jicuna reply comes out the same as it did when
  * each chunk's calls were taken whole. A piece with no name that joins
  * nothing is dropped: it is the tail of a call whose head never arrived.
  *
@@ -142,7 +142,7 @@ std::vector<call> calls_in(const std::string& text, std::string& left);
  * A server streaming tokens through cannot know whether it is inside a call
  * until it has seen enough of the marker to tell, and the two naive answers
  * are both wrong: send everything and the client receives an opening marker it
- * has to strip, or buffer the whole reply and lose the streaming that jserve
+ * has to strip, or buffer the whole reply and lose the streaming that jicuna
  * is asynchronous for (#218).
  *
  * So it holds back exactly the ambiguous tail -- the longest suffix of what it
@@ -318,7 +318,7 @@ struct delta {
      *
      * The protocol delivers a call in pieces, each with an `index` saying
      * which call it belongs to, the name once and `arguments` accumulating,
-     * so a piece may have no name. jserve sends a whole call in one chunk
+     * so a piece may have no name. jicuna sends a whole call in one chunk
      * instead -- by the time a call has been read out of the model's text it
      * is already complete, so there is nothing left to dribble. gather() is
      * how a reader puts either back together (#499).
@@ -385,7 +385,7 @@ std::string completion(const std::string& id, const std::string& model,
  * nothing pointing back here.
  *
  * A real thing that happened rather than a precaution: a byte-fallback
- * vocabulary returns one byte per token, jserve sent one event per token, and
+ * vocabulary returns one byte per token, jicuna sent one event per token, and
  * three emoji made twelve unparseable events (#249).  Whoever decides chunk
  * boundaries has to hold a character until it is whole -- `util::utf8_stream`
  * is that -- and this refuses so the next caller finds out here rather than
@@ -421,7 +421,7 @@ std::string usage(const std::string& id, const std::string& model,
  *
  * **`context_length` is not in the OpenAI schema**, which lists names and
  * nothing a client could size a request by. It is the GGUF's own key for the
- * number, and jserve already holds it, so it is added rather than invented: a
+ * number, and jicuna already holds it, so it is added rather than invented: a
  * client that does not know the field ignores it, and one that does no longer
  * has to be told on its command line what the server could have said. Other
  * servers spell it `max_model_len` or `max_context_length`; this reads only
@@ -534,7 +534,7 @@ struct failure {
  * ## What it handles, and why each one is here
  *
  * - **A payload split across reads.** The whole reason this holds state.
- * - **Both line endings.** The SSE grammar allows CRLF, LF and CR; jserve
+ * - **Both line endings.** The SSE grammar allows CRLF, LF and CR; jicuna
  *   writes LF and a server behind a proxy may not.
  * - **Comment lines.** A line beginning with `:` is a comment, which is what
  *   a heartbeat is -- and an endpoint that sends one during a long generation

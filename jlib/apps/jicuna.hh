@@ -18,16 +18,16 @@
  *
  */
 
-#ifndef JLIB_APPS_JSERVE_HH
-#define JLIB_APPS_JSERVE_HH
+#ifndef JLIB_APPS_JICUNA_HH
+#define JLIB_APPS_JICUNA_HH
 
 /**
  * @file
  *
- * jserve's endpoint, in a header so that something other than jserve can hold
+ * jicuna's endpoint, in a header so that something other than jicuna can hold
  * it -- which for now means a test (#236).
  *
- * It was all in `jserve.cc` and unreachable: the only consumer of
+ * It was all in `jicuna.cc` and unreachable: the only consumer of
  * `net::http::server` in the tree had no test in `make check`, because driving
  * it meant loading a GGUF, and nothing in CI can reasonably download one.
  * What was left uncovered was not the model -- `ai::generate` has its own
@@ -40,10 +40,10 @@
  *
  * - `endpoint` is templated on the **engine**, so a test supplies one whose
  *   session answers with a fixed sequence of tokens.  The default is
- *   `ai::engine<T>` and jserve names nothing.
+ *   `ai::engine<T>` and jicuna names nothing.
  * - generation goes through `session::generate()` rather than reaching in for
  *   `model()` and pairing it with a backend by hand -- which is a better call
- *   for jserve anyway, since a session already knows which model it holds.
+ *   for jicuna anyway, since a session already knows which model it holds.
  *
  * What a fake engine has to provide is what the endpoint uses and no more:
  * `has`, `acquire`, `names`, a constructor taking `ai::backend<T>&`, and a
@@ -148,7 +148,7 @@ struct laid_out {
      *
      * The client owns the conversation here -- it sends the whole thing every
      * turn -- so unlike jalpaca, where a person watches the transcript, it has
-     * no way to learn that jserve answered a shorter one.  `usage.prompt_tokens`
+     * no way to learn that jicuna answered a shorter one.  `usage.prompt_tokens`
      * reflects the trimmed prompt and is the only in-band signal there is, and
      * reading it means counting your own tokens first (#256).
      */
@@ -560,12 +560,12 @@ private:
             co_return co_await refuse(out, 400, bad, "invalid_request_error");
 
         // The one place this is recorded.  A client that sends its whole
-        // conversation every turn cannot tell that jserve answered a shorter
+        // conversation every turn cannot tell that jicuna answered a shorter
         // one -- there is no field in a chat completion for "I dropped your
         // history", and inventing one would be worse than the silence.  So it
-        // goes where the other thing jserve gives up already goes (#256).
+        // goes where the other thing jicuna gives up already goes (#256).
         if(plan.dropped)
-            std::cerr << "jserve: trimmed " << plan.dropped << " of "
+            std::cerr << "jicuna: trimmed " << plan.dropped << " of "
                       << plan.turns << " turns to reserve " << plan.reserved
                       << " tokens for the reply\n";
 
@@ -711,7 +711,7 @@ private:
             // stop and neither is this -- so the log is the only place it can
             // be recorded.
             if(const std::size_t partial = chars.end())
-                std::cerr << "jserve: dropped " << partial
+                std::cerr << "jicuna: dropped " << partial
                           << " byte(s) of an unfinished character at the end "
                           << "of a reply\n";
         });
@@ -961,4 +961,4 @@ private:
 }
 }
 
-#endif // JLIB_APPS_JSERVE_HH
+#endif // JLIB_APPS_JICUNA_HH
