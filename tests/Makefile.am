@@ -197,6 +197,7 @@ TESTS = \
 	app_settings_test \
 	app_jcode_run_test \
 	app_jynx_run_test \
+	app_version_test \
 	app_mail_test \
 	app_letter_test \
 	app_sender_test \
@@ -549,6 +550,10 @@ app_jicama_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 app_jmail_test_SOURCES = app_jmail_test.cc certificate.hh confined.hh mailserver.hh
 app_jmail_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
+
+app_version_test_SOURCES  = app_version_test.cc
+app_version_test_CPPFLAGS = $(AM_CPPFLAGS) -DJLIB_TEST_VERSION='"$(PACKAGE_VERSION)"'
+app_version_test_LDADD    = $(JSYS_LA)
 
 app_jynx_run_test_SOURCES = app_jynx_run_test.cc httpserver.hh pty.hh
 app_jynx_run_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)

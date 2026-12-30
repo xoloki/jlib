@@ -89,6 +89,7 @@
 #include <jlib/apps/harness/settings.hh>
 #include <jlib/apps/harness/skill.hh>
 #include <jlib/apps/harness/worker.hh>
+#include <jlib/apps/version.hh>
 
 #include <jlib/sys/relay.hh>
 
@@ -411,9 +412,10 @@ void usage(std::ostream& o, const char* me) {
       << "  --sessions      list them and leave\n"
       << "  --task TEXT     what the top line says\n"
       << "  --help\n"
+      << "  --version\n"
       << "\n"
-      << "  Every option but --root, --resume, --sessions, --task, --bypass\n"
-      << "  and --help can be set in $XDG_CONFIG_HOME/juanaco/config\n"
+      << "  Every option but --root, --resume, --sessions, --task, --bypass,\n"
+      << "  --help and --version can be set in $XDG_CONFIG_HOME/juanaco/config\n"
       << "  (~/.config/juanaco/config) as\n"
       << "  `name = value`, without the dashes: `yes = on`, `format = whole`.\n"
       << "  Lines under `[DIR]` apply when --root is in DIR, the most\n"
@@ -481,6 +483,7 @@ int main(int argc, char** argv) {
         if(taken) continue;
 
         if(a == "--help" || a == "-h") { usage(std::cout, argv[0]); return 0; }
+        else if(a == "--version") { jlib::apps::print_version(std::cout, "juanaco"); return 0; }
 
         // Not settings: the root is what picks the config's sections, and
         // the task and the files are what this one session is about.

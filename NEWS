@@ -94,6 +94,9 @@ Machine learning
     New programs: jchat, jalpaca (a curses front end), and jicuna -- an
     OpenAI-compatible endpoint, which aider drives end to end.
 
+Programs
+    Those that take options say which version they are, with --version.
+
 Graphics
     The headline goal since 1999 is done: jhardhyper draws 4-D objects as
     solid, depth-sorted, translucent 3-D geometry, and under stereographic

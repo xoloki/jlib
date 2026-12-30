@@ -49,6 +49,7 @@
 #include <jlib/ai/openai.hh>
 #include <jlib/ai/sampler.hh>
 #include <jlib/apps/jicuna.hh>
+#include <jlib/apps/version.hh>
 #include <jlib/sys/await.hh>
 #include <jlib/sys/relay.hh>
 
@@ -146,7 +147,8 @@ void usage(std::ostream& o, const char* argv0) {
       << "  --top-p F       (default 0.95)\n"
       << "  --repeat F      discourage a token already seen; 1 is off\n"
       << "  --seed N\n"
-      << "  --help\n";
+      << "  --help\n"
+      << "  --version\n";
 }
 
 bool parse(int argc, char** argv, options& o) {
@@ -154,6 +156,7 @@ bool parse(int argc, char** argv, options& o) {
         const std::string a = argv[i];
 
         if(a == "--help") { usage(std::cout, argv[0]); std::exit(0); }
+        if(a == "--version") { jlib::apps::print_version(std::cout, "jicuna"); std::exit(0); }
 
         if(a.size() > 2 && a.compare(0, 2, "--") == 0) {
             if(i + 1 >= argc) {

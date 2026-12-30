@@ -46,6 +46,7 @@
  */
 
 #include <jlib/apps/harness/jcode.hh>
+#include <jlib/apps/version.hh>
 
 #include <jlib/ai/openai.hh>
 
@@ -54,6 +55,7 @@
 #include <jlib/util/URL.hh>
 #include <jlib/util/util.hh>
 
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -200,7 +202,8 @@ void usage(std::ostream& o, const char* me) {
       << "                  (default 8; nothing calls tools yet)\n"
       << "  --dry-run       decide everything, write nothing\n"
       << "  --yes           do not ask before writing\n"
-      << "  --help\n";
+      << "  --help\n"
+      << "  --version\n";
 }
 
 bool parse_args(int argc, char** argv, options& o, std::string& request,
@@ -211,7 +214,8 @@ bool parse_args(int argc, char** argv, options& o, std::string& request,
 
         const bool has_next = i + 1 < argc;
 
-        if(a == "--help") { usage(std::cout, argv[0]); return false; }
+        if(a == "--help") { usage(std::cout, argv[0]); std::exit(0); }
+        else if(a == "--version") { jlib::apps::print_version(std::cout, "jcode"); std::exit(0); }
         else if(a == "--url" && has_next) o.url = argv[++i];
         else if(a == "--model" && has_next) o.model = argv[++i];
         else if(a == "--root" && has_next) o.root = argv[++i];

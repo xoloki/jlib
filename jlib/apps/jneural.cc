@@ -28,6 +28,7 @@
 #include <jlib/metal/backend.hh>
 #endif
 #include <jlib/apps/neural_input.hh>
+#include <jlib/apps/version.hh>
 
 #include <algorithm>
 
@@ -134,7 +135,10 @@ int main(int argc, char** argv) try {
     
     for(int i = 1; i < argc; i++) {
         std::string arg = argv[i];
-        if(arg == "--train-path") {
+        if(arg == "--version") {
+            jlib::apps::print_version(std::cout, "jneural");
+            return 0;
+        } else if(arg == "--train-path") {
             train_path = argv[++i];
         } else if(arg == "--train-epochs") {
             epochs = util::int_value(argv[++i]);

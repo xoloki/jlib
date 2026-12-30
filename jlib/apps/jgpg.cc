@@ -22,6 +22,7 @@
 // verify. What it writes is all of it or nothing, and nothing of what is signed
 // by nobody knows whom.
 
+#include <jlib/apps/version.hh>
 #include <jlib/crypt/gpg.hh>
 
 #include <fstream>
@@ -51,6 +52,8 @@ const char* const USAGE =
     "  --detached     the signature by itself, as a mail has it\n"
     "  --always-trust also a key, or a signature by one, that gpg does not know\n"
     "                 to be whose it says\n"
+    "  --help\n"
+    "  --version\n"
     "\n"
     "verify and decrypt say on stderr who has signed it. The status is 1 if a\n"
     "signature is not good, and then nothing is written; and for verify also if\n"
@@ -175,6 +178,7 @@ int main(int argc, char** argv) {
     const std::vector<std::string> args(argv + 1, argv + argc);
 
     for(const std::string& a : args) if(a == "--help" || a == "-h") { std::cout << USAGE; return 0; }
+    for(const std::string& a : args) if(a == "--version") { jlib::apps::print_version(std::cout, "jgpg"); return 0; }
 
     try { return run(args); }
     catch(const usage& e) {

@@ -48,6 +48,7 @@
 #endif
 
 #include <jlib/apps/jhttpd.hh>
+#include <jlib/apps/version.hh>
 
 #include <jlib/net/http_server.hh>
 #include <jlib/sys/password.hh>
@@ -142,7 +143,8 @@ void usage(std::ostream& o, const char* argv0) {
       << "\n"
       << "  SIGHUP reopens the log files, for rotation, and reads the config again.\n"
       << "\n"
-      << "  --help\n";
+      << "  --help\n"
+      << "  --version\n";
 }
 
 bool parse(int argc, char** argv, options& o) {
@@ -150,6 +152,7 @@ bool parse(int argc, char** argv, options& o) {
         const std::string a = argv[i];
 
         if(a == "--help") { usage(std::cout, argv[0]); std::exit(0); }
+        if(a == "--version") { jlib::apps::print_version(std::cout, "jhttpd"); std::exit(0); }
         if(a == "--async") { o.async = true; continue; }
         if(a == "--hash-password") { o.hash_password = true; continue; }
         if(a == "--allow-root") { o.allow_root = true; continue; }

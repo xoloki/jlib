@@ -31,6 +31,7 @@
 #include <jlib/apps/mail/account.hh>
 #include <jlib/apps/mail/message.hh>
 #include <jlib/apps/mail/password.hh>
+#include <jlib/apps/version.hh>
 
 #include <jlib/sys/box.hh>
 
@@ -81,6 +82,7 @@ void usage(std::ostream& to) {
           "  --width N        how wide to make a mail that is HTML, 80\n"
           "  --html           the HTML of a mail that is both\n"
           "  --help\n"
+          "  --version\n"
           "\n"
           "Nothing is changed, nor marked as read, and nothing that a mail has\n"
           "somewhere else is fetched.\n";
@@ -213,6 +215,7 @@ int main(int argc, char** argv) {
     jlib::sys::box::serve(argc, argv, { { mail::MESSAGE, mail::message_in_a_box }, { mail::SUMMARIES, mail::summaries_in_a_box } });
 
     for(int i = 1; i < argc; i++) if(std::string(argv[i]) == "--help") { usage(std::cout); return FINE; }
+    for(int i = 1; i < argc; i++) if(std::string(argv[i]) == "--version") { jlib::apps::print_version(std::cout, "jmail"); return FINE; }
 
     try {
         run(read_options(argc, argv));
