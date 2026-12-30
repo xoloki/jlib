@@ -289,6 +289,11 @@ namespace jlib {
             // them can be asked for.
             if(web(t.scheme) && t.has_authority && t.path.empty()) t.path = "/";
 
+            // "https:/..//b" has no host, and its path is "//b" once the dots
+            // are gone.  Written after the scheme as it is, that would make b
+            // the host.  "/.//b" is the same path, and stays one.
+            if(!t.has_authority && t.path.compare(0, 2, "//") == 0) t.path = "/." + t.path;
+
             return t.str();
         }
 
