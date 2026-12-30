@@ -119,7 +119,8 @@ VM's filesystem layer and is dramatically slower. See `DOCKER`.
 
 `.github/workflows/linux.yml` does the same for each pull request, on x86-64 and arm64: it builds that image
 and runs `tools/ci/suite.sh` in it, which can be run at home as well. A test that begins to skip is a failure
-there, unless `tools/ci/skips.txt` has it. It runs each fuzz target
+there, unless `tools/ci/skips.txt` has it. What juanaco lets a command
+get at is tried on Ubuntu itself, by `tools/ci/sandbox.sh`. It runs each fuzz target
 for a minute (`tools/ci/fuzz.sh`), and the suite on a machine with nothing optional (`tools/ci/least.sh`). It also builds the packages, and `tools/ci/smoke.sh` installs them on
 a clean Ubuntu and has jhttpd serve there; those of a commit on master can be had from its run, with
 `gh run download`. macOS is not in it, and is for whoever makes the change.

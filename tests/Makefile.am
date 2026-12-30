@@ -190,6 +190,7 @@ TESTS = \
 	app_jcode_test \
 	app_markup_test \
 	app_rules_test \
+	app_bwrap_test \
 	app_sandbox_test \
 	app_undo_test \
 	app_warm_test \
@@ -223,7 +224,7 @@ check_PROGRAMS = $(TESTS)
 # It links jlib because of scripted.hh: the endpoint juanaco is pointed at is
 # a real sys::server speaking the real wire format, which is the whole of why
 # a client test against it is worth anything.
-app_juanaco_test_SOURCES = app_juanaco_test.cc pty.hh vt.hh scripted.hh
+app_juanaco_test_SOURCES = app_juanaco_test.cc pty.hh sandboxed.hh vt.hh scripted.hh
 app_juanaco_test_LDADD   = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) \
                            $(JSYS_LA)
 
@@ -622,10 +623,10 @@ util_utf8_test_SOURCES  = util_utf8_test.cc
 # The edit format, with no model and no network: recorded replies in, a temp
 # tree out (#265).  jcode.cc is compiled into the test rather than a library
 # because jcode is an app, and this is the same arrangement jicuna.hh has.
-app_jcode_test_SOURCES  = app_jcode_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
+app_jcode_test_SOURCES  = app_jcode_test.cc sandboxed.hh $(top_srcdir)/jlib/apps/harness/jcode.cc \
                           $(top_srcdir)/jlib/apps/harness/listing.cc \
                           $(top_srcdir)/jlib/apps/harness/rules.cc \
-                          $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
+                          $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc $(top_srcdir)/jlib/apps/harness/lend.cc
 app_jcode_test_CPPFLAGS = $(AM_CPPFLAGS)
 # jcode::parse reads tool calls out of a reply now (#316), so it needs
 # ai::openai and therefore libjai.
@@ -639,22 +640,26 @@ app_markup_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_rules_test_SOURCES  = app_rules_test.cc $(top_srcdir)/jlib/apps/harness/rules.cc
 app_rules_test_CPPFLAGS = $(AM_CPPFLAGS)
 
+# What bwrap is told, on a system that need not have it.
+app_bwrap_test_SOURCES  = app_bwrap_test.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc $(top_srcdir)/jlib/apps/harness/rules.cc
+app_bwrap_test_CPPFLAGS = $(AM_CPPFLAGS)
+
 # What a build can get at (#520), tried by a program that is run both ways.
-app_sandbox_test_SOURCES  = app_sandbox_test.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc \
+app_sandbox_test_SOURCES  = app_sandbox_test.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc \
                             $(top_srcdir)/jlib/apps/harness/rules.cc
 app_sandbox_test_CPPFLAGS = $(AM_CPPFLAGS)
 
 # A page from the web, for a model to read (#518).
 app_fetch_test_SOURCES  = app_fetch_test.cc certificate.hh httpserver.hh $(top_srcdir)/jlib/apps/harness/fetch.cc \
                           $(top_srcdir)/jlib/apps/harness/jcode.cc $(top_srcdir)/jlib/apps/harness/listing.cc \
-                          $(top_srcdir)/jlib/apps/harness/rules.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
+                          $(top_srcdir)/jlib/apps/harness/rules.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc $(top_srcdir)/jlib/apps/harness/lend.cc
 app_fetch_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_fetch_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(OPENSSL_LIBS)
 
 # A program that is lent a token, from inside of a sandbox (#580).
 app_lend_test_SOURCES  = app_lend_test.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
                          $(top_srcdir)/jlib/apps/harness/listing.cc $(top_srcdir)/jlib/apps/harness/rules.cc \
-                         $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
+                         $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc $(top_srcdir)/jlib/apps/harness/lend.cc
 app_lend_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_lend_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
@@ -665,13 +670,13 @@ app_input_test_CPPFLAGS = $(AM_CPPFLAGS)
 # Instructions that are loaded when they are for something (#532).
 app_skill_test_SOURCES  = app_skill_test.cc $(top_srcdir)/jlib/apps/harness/skill.cc $(top_srcdir)/jlib/apps/harness/jcode.cc \
                           $(top_srcdir)/jlib/apps/harness/listing.cc $(top_srcdir)/jlib/apps/harness/rules.cc \
-                          $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc
+                          $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc $(top_srcdir)/jlib/apps/harness/lend.cc
 app_skill_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_skill_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # What is watched while juanaco runs (#591).
 app_monitor_test_SOURCES  = app_monitor_test.cc $(top_srcdir)/jlib/apps/harness/monitor.cc \
-                            $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/rules.cc
+                            $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc $(top_srcdir)/jlib/apps/harness/rules.cc
 app_monitor_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_monitor_test_LDADD    = $(JUTIL_LA) $(JSYS_LA)
 
@@ -688,7 +693,7 @@ app_warm_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JCRYPT_LA) $(JUTIL_LA) $(JSYS_LA
 # Where juanaco keeps its sessions (#503).  A turn is stored as ai::openai
 # writes one, so it needs libjai.
 app_session_test_SOURCES  = app_session_test.cc $(top_srcdir)/jlib/apps/harness/session.cc \
-                            $(top_srcdir)/jlib/apps/harness/monitor.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc \
+                            $(top_srcdir)/jlib/apps/harness/monitor.cc $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc \
                             $(top_srcdir)/jlib/apps/harness/rules.cc
 app_session_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_session_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
@@ -696,7 +701,7 @@ app_session_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 # What a setting may be, and what a request carries because of it (#511, #521).
 app_settings_test_SOURCES  = app_settings_test.cc $(top_srcdir)/jlib/apps/harness/settings.cc \
                              $(top_srcdir)/jlib/apps/harness/rules.cc \
-                             $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/lend.cc \
+                             $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc $(top_srcdir)/jlib/apps/harness/lend.cc \
                              $(top_srcdir)/jlib/apps/harness/monitor.cc
 app_settings_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_settings_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)

@@ -61,8 +61,14 @@ jobs:
       - name: Build
         run: docker build -t jlib-ci .
 
+      - name: Let a container have sandboxes
+        run: sh tools/ci/container-profile.sh
+
       - name: Again and again
-        run: docker run --rm --init --memory 14g --memory-swap 14g jlib-ci sh tools/ci/again.sh "$MINUTES"
+        run: >-
+          docker run --rm --init --memory 14g --memory-swap 14g
+          --security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=jlib-ci
+          -e JLIB_SANDBOX=needed jlib-ci sh tools/ci/again.sh "$MINUTES"
 
   fuzz:
     name: long fuzz

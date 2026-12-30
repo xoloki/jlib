@@ -1,0 +1,66 @@
+# For Ubuntu, since 24.04: there a program can make a sandbox only if AppArmor
+# has a profile for it that says so, and what juanaco and jcode run for a model
+# is run in one (#520). With no profile they ask about each command.
+#
+# **What it gives, it gives to their own bwrap and to nothing else.** The usual
+# kind, `flags=(unconfined)` and `userns`, would be passed on to all that they
+# start, and so to what a model has them run outside of the sandbox.
+#
+#     /etc/apparmor.d/juanaco, and then: apparmor_parser -r /etc/apparmor.d/juanaco
+#
+# It goes by where they are, so one that is somewhere else has none.
+abi <abi/4.0>,
+include <tunables/global>
+
+# They are held to nothing by this, and may not make a sandbox by themselves.
+profile juanaco /usr/bin/{juanaco,jcode} flags=(attach_disconnected,mediate_deleted) {
+  allow capability,
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow dbus,
+
+  # As it would be if somebody else had started it.
+  allow /** ux,
+  allow /usr/bin/bwrap px -> juanaco-bwrap,
+
+  include if exists <local/juanaco>
+}
+
+# Which makes one, and lets go of all that it took to do that.
+profile juanaco-bwrap flags=(attach_disconnected,mediate_deleted) {
+  allow capability,
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow dbus,
+  allow userns,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+
+  # Both at once, since one that may gain nothing can only be held to more.
+  allow pix /** -> &juanaco-bwrap//&juanaco-inside,
+}
+
+# What is in it: no namespaces of its own, and no capabilities.
+profile juanaco-inside flags=(attach_disconnected,mediate_deleted) {
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow dbus,
+
+  allow pix /** -> &juanaco-inside,
+}

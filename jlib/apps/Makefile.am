@@ -66,7 +66,7 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
 
 EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/outside.hh browser/pictures.hh browser/reader.hh \
              browser/screen.hh browser/typing.hh Hyper.hh color.hh neural_input.hh jicuna.hh jhttpd.hh \
-             harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh harness/lend.hh harness/monitor.hh \
+             harness/bwrap.hh harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh harness/lend.hh harness/monitor.hh \
              harness/listing.hh \
              harness/markup.hh harness/model.hh harness/rules.hh harness/sandbox.hh harness/screen.hh \
              harness/session.hh harness/settings.hh harness/skill.hh harness/terminal.hh harness/undo.hh \
@@ -74,7 +74,7 @@ EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/outside
              mail/account.hh mail/letter.hh mail/listing.hh mail/message.hh mail/panes.hh mail/parts.hh mail/password.hh \
              mail/saving.hh mail/sender.hh mail/tui.hh mail/writing.hh \
              jhttpd.conf.example jhttpd.service.example \
-             jhttpd.logrotate.example
+             jhttpd.logrotate.example juanaco.apparmor
 
 # Nothing where it is not built, so that whoever links one of these without a
 # need of it is not what keeps a build without it from working.
@@ -109,7 +109,7 @@ jgpg_LDADD   = $(JGPG_LA) $(GPGME_LIBS)
 # subdir-objects its objects go in a build directory of the same name, which is
 # where the program itself has to be.
 juanaco_SOURCES  = juanaco.cc harness/commands.cc harness/fetch.cc harness/input.cc \
-                   harness/jcode.cc harness/lend.cc harness/listing.cc harness/monitor.cc harness/markup.cc harness/rules.cc harness/sandbox.cc harness/screen.cc \
+                   harness/jcode.cc harness/lend.cc harness/listing.cc harness/monitor.cc harness/markup.cc harness/rules.cc harness/bwrap.cc harness/sandbox.cc harness/screen.cc \
                    harness/session.cc harness/settings.cc harness/skill.cc harness/terminal.cc \
                    harness/undo.cc harness/warm.cc harness/worker.cc
 juanaco_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
@@ -134,7 +134,7 @@ jhttpd_LDADD    = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) \
 # the implementation and cannot have a second main().  jicuna needs no such
 # split: its endpoint is a header.
 jcode_SOURCES   = jcode_main.cc harness/jcode.cc harness/lend.cc harness/listing.cc harness/rules.cc \
-                  harness/sandbox.cc
+                  harness/bwrap.cc harness/sandbox.cc
 jcode_CPPFLAGS  = $(AM_CPPFLAGS)
 jcode_LDADD     = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 

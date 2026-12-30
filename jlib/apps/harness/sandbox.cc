@@ -17,6 +17,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <jlib/apps/harness/bwrap.hh>
 #include <jlib/apps/harness/sandbox.hh>
 
 #include <algorithm>
@@ -25,6 +26,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -40,6 +42,10 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -315,7 +321,14 @@ std::vector<std::string> surroundings(bool confined, const manner& how) {
     return all;
 }
 
-pid_t start(std::vector<std::string> words, bool confined, const manner& how, int in, int out) {
+/** Two that bwrap is given, by the numbers that it is told. */
+struct handed {
+    descriptor filter, info;
+
+    [[maybe_unused]] static const int FILTER = 3, INFO = 4;
+};
+
+pid_t start(std::vector<std::string> words, bool confined, const manner& how, int in, int out, const handed* with_it) {
     struct files {
         posix_spawn_file_actions_t it;
         files() { need(::posix_spawn_file_actions_init(&it), "posix_spawn_file_actions_init"); }
@@ -333,6 +346,22 @@ pid_t start(std::vector<std::string> words, bool confined, const manner& how, in
 
     need(::posix_spawn_file_actions_adddup2(&open.it, out, STDOUT_FILENO), "its output");
     need(::posix_spawn_file_actions_adddup2(&open.it, out, STDERR_FILENO), "its errors");
+
+#if defined(__linux__)
+    if(with_it) {
+        need(::posix_spawn_file_actions_adddup2(&open.it, with_it->filter.get(), handed::FILTER), "what it may not call");
+        need(::posix_spawn_file_actions_adddup2(&open.it, with_it->info.get(), handed::INFO), "who it is");
+    }
+
+    // All of ours are closed by themselves; this is for what a library has open.
+#if defined(__GLIBC_PREREQ)
+#if __GLIBC_PREREQ(2, 34)
+    need(::posix_spawn_file_actions_addclosefrom_np(&open.it, with_it ? handed::INFO + 1 : 3), "what else is open");
+#endif
+#endif
+#else
+    (void)with_it;
+#endif
 
     // The name that it has got since is not in the macOS before 26.
 #pragma GCC diagnostic push
@@ -378,7 +407,7 @@ pid_t start(std::vector<std::string> words, bool confined, const manner& how, in
     return pid;
 }
 
-outcome run_as(const std::vector<std::string>& words, bool confined, const manner& how) {
+outcome run_as(const std::vector<std::string>& words, bool confined, const manner& how, const handed* with_it = nullptr) {
     int both[2];
 
     if(::pipe(both) != 0) need(errno, "pipe");
@@ -413,7 +442,7 @@ outcome run_as(const std::vector<std::string>& words, bool confined, const manne
         ::lseek(given.get(), 0, SEEK_SET);
     }
 
-    const pid_t pid = start(words, confined, how, given.get(), out.get());
+    const pid_t pid = start(words, confined, how, given.get(), out.get(), with_it);
 
     out.close();
 
@@ -497,6 +526,207 @@ outcome run_as(const std::vector<std::string>& words, bool confined, const manne
 
     return o;
 }
+
+#if defined(__linux__)
+
+/** What is /tmp to one that writes: there as long as this program is, so that
+ *  what one command put there is there for the next. */
+const std::string& own_tmp() {
+    static const passing it("/juanaco-tmp-");
+
+    return it.at;
+}
+
+/**
+ * Until nothing is left of what `info` tells of. bwrap has waited for all of it
+ * when it ends by itself; when it is killed, that all else dies with it is up to
+ * the kernel and takes a moment.
+ */
+void until_gone(int info) {
+    char said[512];
+
+    const ssize_t n = ::read(info, said, sizeof(said));
+    const std::string all(said, n > 0 ? std::size_t(n) : 0), name = "\"child-pid\":";
+    const std::size_t at = all.find(name);
+
+    if(at == std::string::npos) return;
+
+    const std::string stat = "/proc/" + std::to_string(std::atol(all.c_str() + at + name.size())) + "/stat";
+
+    for(int i = 0; i < 1000; i++) {
+        std::string line;
+
+        if(!std::getline(std::ifstream(stat), line)) return;
+
+        // Dead and not yet waited for, which takes all in there with it.
+        const std::size_t end = line.rfind(") ");
+
+        if(end != std::string::npos && (line[end + 2] == 'Z' || line[end + 2] == 'X')) return;
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    throw std::runtime_error("something that was run in the sandbox does not end");
+}
+
+/** @param words what bwrap is told of what there is
+ *  @param network whether it may have any; see bwrap::filter() */
+outcome run_with_bwrap(const std::vector<std::string>& words, const std::vector<std::string>& argv, bool filtered, bool network,
+                       const manner& how) {
+    // Out of the way of the numbers that they are to have.
+    const auto high = [](int fd) {
+        const int up = fd < 0 ? -1 : ::fcntl(fd, F_DUPFD_CLOEXEC, 10);
+        const int failed = errno;
+
+        if(fd >= 0) ::close(fd);
+        if(up < 0) need(failed ? failed : EBADF, "what the sandbox is told");
+
+        return up;
+    };
+
+    int both[2];
+
+    if(::pipe2(both, O_CLOEXEC | O_NONBLOCK) != 0) need(errno, "pipe");
+
+    handed with_it;
+    descriptor told(high(both[0]));
+
+    with_it.info.is(high(both[1]));
+    with_it.filter.is(high(::memfd_create("juanaco-filter", MFD_CLOEXEC)));
+
+    std::vector<std::string> all{ bwrap::PROGRAM, "--info-fd", std::to_string(handed::INFO) };
+
+    if(filtered) {
+        const std::string filter = bwrap::filter(network);
+
+        if(::write(with_it.filter.get(), filter.data(), filter.size()) != ssize_t(filter.size()) ||
+           ::lseek(with_it.filter.get(), 0, SEEK_SET) != 0) need(errno, "what the sandbox may not call");
+
+        all.insert(all.end(), { "--seccomp", std::to_string(handed::FILTER) });
+    }
+
+    all.insert(all.end(), words.begin(), words.end());
+    all.push_back("--");
+    all.insert(all.end(), argv.begin(), argv.end());
+
+    outcome o;
+
+    try { o = run_as(all, true, how, &with_it); }
+    catch(std::exception&) {
+        // Why it was stopped is the thing to say, and not this.
+        try { until_gone(told.get()); } catch(std::exception&) {}
+
+        throw;
+    }
+
+    until_gone(told.get());
+
+    return o;
+}
+
+/** Where a file is moved that a command may not make: juanaco's own, which is
+ *  closed to a model, and which the user is told. */
+std::string kept_out() {
+    const std::vector<std::string> own = rules::own_directories();
+    const std::time_t now = std::time(nullptr);
+
+    struct tm t;
+    char when[32];
+
+    ::localtime_r(&now, &t);
+    std::strftime(when, sizeof(when), "%Y%m%d-%H%M%S", &t);
+
+    return (own.empty() ? lent_home() : own.back()) + "/taken/" + when;
+}
+
+outcome run_on_linux(const std::vector<std::string>& argv, const std::string& root, const manner& how, bool confined) {
+    bwrap::places at;
+
+    at.root = real(root);
+    at.homes = homes();
+    at.scratch = scratch();
+    at.tmp = how.reads_only ? "" : own_tmp();
+    at.lent = how.lent.empty() ? "" : lent_home();
+
+    for(const std::string& r : repository(at.root)) at.repository.push_back(real(r));
+    for(const std::string& o : rules::own_directories()) at.own.push_back(real(o));
+
+    manner its = how;
+
+    for(std::vector<std::string>* const paths : { &its.box.read, &its.box.write }) for(std::string& p : *paths) p = real(p);
+
+    // Nothing can be mounted on one that is not there, and whoever may write all
+    // of the home directory could make it.
+    for(const std::string& o : at.own)
+        for(const std::string& w : its.box.write)
+            if(within(o, w)) { std::error_code failed; std::filesystem::create_directories(o, failed); }
+
+    const std::vector<std::string> words = confined ? bwrap::confining(at, its) : bwrap::closing(at, its);
+    const bool network = !how.lent.empty() || (!how.reads_only && how.box.reach != network::none);
+
+    if(how.reads_only) return run_with_bwrap(words, argv, confined, network, how);
+
+    const bwrap::watch watch(at, its);
+
+    // Also after one that was stopped, or that could not be.
+    const auto then = [&]() {
+        std::string said;
+
+        for(const std::string& l : watch.set_right(kept_out())) said += "\njuanaco: " + l;
+
+        return said;
+    };
+
+    outcome o;
+
+    try { o = run_with_bwrap(words, argv, confined, network, how); }
+    catch(std::exception& e) {
+        const std::string said = then();
+
+        if(said.empty()) throw;
+
+        throw std::runtime_error(e.what() + said);
+    }
+
+    const std::string said = then();
+
+    if(said.empty()) return o;
+
+    // On macOS it is refused, and this is as near to that as there is.
+    if(o.status == 0) o.status = 1;
+
+    o.output += said + "\n";
+
+    if(how.heard) how.heard(said + "\n");
+
+    return o;
+}
+
+/** Why bwrap can do nothing here, by what it says. */
+std::string why_not() {
+    if(bwrap::filter(false).empty()) return "it is not made for this kind of processor";
+    if(::access(bwrap::PROGRAM, X_OK) != 0) return std::string("there is no ") + bwrap::PROGRAM + ", which is in the package bubblewrap";
+
+    const outcome o = run_with_bwrap({ "--unshare-user", "--unshare-pid", "--unshare-net", "--disable-userns", "--die-with-parent",
+                                       "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc" }, { "/bin/true" }, true, false, manner());
+
+    if(o.status == 0) return "";
+
+    const auto says = [&](const char* what) { return o.output.find(what) != std::string::npos; };
+
+    if(says("nknown option")) return "bwrap is older than 0.8, and lets what it runs out of what it was put in";
+
+    std::string on;
+
+    if((says("not permitted") || says("ermission denied")) &&
+       std::getline(std::ifstream("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"), on) && on == "1")
+        return "AppArmor lets a program make one only if it has a profile, and there is none for where this one is; "
+               "see docs/juanaco.md, On Linux";
+
+    return o.output.substr(0, o.output.find('\n'));
+}
+
+#endif
 
 }
 
@@ -703,8 +933,13 @@ const std::string& missing() {
                     : "sandbox-exec: " + o.output.substr(0, o.output.find('\n'));
         }
         catch(std::exception& e) { why = e.what(); }
+#elif defined(__linux__)
+        try { why = why_not(); }
+        catch(std::exception& e) { why = e.what(); }
+
+        if(why.empty() && scratch().empty()) why = "no directory could be made in /tmp";
 #else
-        why = "there is one only on macOS so far";
+        why = "there is one only on macOS and Linux";
 #endif
     });
 
@@ -753,6 +988,10 @@ outcome run(const std::vector<std::string>& argv, const std::string& root, const
 
     if(!missing().empty()) throw std::runtime_error("no sandbox: " + missing());
 
+#if defined(__linux__)
+    return run_on_linux(argv, root, how, confined);
+#endif
+
     const profile p = confined ? profile_for(real(root), how, how.reads_only ? scratch() : "") : profile_closing(how);
 
     std::vector<std::string> words{ CONFINER, "-p", p.text };
@@ -765,6 +1004,10 @@ outcome run(const std::vector<std::string>& argv, const std::string& root, const
 }
 
 void find_compiler(const std::string& root, const manner& how) {
+#if !defined(__APPLE__)
+    return;
+#endif
+
     if(!(how.box.on || how.reads_only) || !missing().empty()) return;
 
     static std::mutex one;
@@ -793,30 +1036,45 @@ void find_compiler(const std::string& root, const manner& how) {
     catch(std::exception&) {}
 }
 
+namespace {
+
+/** What it looks like when something is refused. */
+#if defined(__APPLE__)
+const std::string REFUSED = "was \"not permitted\"";
+const std::string ITS_TMP = "in /tmp", ITS_LOOPBACK = "can connect only to this machine",
+                  REACHES = "connects to this machine only";
+#else
+const std::string REFUSED = "was denied, is \"read-only\", or is not there though the user has it";
+const std::string ITS_TMP = "in a /tmp of its own", ITS_LOOPBACK = "can connect only to this machine, and there only to servers that it started itself",
+                  REACHES = "connects only to servers that it started itself";
+#endif
+
+}
+
 std::string explain(const manner& how) {
     const settings& s = how.box;
 
     if(!s.on && !how.reads_only)
-        return only_closes(how) ? "[The user's rules close some files of the project to this. If something was \"not "
-                                  "permitted\", that is why, and it is not to be gone round. For that it runs where "
+        return only_closes(how) ? "[The user's rules close some files of the project to this. If something " + REFUSED +
+                                  ", that is why, and it is not to be gone round. For that it runs where "
                                   "sudo and ps cannot, nor a program that makes a sandbox of its own.]"
                                 : "";
 
     if(how.reads_only)
         return "[This ran in a sandbox in which it can only read the project and the system's programs, and "
-               "write in $TMPDIR. It has no network, and files that may hold secrets are closed. If something "
-               "was \"not permitted\", that is why. What has to write in the project is to be asked for with "
+               "write in $TMPDIR. It has no network, and files that may hold secrets are closed. If something " + REFUSED +
+               ", that is why. What has to write in the project is to be asked for with "
                "\"writes\": true, and a path outside of it is to be named in \"also_reads\". What cannot work in "
                "a sandbox at all is to be asked for with \"outside\".]";
 
     return std::string("[This ran in a sandbox: it can write only in the project, in $TMPDIR "
-                       "and in /tmp, but not in .git (a git command that the user agrees to can, but for hooks, "
+                       "and " + ITS_TMP + ", but not in .git (a git command that the user agrees to can, but for hooks, "
                        "config and rebases), cannot read the user's home directory or files that may "
                        "hold secrets, and ") +
            (s.reach == network::none ? "has no network"
-            : s.reach == network::loopback ? "can connect only to this machine"
+            : s.reach == network::loopback ? ITS_LOOPBACK
                                            : "can use the network") +
-           ". If something was \"not permitted\" or a host was not found, that is why: no change to "
+           ". If something " + REFUSED + " or a host was not found, that is why: no change to "
            "the code will help, so " +
            (how.shares_scratch ? "name the paths that it needs in \"also_reads\" or \"also_writes\", or, if it cannot "
                                  "work in a sandbox at all, ask for it with \"outside\", or " : "") +
@@ -832,8 +1090,7 @@ std::vector<std::string> describe(const settings& s) {
     std::vector<std::string> all{
         "a build, or a command that writes, is confined: it writes in the project, but not in .git, and in /tmp",
         std::string("  and ") + (s.reach == network::none ? "has no network"
-                                 : s.reach == network::loopback ? "connects to this machine only"
-                                                                : "has the network") +
+                                 : s.reach == network::loopback ? REACHES: "has the network") +
             ", and does not read your home directory outside of the project" };
 
     for(const std::string& r : s.read) all.push_back("  it may read " + r);

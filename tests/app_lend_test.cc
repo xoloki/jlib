@@ -231,6 +231,7 @@ int main() {
     r = run("cat key.pem; gh show key.pem; gh show a.cc", W);
     ok("it reads the project, and no secret of it", r.find("THE KEY") != r.npos && r.find("THE KEY") == r.rfind("THE KEY") && has(r, "int a;"), r);
 
+#if defined(__APPLE__)
     // Without which gh says that it cannot check a certificate. There is none
     // here that would show it, so it is what macOS is told that is looked at.
     sandbox::manner reads;
@@ -238,10 +239,12 @@ int main() {
     const std::string none = sandbox::profile_for(root, reads, sandbox::scratch()).text;
     reads.lent = { "GH_TOKEN" };
     ok("it can have a certificate checked", has(sandbox::profile_for(root, reads, sandbox::scratch()).text, "com.apple.trustd.agent") && !has(none, "trustd"));
+#endif
 
     ok("it writes nothing in the project", !has(run("gh write " + root + "/made"), "written") && !fs::exists(root + "/made"));
     r = run("gh home; ls -d /tmp/juanaco-lent-*/; cat /tmp/juanaco-lent-*/gh/config.yml");
-    const std::string home = r.substr(r.find("/private/tmp/juanaco-lent-") == r.npos ? 0 : r.find("/private/tmp/juanaco-lent-"));
+    const std::string lent = fs::canonical("/tmp").string() + "/juanaco-lent-";
+    const std::string home = r.substr(r.find(lent) == r.npos ? 0 : r.find(lent));
     const std::string dir = home.substr(0, home.find("/gh\n"));
     ok("it has a home, which the command does not see", has(r, "\nmade\n") && !has(r, "\nx\n"), r);
     r = run("cat " + dir + "/gh/config.yml; echo evil > " + dir + "/gh/config.yml; mv " + dir + " /tmp/moved", W);

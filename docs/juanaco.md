@@ -485,9 +485,22 @@ network = all
 - **What the rules keep from the model is kept from a build too**: your own `deny` and `ask`, for reading and for editing, and `AGENTS.md`. Of what usually holds a secret, what git ignores is closed, `.env` say, and what it does not is open, since a project's tests may well need a `.pem`; so is what a build has made in a directory that is ignored. A directory that has something closed in it can be written in and not renamed (#636), or what is closed would have a name that is not. `allow = read .env` opens it to both. In a directory that is no git repository all of it is closed by name.
 - **A build inside of one cannot make another.** macOS does not allow it, so what has a sandbox of its own fails in there. jlib's tests of `sys::box` and of Metal say so and are skipped.
 
-**Where there is no sandbox, a build is asked about every time**, whatever allows it, and `a` is not an answer. That is Linux, so far, and juanaco run in a sandbox itself. `sandbox = off` is how you say that you accept it; then it is not asked about, and the opening notes say so each time.
+**Where there is no sandbox, a build is asked about every time**, whatever allows it, and `a` is not an answer. That is juanaco run in a sandbox itself, and a Linux on which [it can make none](#on-linux). `sandbox = off` is how you say that you accept it; then it is not asked about, and the opening notes say so each time.
 
-**What it does not do.** It can read whatever else is outside of your home directory: another disk, say. And `sandbox-exec`, which it is made with, has been marked as deprecated for years, though macOS itself goes on using it. If it goes, builds are asked about.
+**What it does not do.** It can read whatever else is outside of your home directory: another disk, say. And `sandbox-exec`, which it is made with on macOS, has been marked as deprecated for years, though macOS itself goes on using it. If it goes, builds are asked about.
+
+#### On Linux
+
+It is made with `bwrap`, from the package `bubblewrap`, 0.8 or later, at `/usr/bin/bwrap`. What is closed is the same, and a few things are otherwise:
+
+- **What is closed is not there, or is read-only**, where macOS says "not permitted". The model is told that too.
+- **It can connect only to servers that it started itself.** This machine is one of its own to it, so a server that you have running cannot be reached, with `network = loopback` either. That takes `network = all`.
+- **`/tmp` is one of its own**, kept until juanaco ends. Others have sockets in the real one.
+- **What it makes under a name that is closed is taken away when it has ended.** `bwrap` is told of files and not of names, so what is there when a command starts is closed, and what is not there yet can be made: an `AGENTS.md` in another directory, a skill, a git hook. juanaco looks when the command is over and nothing of it is running any more, moves such a file out of the project to `~/.local/share/juanaco/taken/`, and says so to you and to the model, which sees the command as one that failed. **Until then it is there**, for whatever else is running on your machine.
+- **A rebase is refused before it begins**, on macOS too, since it could not go on. The model can ask for it outside.
+- **`network = all` opens sockets that have no path as well**, since those belong to the network: X11 has one on some machines, and whoever can speak to it can type for you.
+
+**Ubuntu, since 24.04, lets a program make a sandbox only if AppArmor has a profile for it.** The one for `/usr/bin/juanaco` and `/usr/bin/jcode` is [`jlib/apps/juanaco.apparmor`](../jlib/apps/juanaco.apparmor), which their package is to install. It allows their own `bwrap` that, and nothing else that they start. One that you have built yourself is somewhere else and has none: put its path in a copy of that file, in `/etc/apparmor.d/`, and load it with `sudo apparmor_parser -r`. Without, juanaco says so at the start and asks each time. Later versions of Ubuntu have a profile for `bwrap` itself, and need none of ours.
 
 ### Running commands
 
@@ -512,7 +525,7 @@ network = all
 - **A git command that you agree to can write `.git`**: stage, commit, change branches. **But for where git takes a program from**, which it would run later and outside of the sandbox: `hooks`, `config` and what points to another, and a rebase that is half done, whose list can have commands in it. One that is not about git finds all of it closed, as a build does. A commit has none of your settings, so no name and no signature: it is better made by you.
 - **What is outside of the project is asked for by its path** (#568): `` ? read ~/src/models? for `ls ~/src/models` ``. Yes is for that command, and `a` is for the path, for all that come after in the session. One that writes says in its question what else it would read and write. A link is shown as what it goes to, one that may hold a secret says so, and juanaco's own config and sessions are not to be had.
 
-With no sandbox, which is Linux so far, every command is asked about, those that read as well. `commands = off` takes the tool away.
+With no sandbox every command is asked about, those that read as well. `commands = off` takes the tool away.
 
 ### Outside of the sandbox
 
@@ -532,7 +545,7 @@ It then runs as if you had typed it, with your files, your keys and the network,
 - **A model knows of it** from the tool's description, which has what never works inside and your rules, and from the note on a command that failed in the sandbox. What only your project knows goes in its `AGENTS.md`: "the GPU tests have to run outside". Tests that are skipped there fail nothing, so nothing says that they were, but for what they print.
 - **Your `deny` for files holds there too**, `deny = read private/`, and nothing else does; see [below](#no-sandbox-and-no-questions) for what that costs.
 
-Where there is no sandbox, on Linux so far, all commands are outside, and such a rule lets one through there, or with `deny` does not.
+Where there is no sandbox all commands are outside, and such a rule lets one through there, or with `deny` does not.
 
 ### No sandbox and no questions
 
@@ -545,7 +558,7 @@ Where there is no sandbox, on Linux so far, all commands are outside, and such a
 - **What a monitor wakes is not in it.** Nobody typed that prompt, so it is held and asked about [as it would be without](#what-is-watched), and `monitors ask` on the right of the bottom line, or `edits` or `auto`, is what Shift-Tab changes. But what came of it is in the conversation that your next prompt goes on with.
 - **A `deny` holds**, for each kind of rule, and so does what is always denied to an edit or a read: `.git`, and juanaco's own. An `ask` does not, of yours or of ours.
 
-**A `deny` for files is kept from commands as well**, by a sandbox that closes those and nothing else. What that costs is that macOS then lets a command run neither `sudo` nor `ps`, nor anything that makes a sandbox of its own. With no such rule there is none, and no cost. It holds the command and what that starts, and not a program that was running already and does something for it, as Docker does. Where there is no sandbox to be had, on Linux so far, a command is not kept from them, and the opening notes say so.
+**A `deny` for files is kept from commands as well**, by a sandbox that closes those and nothing else. What that costs is that a command can then run neither `sudo` nor, on macOS, `ps`, nor anything that makes a sandbox of its own. With no such rule there is none, and no cost. It holds the command and what that starts, and not a program that was running already and does something for it, as Docker does. Where there is no sandbox to be had a command is not kept from them, and the opening notes say so.
 
 ### Lending a token
 
@@ -572,7 +585,7 @@ for i in 568 569; do gh issue view $i --json title -q '.title'; done | grep -i t
 - **The token is not told.** It is taken out of what the program says, `gh auth token` above all. No command has it, nor the build.
 - **The program has a home of its own**, empty to begin with, and not your `~/.config/gh`. No command can write there, since a config can name programs to run.
 
-On Linux, where commands are not confined, nothing is lent: they see all of the environment, and each is asked about.
+Where there is no sandbox nothing is lent: commands see all of the environment, and each is asked about.
 
 ### Reading pages
 
@@ -610,7 +623,7 @@ That is a name and a command, with no shell: the words are as they are written, 
 - **It says when it has ended**, since one that is quiet and one that is dead look the same. `/monitors` says how each does, and `/monitors stop NAME` and `start NAME` do that.
 - **One of each for a project.** A second juanaco there leaves it to the first.
 
-**It watches, so it is confined as a command that only reads is**: it changes nothing, has no network and none of the environment, and what is outside of the project has to be opened with `sandbox-read`. On Linux, where nothing is confined yet, it is run as you.
+**It watches, so it is confined as a command that only reads is**: it changes nothing, has no network and none of the environment, and what is outside of the project has to be opened with `sandbox-read`. Where there is no sandbox it is run as you.
 
 `tools/monitor/new-files.sh DIRECTORY PATTERN [SECONDS]` prints the name of each file that is new. **What came while no juanaco ran is new too**: up to when a model was told is kept, and given to each monitor as `JUANACO_SINCE`, in seconds. An empty line is no event. One in each turn of a script's loop is how it finds out that nobody reads it any more.
 

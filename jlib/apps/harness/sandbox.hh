@@ -56,6 +56,12 @@
  * programs and libraries, but not all else that is outside of the home
  * directory, since what it reads is sent to a model.
  *
+ * ## How
+ *
+ * With `sandbox-exec` on macOS, which is told what is closed by name, and with
+ * `bwrap` on Linux, which is told by what is there; see bwrap.hh for what that
+ * makes of a file that is not there yet.
+ *
  * ## What it is not
  *
  * It is not `sys::box`, which does one computation and has no files at all. And

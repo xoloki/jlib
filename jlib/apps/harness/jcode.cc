@@ -1535,6 +1535,32 @@ bool changes_git(const std::string& command) {
 }
 
 /**
+ * Whether a command starts a rebase, or goes on with one. What is left to do is
+ * a list in `.git` that can have commands in it, so it is closed in the sandbox:
+ * better not begun than left in the middle.
+ */
+bool rebases(const std::string& command) {
+    const std::vector<std::string> parts = rules::parts_of(command);
+
+    for(std::size_t i = 1; i < parts.size(); i++) {
+        std::istringstream in(parts[i]);
+        std::vector<std::string> words;
+
+        for(std::string w; in >> w; ) words.push_back(w);
+
+        if(words.empty() || words[0] != "git") continue;
+
+        std::size_t k = 1;
+
+        while(k < words.size() && words[k][0] == '-') k += words[k] == "-C" || words[k] == "-c" ? 2 : 1;
+
+        if(k < words.size() && (words[k] == "rebase" || words[k] == "am")) return true;
+    }
+
+    return false;
+}
+
+/**
  * Whether all that a command does is what git loses nothing by: to stage, to
  * make a branch and to go to one, which git does not do over changes that are
  * not in it. So that `leave::automatic` can have `.git` open for it.
@@ -1622,7 +1648,8 @@ std::string how_it_went(const sandbox::outcome& o) {
 
         for(char& c : low) if(c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
 
-        for(const char* const sign : { "not permitted", "permission denied", "sandbox", "could not resolve" })
+        for(const char* const sign : { "not permitted", "permission denied", "read-only file system", "network is unreachable", "sandbox",
+                                       "could not resolve", "name resolution" })
             if(told.empty() && low.find(sign) != std::string::npos) told = l;
 
         last = l;
@@ -1812,6 +1839,10 @@ tool command_tool(const std::string& root, const guard& may, const std::string& 
         }
 
         const bool writes = !held || flag_asked(args, "writes") || !makes.empty();
+
+        if(held && writes && rebases(command))
+            return "error: nothing of it was run: a rebase cannot be done in the sandbox, since what is left of it to do is a list "
+                   "in .git that git would run outside. If it has to be done, ask for it with \"outside\"";
 
         const auto secret = [&](const std::string& path) { return may.gate.secret(path.substr(1), path); };
 
