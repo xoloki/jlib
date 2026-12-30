@@ -78,7 +78,7 @@ Dependency direction: `sys` ← `util` ← `crypt` ← `net`; `gl` ← `glu` ←
   normals, and a stereographic mode that shows the Hopf foliation as nested
   tori. It still carries a forked copy of `HyperPlot` for that reason (#28).
   `jgltorus`, `jglxbox` are simpler GL demos.
-- `jneural` — trains `ai::NeuralNetwork` on images, through ImageMagick++, or on
+- `jneural` — trains `ai::NeuralNetwork` on images, through `util::image`, or on
   MNIST. Its error rule is on purpose not backpropagation (#141).
 - `jjoystick`, `jjoy2xev` — Linux joystick → X events, with `*-{axes,buttons}-*.map`
   data files for WoW / KSP / SW:TOR on PS3 and X360 pads.
@@ -109,7 +109,7 @@ required and selected by an explicit probe in `configure.ac`, which also sets
 into a crash at -O2, and it is never intentional.
 
 `configure` requires json-c and openssl. libsodium+ristretto, gpgme,
-PortAudio, GLFW, ImageMagick++, X11 and GL/GLU are optional and gate their
+PortAudio, GLFW, X11 and GL/GLU are optional and gate their
 modules via `AM_CONDITIONAL`; configure prints a summary of what it found.
 libsigc++ and glibmm are gone — `sys/signal.hh` and `std::` replaced them.
 

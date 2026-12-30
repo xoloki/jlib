@@ -96,7 +96,6 @@ Optional, each gating its own module:
 | portaudio | `media` |
 | glfw | the GLFW window and its 4-D apps |
 | ncurses | `jalpaca` |
-| ImageMagick++ | `jneural` |
 | X11, OpenGL, GLU, GLX | the X11 and GLX rendering |
 | Metal | the GPU compute backend, on macOS |
 

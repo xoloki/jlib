@@ -74,9 +74,8 @@ required="libjson-c-dev libssl-dev"
 #   libxext-dev        the X11 backend, which draws without OpenGL
 #   libgl-dev
 #   libglu1-mesa-dev   OpenGL for the glx and glfw plots
-#   libmagick++-dev    the jneural image classifiers
 optional="libgpgme-dev libsodium-dev libncurses-dev portaudio19-dev libglfw3-dev \
-libx11-dev libxext-dev libgl-dev libglu1-mesa-dev libmagick++-dev"
+libx11-dev libxext-dev libgl-dev libglu1-mesa-dev"
 
 case "$mode" in
     minimal) packages="$toolchain $required" ;;

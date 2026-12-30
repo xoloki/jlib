@@ -21,10 +21,6 @@ if HAVE_SODIUM
 curve_programs = jcurve
 endif
 
-if HAVE_MAGICK
-neural_programs = jneural
-endif
-
 if HAVE_PORTAUDIO
 media_programs = jnote jmelody
 # jhypermusic draws what it plays, so it wants a window as well as a device.
@@ -52,11 +48,10 @@ if HAVE_GLFW
 glfw_programs = jglfwhyper jgltorus jhardhyper
 endif
 
-bin_PROGRAMS = jmail jchat jserve jcode jhttpd jynx \
+bin_PROGRAMS = jmail jchat jserve jcode jhttpd jynx jneural \
 	$(alpaca_programs) \
 	$(curve_programs) \
 	$(gpg_programs) \
-	$(neural_programs) \
 	$(media_programs) \
 	$(x_programs) \
 	$(xjoy_programs) \
@@ -70,7 +65,7 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
                     tor-axes-ps3.map tor-buttons-ps3.map
 
 EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/pictures.hh browser/reader.hh \
-             browser/screen.hh browser/typing.hh Hyper.hh color.hh magick.hh jserve.hh jhttpd.hh \
+             browser/screen.hh browser/typing.hh Hyper.hh color.hh neural_input.hh jserve.hh jhttpd.hh \
              harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh harness/lend.hh harness/monitor.hh \
              harness/listing.hh \
              harness/markup.hh harness/model.hh harness/rules.hh harness/sandbox.hh harness/screen.hh \
@@ -185,8 +180,8 @@ METAL_LA       =
 endif
 
 jneural_SOURCES  = jneural.cc
-jneural_CPPFLAGS = $(AM_CPPFLAGS) $(MAGICK_CFLAGS) $(METAL_CPPFLAGS)
-jneural_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(MAGICK_LIBS) $(METAL_LA)
+jneural_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
+jneural_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA) $(METAL_LA)
 
 jnote_SOURCES = jnote.cc
 jnote_LDADD   = $(JMEDIA_LA) $(JSYS_LA)

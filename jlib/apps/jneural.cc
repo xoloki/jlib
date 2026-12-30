@@ -28,7 +28,7 @@
 #ifdef HAVE_METAL
 #include <jlib/metal/backend.hh>
 #endif
-#include <jlib/apps/magick.hh>
+#include <jlib/apps/neural_input.hh>
 
 #include <algorithm>
 
@@ -38,9 +38,11 @@
 #include <fstream>
 #include <tuple>
 
+#include <cctype>
 #include <cmath>
-
-#include <Magick++.h>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
 
 std::default_random_engine generator;
 
@@ -92,7 +94,7 @@ std::tuple<uint,double> getmax(math::matrix<T> m);
  */
 bool wide_enough(const std::string& path, int size, int inodes, uint r, uint c);
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     uint R = 90;
     uint C = 120;
     std::vector<uint> HNODES;
@@ -482,61 +484,27 @@ int main(int argc, char** argv) {
 	
     return 0;
 }
+catch(std::exception& e) {
+    std::cerr << "jneural: " << e.what() << std::endl;
+
+    return 1;
+}
 
 math::matrix<T> load(const std::string& path, uint r, uint c, bool greyscale) {
-    using MagickCore::Quantum;
-    const uint QMAX = QuantumRange;
-    Magick::Image image(path);
-    
-    uint rrem = image.rows() % r;
-    uint crem = image.columns() % c;
-    
-    uint radd = (rrem == 0 ? 0 : r - rrem);
-    uint cadd = (crem == 0 ? 0 : c - crem);
-    
-    uint nrow = image.rows() + radd;
-    uint ncol = image.columns() + cadd;
+    std::ifstream ifs(path, std::ios::binary);
 
-    uint rdiv = nrow / r;
-    uint cdiv = ncol / c;
-    
-    if(rdiv != cdiv) {
-        int diff = rdiv - cdiv;
-        if(diff > 0) {
-            cadd += (diff * c);
-        } else {
-            radd -= (diff * r);
-        }
-    }
-    
-    if(radd != 0 || cadd != 0) {
-        Magick::Image icopy(image);
-        Magick::Image base(Magick::Geometry(image.columns() + cadd, image.rows() + radd), Magick::Color("white"));
-        base.composite(icopy, cadd/2, radd/2, Magick::OverCompositeOp);
+    if(!ifs)
+        throw std::runtime_error("cannot open " + path);
 
-        image = base;
-    }
+    std::string bytes;
+    sys::read(ifs, bytes);
 
-    if(image.rows() != r || image.columns() != c) {
-        //std::cout << "Scaling image from " << image.rows() << "x" << image.columns() << " to " << r << "x" <<  c << std::endl;
-	
-        uint rscale = image.rows() / r;
-        uint cscale = image.columns() / c;
-        //std::cout << "Scale down 1/" << rscale << ", 1/" << cscale << std::endl;
-	
-        image.zoom(Magick::Geometry(r, c));
+    try {
+        return apps::neural_input(image::decode(bytes), r, c);
     }
-    
-    math::matrix<T> input(r*c, 1);
-    for(uint y = 0; y < image.rows(); y++) {
-        for(uint x = 0; x < image.columns(); x++) {
-            Magick::Color color = image.pixelColor(x, y);
-            input(y*image.columns() + x, 0) = ((QMAX - jlib::apps::luma(color)) / double(QMAX)) * 0.99 + 0.01;
-            //std::cout << "Setting color intensity to " << input(y*image.columns() + x, 0) << std::endl;
-        }
+    catch(image::error& e) {
+        throw std::runtime_error(path + ": " + e.what() + " (PNG, JPEG and WebP can be read)");
     }
-
-    return input;
 }
 
 char convert(int n) {
