@@ -12,6 +12,7 @@ Build-Depends: debhelper-compat (= 13),
                libgpgme-dev,
                libssl-dev,
                libsodium-dev,
+               libncurses-dev,
                portaudio19-dev,
                libglfw3-dev,
                libx11-dev,
@@ -26,10 +27,13 @@ Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
 Description: C++ cornucopia
  C++ libraries for crypto, net, media, gl, sys
+ .
+ Libraries and headers only. The programs made with them have packages of
+ their own, and jlib-demos has the ones that are there to show something.
 
 Package: jhttpd
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}
+Depends: jlib (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
 Description: static web server built on jlib
  An HTTP/1.1 server for static files: virtual hosts by name, TLS with SNI,
  basic authentication, rate limiting and a per-address connection cap, all
@@ -43,8 +47,8 @@ Package: jlib-gl
 Architecture: any
 Depends: jlib (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
 Description: the graphical and audio half of jlib
- The jlib libraries and programs that link OpenGL, GLFW, X11 or portaudio,
- and the runtime dependencies that come with them.
+ The jlib libraries that link OpenGL, GLFW, X11 or portaudio, and the runtime
+ dependencies that come with them.
  .
  Separate from jlib so that a headless machine -- a web server running
  jhttpd, say -- does not acquire an X11 stack in order to install a
@@ -59,6 +63,61 @@ Description: OpenPGP, with the gpg that is installed
  .
  Separate from jlib so that a web server does not acquire GnuPG in order to
  run jhttpd.
+
+Package: jynx
+Section: web
+Architecture: any
+Depends: jlib (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Recommends: ca-certificates
+Suggests: xdg-utils
+Description: text web browser built on jlib
+ Shows web pages in a terminal, or writes one out as text.
+
+Package: jicama
+Section: mail
+Architecture: any
+Depends: jlib (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Recommends: ca-certificates, jynx
+Description: mail reader for a terminal, built on jlib
+ jicama, which reads and sends mail in a terminal, and jmail, which does it
+ for scripts.
+ .
+ Links in a mail are opened with jynx.
+
+Package: juanaco
+Section: devel
+Architecture: any
+Depends: jlib (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Recommends: ca-certificates, git
+Suggests: jicuna
+Description: coding agent for a terminal, built on jlib
+ juanaco, which works on the code in a directory together with a language
+ model, and jcode, which makes a single request of one and is for scripts.
+ .
+ The model is a hosted one, or one on this machine that jicuna serves.
+
+Package: jicuna
+Section: net
+Architecture: any
+Depends: jlib (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Description: serves a language model on this machine, over the API of OpenAI
+ Loads models from GGUF files and answers the programs that speak that API.
+ .
+ It runs on the CPU here, which is very slow: the only GPU it can use is that
+ of a Mac.
+ .
+ It has no authentication, and listens on 127.0.0.1 unless told otherwise.
+
+Package: jlib-demos
+Section: misc
+Architecture: any
+Depends: jlib (= ${binary:Version}), jlib-gl (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Description: small programs that show what jlib does
+ Hypercubes, joysticks, sound, neural networks, and language models without a
+ server. Some of them need a display.
+ .
+ jcurve is one of them, and its proofs are not to be relied on yet: nobody
+ from outside has looked at them.
 
 Package: jlib-doc
 Architecture: all

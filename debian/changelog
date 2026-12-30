@@ -6,6 +6,10 @@ jlib (2.0.0) unstable; urgency=low
   * Source format is declared: 3.0 (native).
   * The dh-make .ex templates are removed; none was ever filled in.
   * New jhttpd package, with a systemd unit and a logrotate snippet.
+  * jlib has no programs any more. jynx, jicama, juanaco and jicuna have
+    packages of their own, and the rest are in jlib-demos.
+  * The documents are in jlib-doc and not in jlib too, so that both can be
+    installed.
 
  -- Joey Yandle <xoloki@gmail.com>  Sat, 20 Sep 2026 12:00:00 +0000
 

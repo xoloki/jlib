@@ -19,33 +19,33 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -qq > /dev/null
 apt-get install -y -qq curl openssl procps > /tmp/apt 2>&1 || { tail -20 /tmp/apt; fail "curl and openssl"; }
-apt-get install -y --no-install-recommends /debs/jlib_*.deb /debs/jhttpd_*.deb > /tmp/apt 2>&1 || { tail -20 /tmp/apt; fail "the packages do not install"; }
-ok "jlib and jhttpd install"
 
-# A server has no use for them, and once it could not be installed without.
-for p in libgl1 libx11-6 libglfw3 libportaudio2; do
-    if dpkg -s "$p" > /dev/null 2>&1; then fail "jlib brought $p with it"; fi
-done
-ok "and bring nothing graphical"
+# Each one alone with jlib, so that none leans on what another brought. jhttpd
+# is the last, and stays for what comes after.
+for p in jynx jicama juanaco jicuna jhttpd; do
+    apt-get install -y --no-install-recommends /debs/jlib_*.deb /debs/"$p"_*.deb > /tmp/apt 2>&1 || { tail -20 /tmp/apt; fail "$p does not install"; }
 
-for p in gpg libgpgme11t64 libgpgme11; do
-    if dpkg -s "$p" > /dev/null 2>&1; then fail "jlib brought $p with it"; fi
-done
-[ ! -e /usr/bin/jgpg ] || fail "jgpg is in jlib"
-ok "nor GnuPG"
+    if dpkg -L jlib | grep -E '^/usr/s?bin/.'; then fail "there is a program in jlib"; fi
 
-n=0
-for f in $(dpkg -L jlib jhttpd | grep '^/usr/bin/.'); do
-    if ldd "$f" | grep 'not found'; then fail "$f wants a library that is not installed"; fi
-    n=$((n + 1))
-done
-[ "$n" -gt 5 ] || fail "there are $n programs in the packages"
-ok "$n programs have all of their libraries"
+    # A server has no use for them, and once it could not be installed without.
+    for q in libgl1 libx11-6 libglfw3 libportaudio2 gpg libgpgme11t64 libgpgme11; do
+        if dpkg -s "$q" > /dev/null 2>&1; then fail "$p brought $q with it"; fi
+    done
 
-for p in jhttpd jynx jicama jmail jicuna; do
-    "$p" --help > /tmp/help 2>&1 || { cat /tmp/help; fail "$p --help"; }
+    n=0
+    for f in $(dpkg -L "$p" | grep '^/usr/bin/.'); do
+        if ldd "$f" | grep 'not found'; then fail "$f wants a library that is not installed"; fi
+        # jcode has no --help, and says how it is used while it fails.
+        "$f" --help > /tmp/help 2>&1 || [ "$f" = /usr/bin/jcode ] || { cat /tmp/help; fail "$f --help"; }
+        grep -q '^usage:' /tmp/help || { cat /tmp/help; fail "$f does not say how it is used"; }
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || fail "there is no program in $p"
+    ok "$p installs with jlib alone, brings nothing graphical and no GnuPG, and starts"
+
+    # With what came with it, or the next one might lean on that.
+    [ "$p" = jhttpd ] || apt-get purge -y --autoremove jlib "$p" > /tmp/apt 2>&1 || { tail -20 /tmp/apt; fail "$p does not go away"; }
 done
-ok "and start"
 
 # -- A server as one is really set up, by names that are nobody's
 
@@ -171,3 +171,23 @@ echo "a secret" | jgpg encrypt -r one@example.test -u one@example.test > /tmp/ci
 if grep -q secret /tmp/cipher; then fail "jgpg does not hide it"; fi
 [ "$(jgpg decrypt /tmp/cipher)" = "a secret" ] || fail "jgpg does not decrypt"
 ok "jlib-gpg installs, and jgpg encrypts and decrypts"
+
+# -- All of them at once
+
+# Asked of the packages, since the image leaves out /usr/share/doc when it
+# installs, and dpkg might not see that two of them have the same file there.
+for d in /debs/*.deb; do dpkg-deb -c "$d" | grep -v '^d' | awk '{ print $6 }'; done | sort | uniq -d > /tmp/twice
+[ ! -s /tmp/twice ] || { cat /tmp/twice; fail "these are in two packages"; }
+ok "no file is in two packages"
+
+apt-get install -y --no-install-recommends /debs/*.deb > /tmp/apt 2>&1 || { tail -20 /tmp/apt; fail "they do not install together"; }
+dpkg -L jlib-doc | grep -q '^/usr/share/doc/jlib/net\.md' || fail "the documents are not in jlib-doc"
+ok "all of them install together"
+
+n=0
+for f in $(dpkg -L jlib-demos | grep '^/usr/bin/.'); do
+    if ldd "$f" | grep 'not found'; then fail "$f wants a library that is not installed"; fi
+    n=$((n + 1))
+done
+[ "$n" -gt 5 ] || fail "there are $n programs in jlib-demos"
+ok "$n demos have all of their libraries"
