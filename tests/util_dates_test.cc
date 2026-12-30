@@ -89,9 +89,9 @@ static void here() {
     // Without the names of places, which a machine may have no file for.
     zone("NST3:30");
     is("half an hour to the west", dates::mail(dates::at(SUNDAY)), "Sun, 6 Nov 1994 05:19:37 -0330");
-    zone("X-5:45");
+    zone("XXX-5:45");           // a name of less than three letters is none, in Linux
     is("a quarter of one to the east", dates::mail(dates::at(SUNDAY)), "Sun, 6 Nov 1994 14:34:37 +0545");
-    zone("X12");
+    zone("XXX12");
     is("where it is another day", dates::mail(dates::at(SUNDAY)), "Sat, 5 Nov 1994 20:49:37 -1200");
 
     zone("CET-1CEST,M3.5.0,M10.5.0/3");
