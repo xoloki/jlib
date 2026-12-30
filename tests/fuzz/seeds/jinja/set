@@ -1,0 +1,1 @@
+{%- set loop_messages = messages -%}{%- for m in loop_messages -%}{%- if loop.index0 == 0 and m.role != 'user' -%}{{ bos_token }}{%- elif loop.last -%}{{ m['content'] }}{%- else -%}x{%- endif -%}{%- endfor -%}

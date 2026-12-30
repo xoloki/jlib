@@ -215,7 +215,9 @@ std::string read(std::istream& is)
     for(;;) {
         std::string line;
 
-        if(!std::getline(is, line)) {
+        // And not only if there is nothing: a line without its end is the
+        // beginning of one, "* SEARCH 2 84 8" of 88 say.
+        if(!std::getline(is, line) || is.eof()) {
             throw error("connection ended in the middle of a response");
         }
 
@@ -249,18 +251,7 @@ std::string read(std::istream& is)
 namespace {
 
 /**
- * One line, or false if nothing at all was there.
- *
- * **Matching std::getline exactly, including where it is surprising.**
- * getline fails only when it extracts *no* characters: a partial line at end
- * of stream succeeds, hands back what there was, and fails on the *next* call.
- * So a response truncated mid-line is returned as though it were a whole line,
- * and the caller's literal_size() decides what to make of it.
- *
- * That is odd, and it is the behaviour the blocking read() has always had, so
- * it is the behaviour this has to have -- a suspending version that threw
- * where the blocking one returned would diverge on exactly the input a broken
- * server sends.
+ * One line, or false if the stream ended before its end did.
  *
  * The newline is consumed and not stored, as getline does.  Any CR before it
  * is kept, because the caller takes off exactly one and puts it back.
@@ -268,20 +259,14 @@ namespace {
 sys::task<bool> read_line(sys::async_reader& in, std::string& line) {
     line.clear();
 
-    bool any = false;
-
     for(;;) {
         const int c = in.get();
 
         if(c == sys::async_reader::empty) {
-            // End of stream.  True if anything was extracted first, which is
-            // getline's rule and not the obvious one.
-            if(!co_await in.fill()) co_return any;
+            if(!co_await in.fill()) co_return false;
 
             continue;
         }
-
-        any = true;
 
         if(c == '\n') co_return true;
 
@@ -375,7 +360,7 @@ struct reader {
         r.m_code_name = util::upper(r.m_code.substr(0, r.m_code.find(' ')));
 
         if(const match n = code["code-number"])
-            r.m_code_number = std::strtoul(n.str().c_str(), 0, 10);
+            r.m_code_number = digits(n.str());
 
         if(const match c = code["capability-data"]) {
             r.m_capabilities.clear();
@@ -402,6 +387,13 @@ struct reader {
         code_of(r, m["resp-text-code"]);
 
         if(const match text = m["text"]) r.m_text = text.str();
+    }
+
+    /** Digits that the grammar has seen, of which a server may have sent more than any number has. */
+    static unsigned long digits(const std::string& s)
+    {
+        try { return std::stoul(s); }
+        catch(const std::out_of_range&) { throw error("a number that is too large: " + s.substr(0, 40)); }
     }
 
     static void flags_of(response& r, const match& m)
@@ -456,8 +448,8 @@ struct reader {
             }
 
             for(const match& n : d.all("number")) {
-                if(r.m_name == "SEARCH") r.m_numbers.push_back(std::stoul(n.str()));
-                else                     r.m_number = std::stoul(n.str());
+                if(r.m_name == "SEARCH") r.m_numbers.push_back(digits(n.str()));
+                else                     r.m_number = digits(n.str());
             }
 
             return;
@@ -467,7 +459,7 @@ struct reader {
 
         if(!msg) return;
 
-        if(const match n = msg["number"]) r.m_number = std::stoul(n.str());
+        if(const match n = msg["number"]) r.m_number = digits(n.str());
 
         r.m_name = msg["msg-att"] ? "FETCH" : "EXPUNGE";
 
@@ -557,11 +549,11 @@ response response::read(std::istream& is)
 
 bool response::valid(std::string_view s)
 {
-    options o;
+    // Not by the grammar alone, which has no end to a number.
+    try { parse(s); }
+    catch(const error&) { return false; }
 
-    o.captures = options::capture_policy::none;
-
-    return static_cast<bool>(responses().at("response").try_parse(s, o));
+    return true;
 }
 
 bool response::ok() const

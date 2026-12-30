@@ -112,6 +112,8 @@ namespace {
 
             // 3599.0 is the same number as 3599 and 3599.5 is not.  Truncating
             // silently is how a count of things becomes the wrong count.
+            // Nor is one that no int64_t holds, which to convert is undefined.
+            if(!(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) return false;
             if(d != static_cast<double>(static_cast<int64_t>(d))) return false;
 
             out = static_cast<int64_t>(d);
@@ -222,6 +224,14 @@ namespace {
         return o;
     }
 
+}
+
+/**
+ * One of an array, or null. json-c wants to be asked only of an array: of
+ * anything else it reads whatever is there, or ends the program.
+ */
+static json_object* at(json_object* o, std::size_t i) {
+    return json_object_is_type(o, json_type_array) ? json_object_array_get_idx(o, i) : nullptr;
 }
 
 /**
@@ -417,7 +427,7 @@ bool object::has(const std::string& key) const {
 proxy object::get(std::size_t idx) const {
     std::ostringstream o; o << "index " << idx;
 
-    return proxy(json_object_array_get_idx(m_obj, idx), o.str());
+    return proxy(at(m_obj, idx), o.str());
 }
     
 void object::add(const std::string& key, const std::string& val) {
@@ -470,6 +480,9 @@ std::string object::str(bool pretty) const {
 std::vector<std::string> object::keys() const {
     std::vector<std::string> out;
 
+    // Not empty: whoever asks takes it for an object, and it is not one.
+    if(!json_object_is_type(m_obj, json_type_object)) throw type_mismatch("this is not an object, and has no keys");
+
     json_object_object_foreach(m_obj, k, v) {
         (void)v;
 
@@ -508,7 +521,7 @@ array::ptr object::arr(const std::string& key) {
 }
     
 object::ptr object::obj(unsigned int x) {
-    json_object* o = json_object_array_get_idx(m_obj, x);
+    json_object* o = at(m_obj, x);
     return ptr(new object(o, false));
 }
     
@@ -552,7 +565,12 @@ array::array()
 array::array(const std::string& data)
     : m_obj(parse_whole(data)),
       m_put(true)
-{}
+{
+    if(!json_object_is_type(m_obj, json_type_array)) {
+        json_object_put(m_obj);
+        throw type_mismatch("this is not an array");
+    }
+}
     
 array::array(json_object* obj) 
     : m_obj(obj),
@@ -606,19 +624,23 @@ void array::add(array::ptr val) {
 proxy array::get(unsigned int x) const {
     std::ostringstream o; o << "index " << x;
 
-    return proxy(json_object_array_get_idx(m_obj, x), o.str());
+    return proxy(at(m_obj, x), o.str());
 }
 
 object::ptr array::obj(unsigned int x) const {
-    return object::ptr(new object(json_object_array_get_idx(m_obj, x), false));
+    return object::ptr(new object(at(m_obj, x), false));
 }
     
 array::ptr array::arr(unsigned int x) const {
-    return ptr(new array(json_object_array_get_idx(m_obj, x)));
+    json_object* o = at(m_obj, x);
+
+    if(!json_object_is_type(o, json_type_array)) throw type_mismatch("index " + std::to_string(x) + " is not an array");
+
+    return ptr(new array(o));
 }
     
 object::type array::kind(unsigned int x) const {
-    json_object* o = json_object_array_get_idx(m_obj, x);
+    json_object* o = at(m_obj, x);
 
     if(o == 0) return object::type_null;
 

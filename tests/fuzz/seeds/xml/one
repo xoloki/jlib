@@ -1,0 +1,2 @@
+<?xml version="1.0"?>
+<a b="c &amp; d" e='"'><!-- x --><f/>text &lt; &#65;&#x42;<![CDATA[<raw>&]]></a>

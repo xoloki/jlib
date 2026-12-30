@@ -67,7 +67,7 @@ for source in tests/fuzz/*.cc; do
         -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
         -I. -Ibuild-fuzz \
         "$source" -o "/tmp/fuzz_$target" $archives \
-        -lssl -lcrypto -lpthread
+        -lssl -lcrypto -ljson-c -lpthread
     then
         echo "  $target: BUILD FAILED"
         status=1

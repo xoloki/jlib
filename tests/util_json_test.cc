@@ -327,6 +327,48 @@ static void a_string_with_a_nul_in_it() {
     ok("in an array too", list->str().find("a\\u0000b") != std::string::npos, list->str());
 }
 
+/** The name of what it throws, "" for nothing. A fault here ends the program, which is a failure as well. */
+template<typename F>
+static std::string thrown(F f) {
+    try { f(); }
+    catch(const json::type_mismatch&) { return "type_mismatch"; }
+    catch(const json::missing_key&) { return "missing_key"; }
+    catch(const std::exception& e) { return e.what(); }
+
+    return "";
+}
+
+static void what_it_is_not() {
+    std::cout << "\nasked for as what it is not:\n";
+
+    // object::create() takes any value, and a caller goes on as if it had an
+    // object. json-c looked for the keys of one where there was none.
+    // (With a space after some of them: json-c takes the end for more to come.)
+    for(const char* const s : { "[1]", "\"x\"", "1 ", "true " }) {
+        const json::object::ptr o = json::object::create(s);
+
+        ok(std::string("no keys in ") + s, thrown([&] { o->keys(); }) == "type_mismatch");
+        ok("  and nothing by a name", !o->has("a") && thrown([&] { std::string x = o->get("a"); }) == "missing_key");
+    }
+
+    const json::object::ptr o = json::object::create(R"({"a": 1})");
+
+    ok("nothing by a number in an object", thrown([&] { std::string x = o->get(0u); }) == "missing_key");
+    ok("an object is no array", thrown([] { json::array::create("{}"); }) == "type_mismatch");
+
+    const json::array::ptr a = json::array::create("[1, [2]]");
+
+    ok("nor is a number in one", thrown([&] { a->arr(0u); }) == "type_mismatch");
+    ok("nor what is not there", thrown([&] { a->arr(7u); }) == "type_mismatch");
+    ok("  but an array is", a->arr(1u)->size() == 1);
+
+    const json::object::ptr n = json::object::create(R"({"big": 1e300, "small": -1e300, "fits": 9007199254740992.0})");
+
+    ok("a number that no integer holds is none", thrown([&] { std::int64_t x = n->get("big"); (void)x; }) == "type_mismatch" &&
+       thrown([&] { std::int64_t x = n->get("small"); (void)x; }) == "type_mismatch");
+    ok("  and one that is held is one", std::int64_t(n->get("fits")) == 9007199254740992);
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -337,6 +379,7 @@ int main() {
     an_exception_does_not_carry_the_payload();
     what_it_could_already_do_it_still_does();
     a_string_with_a_nul_in_it();
+    what_it_is_not();
 
     // What a green run does not establish.
     //
