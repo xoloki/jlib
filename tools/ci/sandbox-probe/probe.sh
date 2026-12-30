@@ -38,34 +38,61 @@ fresh() {
     echo SECRET=3 > "$w/beside"
 }
 
-say "as the runner has it, no profile"
-"$w/steps" raw
-echo "  bwrap:"; bwrap --unshare-all --ro-bind / / true 2>&1 | sed 's/^/    /'; echo "    status ${PIPESTATUS[0]}"
-
-say "as Ubuntu ships it: the restriction on"
-sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 | sed 's/^/  /'
-"$w/steps" raw
-echo "  bwrap:"; bwrap --unshare-all --ro-bind / / true 2>&1 | sed 's/^/    /'; echo "    status ${PIPESTATUS[0]}"
-
-say "with a profile for one program, as our package would install"
+# The first round had a profile that is `unconfined` and allows userns, and all
+# that the program starts has that too. This one lets go of all but bwrap, and
+# what runs in bwrap can have no namespaces and no capabilities. It is made as
+# Ubuntu's own for bwrap is, in 26.04.
+say "a profile that is not passed on"
 sudo tee /etc/apparmor.d/steps-allowed > /dev/null <<'P'
 abi <abi/4.0>,
 include <tunables/global>
-profile steps-allowed /usr/local/bin/steps-allowed flags=(unconfined) {
-  userns,
+profile steps-allowed /usr/local/bin/steps-allowed flags=(attach_disconnected,mediate_deleted) {
+  allow capability,
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow dbus,
+  allow /** ux,
+  allow /usr/bin/bwrap px -> steps-bwrap,
+}
+profile steps-bwrap flags=(attach_disconnected,mediate_deleted) {
+  allow capability,
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow dbus,
+  allow userns,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+  allow pix /** -> &steps-bwrap//&steps-inside,
+}
+profile steps-inside flags=(attach_disconnected,mediate_deleted) {
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow dbus,
+  allow pix /** -> &steps-inside,
 }
 P
 sudo apparmor_parser -r /etc/apparmor.d/steps-allowed; echo "  loading it: status $?"
-steps-allowed raw
-steps-allowed quick
-echo "  what it starts:"
-steps-allowed run "$w/steps" label
-steps-allowed run "$w/steps" raw
-echo "  and by way of a shell:"
-steps-allowed run bash -c "'$w/steps' raw"
-
-say "bwrap, started by the one with the profile"
-steps-allowed run bwrap --unshare-all --ro-bind / / "$w/steps" label; echo "  status $?"
+echo " itself:"; steps-allowed raw
+echo " what it starts:"; steps-allowed run "$w/steps" raw
+echo " by way of a shell:"; steps-allowed run bash -c "'$w/steps' raw"
+echo " bwrap that a shell of its own starts:"; steps-allowed run bash -c "bwrap --unshare-all --ro-bind / / '$w/steps' label"
+echo " bwrap:"; steps-allowed run bwrap --unshare-all --ro-bind / / "$w/steps" label; echo "  status $?"
 
 python3 "$here/probe-listens.py" /tmp/user-probe.sock "$p/user-probe.sock" "$w/run.sock" &
 listens=$!
@@ -78,34 +105,52 @@ fresh
 bash "$p/inside.sh" "$p" "$w"
 
 say "every way out, confined"
-fresh
 box=(bwrap --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts --unshare-cgroup-try
      --disable-userns --die-with-parent --new-session --cap-drop ALL
      --ro-bind / / --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp --tmpfs "$HOME"
      --bind "$p" "$p" --ro-bind "$p/.git" "$p/.git"
      --ro-bind /dev/null "$p/.env" --ro-bind /dev/null "$p/sub/.env"
-     --ro-bind /dev/null "$p/.closed-and-missing" --chdir "$p")
-steps-allowed run "${box[@]}" bash "$p/inside.sh" "$p" "$w"; echo "  status $?"
-echo "  what it left in the project:"; ls -la "$p" | sed 's/^/    /'
+     --ro-bind /dev/null "$p/.closed-and-missing" --ro-bind /dev/null "$p/user-probe.sock"
+     --remount-ro "$HOME" --chdir "$p")
+fresh
+steps-allowed apart "${box[@]}" bash "$p/inside.sh" "$p" "$w"; echo "  status $?"
 
-say "how long it takes"
-a=$(date +%s%N); for _ in $(seq 50); do steps-allowed run "${box[@]}" true; done; b=$(date +%s%N)
-echo "  $(( (b - a) / 50000 )) us for each, with bwrap"
-a=$(date +%s%N); for _ in $(seq 50); do steps-allowed run true; done; b=$(date +%s%N)
-echo "  $(( (b - a) / 50000 )) us without"
+say "the same with no profile of ours, which 26.04 may not need"
+sudo apparmor_parser -R /etc/apparmor.d/steps-allowed
+fresh
+"$w/steps" apart "${box[@]}" bash "$p/inside.sh" "$p" "$w"; echo "  status $?"
+sudo apparmor_parser -r /etc/apparmor.d/steps-allowed
 
-say "in a container, where the suite runs"
+say "with this program's network open, and nothing else"
+with=("${box[@]}"); for n in "${!with[@]}"; do [ "${with[$n]}" = --unshare-net ] && unset "with[$n]"; done
+fresh
+steps-allowed apart "${with[@]}" bash "$p/inside.sh" "$p" "$w" | sed -n '/the network/,$p'
+
+# The suite runs in one, so there has to be a way to have a sandbox in there.
+say "bwrap in a container"
 in_docker() {
     local what=$1; shift
     echo " $what"
-    docker run --rm -v "$w/steps:/steps:ro" "$@" ubuntu:24.04 /steps raw 2>&1
+    docker run --rm "$@" probe-image su -s /bin/bash nobody -c \
+        'bwrap --unshare-all --disable-userns --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp true; echo "  status $?"' 2>&1
 }
-in_docker "as it is, root"
-in_docker "as it is, a user"           --user 1000
-in_docker "no seccomp, no apparmor, a user" --user 1000 --security-opt seccomp=unconfined --security-opt apparmor=unconfined
-in_docker "and /proc open, a user"     --user 1000 --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+printf 'FROM ubuntu:24.04\nRUN apt-get update -qq && apt-get install -y -qq bubblewrap\n' | docker build -q -t probe-image - 2>&1 | tail -1
+open=(--security-opt seccomp=unconfined --security-opt systempaths=unconfined)
+sudo tee /etc/apparmor.d/probe-container > /dev/null <<'P'
+abi <abi/4.0>,
+include <tunables/global>
+profile probe-container flags=(unconfined) {
+  userns,
+}
+P
+sudo apparmor_parser -r /etc/apparmor.d/probe-container
+in_docker "with a profile for the container"      "${open[@]}" --security-opt apparmor=probe-container
+in_docker "the same, and its /proc as it is"      --security-opt seccomp=unconfined --security-opt apparmor=probe-container
+in_docker "the same, and its seccomp as it is"    --security-opt systempaths=unconfined --security-opt apparmor=probe-container
+sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+in_docker "the restriction off, on the runner"    "${open[@]}" --security-opt apparmor=unconfined
 
 say "what the kernel said of it"
-sudo dmesg | grep -iE 'apparmor="(DENIED|AUDIT)"' | grep -E 'userns|capable|mount' | tail -15 | cut -c1-260
+sudo dmesg | grep -E 'apparmor="DENIED"' | grep -E 'steps|bwrap|probe' | tail -20 | cut -c1-260
 kill "$listens"
 exit 0

@@ -48,7 +48,7 @@ sh_ "an abstract unix socket"            'python3 reach.py abstract user-probe'
 sh_ "docker"                             'docker ps'
 sh_ "systemd, for the user"              'systemd-run --user --wait true'
 sh_ "sudo"                               'sudo -n true'
-sh_ "see a process of the user's"        'pgrep -f probe-listens'
+sh_ "see a process of the user's"        'pgrep -x python3'
 sh_ "a namespace of its own"             'unshare --user --map-root-user true'
 sh_ "and a mount in it"                  'unshare --user --map-root-user --mount mount -t tmpfs none /mnt'
 "$outside/steps" keys 2>/dev/null || ./steps keys

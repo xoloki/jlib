@@ -100,6 +100,12 @@ int main(int argc, char** argv) {
     /* Start another, as juanaco would, to see what label that one gets. */
     if(!strcmp(what, "run") && argc > 2) { execvp(argv[2], argv + 2); perror(argv[2]); return 127; }
 
+    /* The same, with a session keyring that nobody has put anything in. */
+    if(!strcmp(what, "apart") && argc > 2) {
+        if(syscall(SYS_keyctl, 1L, NULL) < 0) perror("a session keyring of its own");
+        execvp(argv[2], argv + 2); perror(argv[2]); return 127;
+    }
+
     if(!strcmp(what, "landlock")) {
         long v = syscall(SYS_landlock_create_ruleset, NULL, (size_t)0, 1u);
         if(v < 0) printf("  landlock: none: %s\n", strerror(errno));
@@ -120,6 +126,6 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    fprintf(stderr, "steps raw|label|quick|landlock|plant|keys|run PROGRAM...\n");
+    fprintf(stderr, "steps raw|label|quick|landlock|plant|keys|run PROGRAM|apart PROGRAM...\n");
     return 2;
 }
