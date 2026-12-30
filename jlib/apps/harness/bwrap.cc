@@ -433,11 +433,11 @@ std::vector<std::string> confining(const places& at, const manner& how) {
         if(!how.reads_only && other != at.instead.end()) {
             add(w, { "--bind", other->second, path });
 
-            // What could be read there still can, if that is any of it.
-            const bool seen = std::any_of(readable.begin(), readable.end(), [&](const std::string& r) { return within(path, r); }) ||
-                              std::none_of(covered.begin(), covered.end(), [&](const std::string& c) { return within(path, c); });
+            // What could be read there still can, if that is any of it: what was
+            // opened, and all that is not the home directory or a /tmp.
+            const auto in = [&](const std::string& dir) { return within(path, dir); };
 
-            if(seen && !within(path, "/tmp"))
+            if(std::any_of(readable.begin(), readable.end(), in) || (!in("/tmp") && std::none_of(covered.begin(), covered.end(), in)))
                 for(const std::string& e : entries(path)) if(!is(e, S_IFLNK)) add(w, { "--ro-bind-try", e, e });
 
             continue;

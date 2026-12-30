@@ -11,6 +11,11 @@ set -eu
 cd "$(dirname "$0")/../.."
 
 fail() { echo "FAIL $*"; exit 1; }
+
+# One that says what is wrong and lets the rest be tried: each run of this is a
+# push, and one thing at a time takes many.
+bad=0
+wrong() { echo "FAIL $*"; bad=1; }
 say() { printf '\n== %s\n' "$*"; }
 
 at=/usr/local/lib/juanaco-test
@@ -25,7 +30,7 @@ g++ -std=c++20 -O1 -g -Wall -I. -o /tmp/app_sandbox_test tests/app_sandbox_test.
 sudo install -m 755 /tmp/app_sandbox_test "$at/app_sandbox_test"
 
 say "what bwrap is told"
-/tmp/app_bwrap_test
+/tmp/app_bwrap_test || wrong "app_bwrap_test"
 
 # In the home directory, as a project is.
 mkdir -p "$HOME/juanaco-test"
@@ -33,8 +38,9 @@ cd "$HOME/juanaco-test"
 
 say "with no bwrap"
 sudo mv /usr/bin/bwrap /usr/bin/bwrap.away 2> /dev/null || true
-"$at/app_sandbox_test" | tee none.log
-grep -q "no sandbox here: there is no /usr/bin/bwrap" none.log || fail "it does not say what is missing"
+"$at/app_sandbox_test" > none.log || wrong "app_sandbox_test"
+cat none.log
+grep -q "no sandbox here: there is no /usr/bin/bwrap" none.log || wrong "it does not say what is missing"
 sudo mv /usr/bin/bwrap.away /usr/bin/bwrap 2> /dev/null || true
 
 export DEBIAN_FRONTEND=noninteractive
@@ -46,11 +52,12 @@ bwrap --version
 
 say "with no profile of ours"
 if [ "$VERSION_ID" = 24.04 ]; then
-    "$at/app_sandbox_test" | tee none.log
-    grep -q "no sandbox here: AppArmor lets a program make one only if it has a profile" none.log || fail "it does not say why there is none"
+    "$at/app_sandbox_test" > none.log || wrong "app_sandbox_test"
+    cat none.log
+    grep -q "no sandbox here: AppArmor lets a program make one only if it has a profile" none.log || wrong "it does not say why there is none"
 else
     # Later ones have a profile for bwrap itself.
-    JLIB_SANDBOX=needed "$at/app_sandbox_test"
+    JLIB_SANDBOX=needed "$at/app_sandbox_test" || wrong "app_sandbox_test"
 fi
 
 say "with the one that the package has"
@@ -60,7 +67,7 @@ sudo cp /tmp/juanaco /etc/apparmor.d/juanaco
 sudo apparmor_parser -r /etc/apparmor.d/juanaco
 JLIB_SANDBOX=needed "$at/app_sandbox_test" || {
     sudo dmesg | grep 'apparmor="DENIED"' | tail -20
-    fail "app_sandbox_test"
+    wrong "app_sandbox_test"
 }
 
 # Which it would be with the usual kind.
@@ -78,3 +85,5 @@ sudo apparmor_parser -r /etc/apparmor.d/passes
 "$at/passes" /usr/bin/bwrap --unshare-all --ro-bind / / /bin/true || fail "its own bwrap makes none"
 if "$at/passes" /bin/sh -c 'unshare --user --map-root-user true' 2> /dev/null; then fail "what it starts can make a namespace"; fi
 echo "  ok   what it starts has none of it"
+
+[ "$bad" = 0 ] || fail "see above"

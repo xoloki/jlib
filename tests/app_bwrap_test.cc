@@ -146,11 +146,10 @@ static std::string shown(const std::vector<std::string>& words) {
 
 struct place {
     std::string at;
-    place() {
-        char t[] = "/tmp/jlib_bwrap_XXXXXX";
-        if(::mkdtemp(t)) at = fs::canonical(t);
-    }
-    ~place() { std::error_code e; fs::remove_all(at, e); }
+
+    /** By the name that it is given, though on macOS /tmp is a link. */
+    explicit place(const std::string& dir) : at(dir + "/jlib_bwrap_XXXXXX") { if(!::mkdtemp(at.data())) at.clear(); }
+    ~place() { std::error_code e; if(!at.empty()) fs::remove_all(at, e); }
 };
 
 static void machines(const std::string& top) {
@@ -491,8 +490,20 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    { const place p; machines(p.at); }
-    { const place p; watches(p.at); }
+    // Twice: a /tmp is hidden from one that writes, and so is all that is in it,
+    // which has to be so where it is not as well.
+    for(const char* const dir : { "/tmp", "/var/tmp" }) {
+        const place p(dir);
+
+        std::cout << "in " << dir << ":\n";
+
+        // A sandbox may let nobody write in the second.
+        if(!p.at.empty()) machines(p.at);
+        else if(std::string(dir) == "/tmp") ok("a directory to try it in", false);
+        else std::cout << "no directory can be made there\n";
+    }
+
+    { const place p("/tmp"); watches(p.at); }
 
     std::cout << (failures ? "FAILED " + std::to_string(failures) : "all ok") << std::endl;
     return failures ? 1 : 0;
