@@ -25,6 +25,7 @@
 // to mean go ahead, a refusal's own words among them.
 
 #include <jlib/net/Imap4.hh>
+#include <jlib/net/imap_response.hh>
 
 #include <jlib/sys/listener.hh>
 #include <jlib/sys/socketstream.hh>
@@ -36,11 +37,13 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace util = jlib::util;
+namespace imap = jlib::net::imap;
 
 static int failures = 0;
 
@@ -322,6 +325,32 @@ static void greetings() {
     ok("nor what only begins as it should", !greeted("* OKAY").empty());
 }
 
+/** As they come off the wire, and before any command. */
+static void cut_off() {
+    std::cout << "\ncut off, and too much:\n";
+
+    const auto read = [](const std::string& s) {
+        std::istringstream is(s);
+        try { return imap::read(is); }
+        catch(const imap::error&) { return std::string("an error"); }
+    };
+
+    ok("a reply is read to the end of its line", read("* SEARCH 2 84 88\r\n") == "* SEARCH 2 84 88\r\n");
+    ok("without that it is the beginning of one, and not mail 8", read("* SEARCH 2 84 8") == "an error");
+    ok("nor is it if it looks done", read("a001 OK done") == "an error" && read("a001 OK done\r") == "an error");
+
+    for(const std::string& s : { std::string("* 99999999999999999999999 EXISTS\r\n"), std::string("* SEARCH 1 99999999999999999999999\r\n"),
+                                 std::string("a001 OK [UIDVALIDITY 99999999999999999999999] done\r\n") }) {
+        bool ours = false;
+
+        try { imap::response::parse(s); }
+        catch(const imap::error&) { ours = true; }
+        catch(const std::exception&) {}
+
+        ok("a number that is none is an error of ours: " + s.substr(0, 20), ours && !imap::response::valid(s));
+    }
+}
+
 int main() {
     refusals();
     a_plus_elsewhere();
@@ -329,6 +358,7 @@ int main() {
     other_words();
     no_words();
     greetings();
+    cut_off();
 
     std::cout << (failures ? "\nFAILED\n" : "\nPASSED\n");
 

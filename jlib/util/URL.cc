@@ -371,6 +371,15 @@ namespace jlib {
             }
             else {
                 m_host = lower(uri::decode(host.str()));
+
+                // A name with one of these in it is none, and is another
+                // URL's once it is written: "trusted.example%40evil.example"
+                // would come out as somebody at evil.example. The grammar lets
+                // it through, as it does not look at what an escape stands
+                // for. Browsers refuse the same ones.
+                for(const char c : m_host)
+                    if((unsigned char)c <= 0x20 || c == 0x7F || std::strchr("#/:<>?@[\\]^|%", c))
+                        throw exception("the host has a character in it that no name has");
             }
 
             m_port = m["port"] ? m["port"].str() : std::string();
@@ -585,7 +594,7 @@ namespace jlib {
             // it took off a literal.  Without the re-encoding a password
             // containing an "@" would produce a URL that reads back with a
             // different host.
-            const std::string host = m_host_literal ? "[" + m_host + "]" : m_host;
+            const std::string host = m_host_literal || m_host.find(':') != std::string::npos ? "[" + m_host + "]" : uri::encode(m_host);
 
             if(m_user != "" && m_pass != "") {
                 ret += (uri::encode(m_user)+":"+uri::encode(m_pass)+"@"+host);

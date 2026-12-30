@@ -1,0 +1,5 @@
+user www-data;
+http {
+    listen :443 ssl; # both
+    server { server_name a.example "b c"; root /var/www; }
+}

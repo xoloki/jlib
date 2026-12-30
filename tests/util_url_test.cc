@@ -265,6 +265,26 @@ static void what_it_refuses() {
        msg.substr(0, 40));
 }
 
+static void what_is_in_a_host() {
+    std::cout << "\nwhat is in a host:\n";
+
+    // What an escape stands for would be somebody else's name once it is
+    // written: the first of these came out as https://trusted.example@evil.example/
+    for(const char* const s : { "https://trusted.example%40evil.example/", "https://evil.example%2F.trusted.example/", "https://a%3Fb/", "https://a%23b/", "https://a%3A80/", "https://a%5Cb/",
+                                "https://a%00b/", "https://a%20b/", "https://a%0D%0Ab/", "https://a%2540b/" })
+        ok(std::string("refused: ") + s, !URL::valid(s));
+
+    const URL u("https://b%C3%BCcher.example/x");
+
+    ok("a letter that is not ASCII is one", u.get_host() == "b\xc3\xbc" "cher.example", u.get_host());
+    ok("  and is written as it was", u() == "https://b%C3%BCcher.example/x", u());
+    ok("one that need not have been written so is not", URL("https://ex%61mple.com/")() == "https://example.com/");
+
+    URL v("https://a/");
+    v.set_host("::1");
+    ok("an address that is put there has its brackets", v() == "https://[::1]/", v());
+}
+
 static void the_grammar_itself() {
     std::cout << "\nthe grammar:\n";
 
@@ -368,6 +388,7 @@ int main() {
     query_strings();
     round_trip();
     what_it_refuses();
+    what_is_in_a_host();
     the_grammar_itself();
     references_against_a_base();
 

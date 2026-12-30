@@ -86,6 +86,23 @@ int main() {
         catch(ai::gguf::exception&) {}
     }
 
+    // One that a matrix could hold, 16 GB of it, in a file of some kilobytes. It
+    // was asked for before anybody looked, so this is about the memory; and one
+    // that is only a little short, which is a download that was cut off.
+    for(const auto& shape : std::vector<std::vector<std::uint64_t>>{ { 65535, 65535 }, { 1025 } }) {
+        write_file(shape);
+
+        std::string why;
+
+        try { const ai::gguf g(PATH); }
+        catch(ai::gguf::exception& e) { why = e.what(); }
+
+        if(why.find("ends before tensor 't' does") == std::string::npos) {
+            std::cerr << "ai_gguf_bounds_test: a file that is too short for " << shape[0] << ": " << why << "\n";
+            ++failures;
+        }
+    }
+
     // And an ordinary one is still read.
     write_file({ 2, 3 });
 

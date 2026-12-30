@@ -170,7 +170,7 @@ static void the_two_reads_agree() {
 
     they_agree("a non-synchronising literal", "* 1 FETCH (BODY[] {5+}\r\nhello)\r\n");
 
-    // The refusals, and the partial-line case where getline's rule is odd.
+    // The refusals.
     they_agree("nothing at all", "");
 
     they_agree("a line with no ending", "a001 OK done");
@@ -232,12 +232,6 @@ int main() {
     // async_reader reads a descriptor, and a TLS stream answers a second
     // readiness question that a descriptor cannot -- #4 records that as the
     // real work behind the issue.
-    //
-    // And the partial-line rule this matches is odd rather than right:
-    // std::getline succeeds on a line truncated at end of stream and fails
-    // only on the next call, so a response cut mid-line comes back as though
-    // it were whole.  The suspending version reproduces that deliberately,
-    // because diverging would be worse; neither is obviously correct.
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
               << " failure(s)\n";
 

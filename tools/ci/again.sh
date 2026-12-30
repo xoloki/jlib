@@ -48,7 +48,8 @@ echo "$rounds rounds, $jobs at once"
 
 sort "$kept/failed" | uniq -c | sort -rn | while read -r n t; do
     echo "::group::FAIL $t, $n of $rounds"
-    grep -aE -B 2 -A 12 'FAIL' "$kept/$t.log" | head -120
+    # A screen is 24 rows or more, and all of it is wanted.
+    grep -aE -B 3 -A 45 '^ *FAIL' "$kept/$t.log" | head -400
     echo "... and the end of it:"
     tail -15 "$kept/$t.log"
     echo "::endgroup::"

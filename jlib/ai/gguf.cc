@@ -257,6 +257,22 @@ gguf::gguf(const std::string& path)
     const std::uint64_t here = static_cast<std::uint64_t>(m_file.tellg());
 
     m_data_offset = here + ((m_alignment - (here % m_alignment)) % m_alignment);
+
+    // Whether all of it is there, before any memory is asked for: a hundred
+    // bytes can say that they have a tensor of 16 GB in them. And of a download
+    // that was cut off, it is said here and not some way into the loading.
+    m_file.seekg(0, std::ios::end);
+    const std::uint64_t size = static_cast<std::uint64_t>(m_file.tellg());
+
+    for(const tensor_info& t : m_tensors) {
+        std::uint64_t bytes = 0;
+
+        try { bytes = stored_bytes(t.type, t.elements()); }
+        catch(const exception&) { continue; }       // of a type that is not read here either
+
+        if(m_data_offset > size || t.offset > size - m_data_offset || bytes > size - m_data_offset - t.offset)
+            throw exception(path + " ends before tensor '" + t.name + "' does: is all of it there?");
+    }
 }
 
 bool gguf::has(const std::string& key) const {

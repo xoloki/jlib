@@ -580,6 +580,18 @@ static void it_renders_tools_when_the_template_asks() {
     ok("  arguments that are not JSON are shown rather than dropped",
        c.format({ broken }, false, one).find("{not json") != std::string::npos);
 
+    // JSON, and no object. A client can send that, or a model say it, and it
+    // ended the program: there are no keys in an array to be asked for.
+    for(const char* const odd : { "[1]", "\"x\"", "[]", "1", "null", "[{\"a\":1}]" }) {
+        ai::message m;
+
+        m.role = "assistant";
+        m.tool_calls.push_back({ "call_3", "read_file", odd });
+
+        const std::string s = c.format({ m }, false, one);
+        ok(std::string("  and so are those that are JSON and no object: ") + odd, s.find("<tool_call>read_file:") != std::string::npos, s);
+    }
+
     // Every template that predates tools has to render identically.
     const ai::chat z(ZEPHYR, "</s>");
 

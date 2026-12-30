@@ -133,7 +133,7 @@ namespace jlib {
                                     "port that is not a number");
             }
 
-            const unsigned long n = std::stoul(s);
+            const unsigned long n = s.size() > 5 ? 0 : std::stoul(s);
 
             if(n == 0 || n > 65535)
                 throw exception("the proxy parameter \"" + p + "\" has a port "
