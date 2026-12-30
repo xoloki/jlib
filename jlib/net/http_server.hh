@@ -517,7 +517,7 @@ public:
          * `live()` below -- which makes that knowledge only as fresh as the
          * last write. A handler that writes nothing for a minute learns
          * nothing for a minute, and spends the minute on a reply nobody will
-         * read. jserve's non-streaming path is exactly that shape: a
+         * read. jicuna's non-streaming path is exactly that shape: a
          * generation holds the model for its whole length whether or not
          * anybody is still waiting.
          *

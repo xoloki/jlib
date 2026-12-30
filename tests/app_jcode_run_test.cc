@@ -24,7 +24,7 @@
 // (#264), the edit format (#266), the layout (#271). This runs the program
 // against a scripted OpenAI endpoint and asserts what lands on disk.
 //
-// The server is hand-rolled rather than jserve because jserve needs a GGUF --
+// The server is hand-rolled rather than jicuna because jicuna needs a GGUF --
 // that is #236's bargain, and the point here is the *client*. What a real
 // model says is still untested by anything, and always will be by this.
 //

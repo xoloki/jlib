@@ -118,7 +118,7 @@ std::vector<std::string> words(const std::string& line);
  * asked. A probe and a request are unrelated and run side by side.
  *
  * **A short timeout, deliberately not the request's ten minutes.** A model
- * list is answered from memory; jserve reads every model's context at
+ * list is answered from memory; jicuna reads every model's context at
  * startup so that this route never touches a disk. Anything slower than a
  * few seconds is a server that is not there, and the user should be told so
  * while they can still do something about the URL.

@@ -790,7 +790,7 @@ static const std::string PIZZA = "\xf0\x9f\x8d\x95";
 static void a_partial_character_is_refused() {
     std::cout << "\na fragment that is not a whole string:\n";
 
-    // The shape of #249: jserve sent one event per token and the vocabulary
+    // The shape of #249: jicuna sent one event per token and the vocabulary
     // gave one byte per token, so this is what reached chunk() four times.
     for(std::size_t n = 1; n < 4; n++) {
         oa::delta d;
@@ -1093,7 +1093,7 @@ static void what_a_stream_may_contain() {
     }
 
     {
-        // CRLF, which a proxy may produce where jserve writes LF.
+        // CRLF, which a proxy may produce where jicuna writes LF.
         oa::event_reader r;
 
         const std::vector<std::string> got = r.feed("data: {\"a\":1}\r\n\r\n");
@@ -1191,7 +1191,7 @@ static void how_far_prefill_has_got() {
 
 /**
  * **A tool result names its call, and a streamed call is put back together**
- * (#499). Both were invisible against jserve, which needs neither, and both
+ * (#499). Both were invisible against jicuna, which needs neither, and both
  * were found by Anthropic's endpoint refusing a conversation.
  */
 static void calls_in_pieces_and_their_answers() {
@@ -1271,7 +1271,7 @@ static void calls_in_pieces_and_their_answers() {
                           (got.size() > 1 ? got[1].arguments : ""));
 
     {
-        // jserve's shape: whole calls, no index, two chunks. Each is its own.
+        // jicuna's shape: whole calls, no index, two chunks. Each is its own.
         std::vector<oa::call> whole;
 
         oa::delta one, two;
@@ -1282,7 +1282,7 @@ static void calls_in_pieces_and_their_answers() {
         oa::gather(whole, oa::delta::parse(oa::chunk("id", "m", 0, one)).calls);
         oa::gather(whole, oa::delta::parse(oa::chunk("id", "m", 0, two)).calls);
 
-        ok("whole calls with no index stay whole and separate, as jserve sends them",
+        ok("whole calls with no index stay whole and separate, as jicuna sends them",
            whole.size() == 2 && whole[0].arguments == R"({"path":"a.c"})" &&
                whole[1].arguments == R"({"path":"b.c"})",
            std::to_string(whole.size()));

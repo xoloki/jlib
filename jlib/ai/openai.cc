@@ -498,7 +498,7 @@ namespace {
  * so the failure lands as an exception in somebody else's program, a long way
  * from the endpoint that caused it.
  *
- * jserve streamed one event per token and a byte-fallback vocabulary gives one
+ * jicuna streamed one event per token and a byte-fallback vocabulary gives one
  * byte per token, which made twelve broken events out of one three-emoji reply
  * (#249).  It holds whole characters now; this is here so that the next
  * caller to stream a fragment finds out at the point the format is defined

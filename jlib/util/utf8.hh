@@ -76,7 +76,7 @@ namespace util {
  * ## Why this is in util and not beside the app that needed it first
  *
  * Because the screen is not the only place a partial sequence is a problem.
- * `jserve` sends one SSE event per token, so those same four bytes become four
+ * `jicuna` sends one SSE event per token, so those same four bytes become four
  * JSON texts that do not parse -- measured, twelve broken events in one reply
  * (#249).  A terminal reassembles adjacent bytes and a JSON parser does not,
  * which is exactly why one of those was invisible for months and the other is
@@ -217,7 +217,7 @@ inline std::string utf8_stream::feed(const std::string& bytes) {
  * UTF-8": a caller handing over a fragment of a stream needs to know that the
  * fragment can stand alone, and that is decided entirely at its tail.
  *
- * `jserve` needs it because an SSE event carries its content inside a JSON
+ * `jicuna` needs it because an SSE event carries its content inside a JSON
  * string, and a JSON text that is not valid UTF-8 is not valid JSON (#249).
  * A refusal there is cheap and a client's decode error is not.
  *

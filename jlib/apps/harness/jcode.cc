@@ -401,7 +401,7 @@ std::string system_prompt(const std::vector<tool>& tools, format want,
     }
 
     // Deliberately close to what aider asks for, because that is the format
-    // jserve was verified against end to end and the one models have been
+    // jicuna was verified against end to end and the one models have been
     // trained on the shape of.  What differs is that this says what happens
     // when the rules are broken, since parse() is the other half of it and a
     // model told the consequence has a chance of avoiding it.
@@ -2434,14 +2434,14 @@ conversation converse(std::vector<ai::message> turns,
 
         // **Calls written as text, lifted here when the server did not**
         // (#499). system_prompt() asks for `<tool_call>` markup, because
-        // Qwen's own is not stable, and jserve lifts it out of the model's
+        // Qwen's own is not stable, and jicuna lifts it out of the model's
         // text on the server side. A server that offers the tools natively
         // leaves the model two instructions, and Claude has answered both
         // ways on the same request: natively once, and in the markup the
         // prompt asked for the next time -- which ended the conversation
         // here, because only structured calls continue it. The same
-        // calls_in() jserve uses, so a reply means the same either way;
-        // against jserve this finds nothing, the server having taken them.
+        // calls_in() jicuna uses, so a reply means the same either way;
+        // against jicuna this finds nothing, the server having taken them.
         //
         // Not where the reply goes back as it came: what is taken out of it here
         // would be in it there.

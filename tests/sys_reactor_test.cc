@@ -703,7 +703,7 @@ static void run_every_section() {
  * thread drives every connection, every timer and every cross-thread handoff,
  * so anything that waits there stops all of them, and anything that waits
  * forever stops them forever -- including whatever would have released the
- * thing being waited on. jserve#273 is that, and it wedged the server
+ * thing being waited on. jicuna#273 is that, and it wedged the server
  * permanently.
  *
  * The property that makes a check worth more than a fix: **it does not need

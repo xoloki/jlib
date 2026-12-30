@@ -17,7 +17,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// jserve's endpoint, driven with no model file.
+// jicuna's endpoint, driven with no model file.
 //
 // The only consumer of net::http::server in the tree had no test, because
 // driving it meant a GGUF and nothing in CI can download one (#236).  What
@@ -31,7 +31,7 @@
 // the real one, async, on loopback, and the client is the real one: what is
 // faked is the model and nothing else.
 
-#include <jlib/apps/jserve.hh>
+#include <jlib/apps/jicuna.hh>
 
 #include <jlib/ai/backend.hh>
 #include <jlib/net/http.hh>
@@ -438,7 +438,7 @@ static std::string streamed(const std::vector<std::string>& evs, int& bad) {
  * line would break no test.
  */
 static std::string captured_stderr(const std::function<void()>& f) {
-    const char* path = "app_jserve_test_stderr.txt";
+    const char* path = "app_jicuna_test_stderr.txt";
 
     std::fflush(stderr);
 
@@ -626,7 +626,7 @@ static void a_character_that_arrives_in_pieces(jlib::net::http::server& s) {
     // #249: a byte-fallback vocabulary hands over one byte per token, and an
     // SSE event carries its content inside a JSON string.  This is the guard
     // that had no test in make check -- it was verified against a running
-    // jserve and a 1.2 GB model, by hand.
+    // jicuna and a 1.2 GB model, by hand.
     g_script = script();
 
     for(unsigned char c : { 0xf0, 0x9f, 0x8d, 0x95 })   // U+1F355
@@ -878,7 +878,7 @@ static void a_template_that_refuses_a_system_turn(jlib::net::http::server& s) {
  * A tool call the model emitted comes back as one, streamed and not.
  *
  * #316. The model does not emit JSON -- it emits the markup its template asked
- * for -- so what is being tested is that jserve reads it back out and reframes
+ * for -- so what is being tested is that jicuna reads it back out and reframes
  * it, and that the streaming path gets the same answer when the marker is cut
  * across chunk boundaries.
  */
@@ -1160,7 +1160,7 @@ static void what_the_trimmer_gave_up() {
     std::cout << "\nwhat the trimmer reports giving up:\n";
 
     // Called directly rather than over HTTP: the count exists so the endpoint
-    // can log it, and a log line is not in the response.  jserve.hh is a
+    // can log it, and a log line is not in the response.  jicuna.hh is a
     // header for exactly this reason.
     fake_session s;
 
@@ -1543,7 +1543,7 @@ int main() {
     // **Not the default policy.**  The endpoint hops to the pool to load a
     // model without blocking the reactor, and `job_queue` runs a hop inline
     // when it has no threads -- so zero means "still on the reactor", which is
-    // what the hop exists to avoid.  jserve's own default is 1 for the same
+    // what the hop exists to avoid.  jicuna's own default is 1 for the same
     // reason (#273).
     sys::server::policy p;
 
@@ -1591,7 +1591,7 @@ int main() {
     // Not that a real client is happy.  These are jlib's own HTTP client and
     // jlib's own JSON reader on both ends of the format, which a consistently
     // wrong implementation would also satisfy.  Pointing aider at a running
-    // jserve is still the only check that settles that, and it is still by
+    // jicuna is still the only check that settles that, and it is still by
     // hand (#221 is the other half of that story).
     //
     // Not TLS, and not keep-alive across requests: each case above opens its

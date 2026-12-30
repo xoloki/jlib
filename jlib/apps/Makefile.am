@@ -48,7 +48,7 @@ if HAVE_GLFW
 glfw_programs = jglfwhyper jgltorus jhardhyper
 endif
 
-bin_PROGRAMS = jmail jchat jserve jcode jhttpd jynx jneural \
+bin_PROGRAMS = jmail jchat jicuna jcode jhttpd jynx jneural \
 	$(alpaca_programs) \
 	$(curve_programs) \
 	$(gpg_programs) \
@@ -65,7 +65,7 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
                     tor-axes-ps3.map tor-buttons-ps3.map
 
 EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/outside.hh browser/pictures.hh browser/reader.hh \
-             browser/screen.hh browser/typing.hh Hyper.hh color.hh neural_input.hh jserve.hh jhttpd.hh \
+             browser/screen.hh browser/typing.hh Hyper.hh color.hh neural_input.hh jicuna.hh jhttpd.hh \
              harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh harness/lend.hh harness/monitor.hh \
              harness/listing.hh \
              harness/markup.hh harness/model.hh harness/rules.hh harness/sandbox.hh harness/screen.hh \
@@ -131,7 +131,7 @@ jhttpd_LDADD    = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) \
                   $(OPENSSL_LIBS) $(SODIUM_LIBS)
 
 # jcode's main is separate from its implementation because a test compiles
-# the implementation and cannot have a second main().  jserve needs no such
+# the implementation and cannot have a second main().  jicuna needs no such
 # split: its endpoint is a header.
 jcode_SOURCES   = jcode_main.cc harness/jcode.cc harness/lend.cc harness/listing.cc harness/rules.cc \
                   harness/sandbox.cc
@@ -159,9 +159,9 @@ jicama_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
 jicama_LDADD    = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) $(CURSES_LIBS)
 endif
 
-jserve_SOURCES  = jserve.cc
-jserve_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
-jserve_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) \
+jicuna_SOURCES  = jicuna.cc
+jicuna_CPPFLAGS = $(AM_CPPFLAGS) $(METAL_CPPFLAGS)
+jicuna_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA) \
                   $(METAL_LA)
 
 jcurve_SOURCES = jcurve.cc

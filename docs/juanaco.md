@@ -9,7 +9,7 @@ It was built in six phases under #444 (#445–#450). This document was written f
 - `jlib/apps/harness/jcode.hh` — the library underneath, and the write policy both front ends share
 - `docs/jcode.md` — the same loop, written to a stream
 - `docs/jalpaca.md` — the same relationship, one layer down
-- `docs/jserve.md` — what it talks to
+- `docs/jicuna.md` — what it talks to
 
 ## Why it is a second program and not a flag on jcode
 
@@ -23,7 +23,7 @@ So #445 built a pty harness before any of this existed, and juanaco has been dri
 
 | seam | juanaco supplies |
 | --- | --- |
-| `exchange` | SSE against jserve, each delta pushed to the transcript as it arrives |
+| `exchange` | SSE against jicuna, each delta pushed to the transcript as it arrives |
 | `builder` | the build's output, first twelve lines, into the transcript |
 | `writer` | `jcode::deliver`, with a dialog for its voice |
 
@@ -43,7 +43,7 @@ A reply accumulates into **one** transcript entry rather than one per fragment, 
 
 Lines break between words (#502), and the spaces at a break are dropped. A word longer than a row is cut where it falls rather than moved down first, and a break needs a word before it: neither an entry's tag nor a line's indentation counts, so an indented line of code never leaves a blank row behind it. Only the drawing breaks lines. The entry keeps its text as it came, so a resize wraps it afresh.
 
-**Token counts on a stream need asking for.** The protocol puts no usage block in a chunk, so for five phases the streaming path — the default — could not say what a reply cost or how full the context was. #450 asks with `stream_options.include_usage`, which makes the server send one last chunk with an *empty* `choices` array and a `usage` object; jserve sends it only to a client that asked, because a client that did not may not survive that shape — `delta::parse` itself refused it until it learned to read it.
+**Token counts on a stream need asking for.** The protocol puts no usage block in a chunk, so for five phases the streaming path — the default — could not say what a reply cost or how full the context was. #450 asks with `stream_options.include_usage`, which makes the server send one last chunk with an *empty* `choices` array and a `usage` object; jicuna sends it only to a client that asked, because a client that did not may not survive that shape — `delta::parse` itself refused it until it learned to read it.
 
 ## The layout, as built
 
@@ -86,11 +86,11 @@ The status line's last word says what is true, not what is likely:
 | `cancelling 1s` | Escape was pressed and the work has not stopped yet |
 | `reading 2048 of 4096 12s` | the server is reading the prompt, and says how far it has got (#451) |
 
-**`waiting`, not `prefill`, unless the server says.** From the client's side a server that is prefilling and one that has died are the same thing, and the table at the end says how long that silence lasts. Since #451 jserve says how far it has got, as an SSE comment every 256 tokens, and then the status line reads `reading 2048 of 4096`: the one number juanaco could not make up, from the only party that knows it. A server that says nothing still gets `waiting`, and never an estimate. **`asking`, not `streaming`**, came from a live run that showed `streaming 7s` beside a dialog — busy, when it was in fact waiting for the person reading it.
+**`waiting`, not `prefill`, unless the server says.** From the client's side a server that is prefilling and one that has died are the same thing, and the table at the end says how long that silence lasts. Since #451 jicuna says how far it has got, as an SSE comment every 256 tokens, and then the status line reads `reading 2048 of 4096`: the one number juanaco could not make up, from the only party that knows it. A server that says nothing still gets `waiting`, and never an estimate. **`asking`, not `streaming`**, came from a live run that showed `streaming 7s` beside a dialog — busy, when it was in fact waiting for the person reading it.
 
 ## Where the work runs
 
-The harness blocks: `exchange` makes a synchronous HTTP request, `builder` runs a compiler, `apply` touches disk. So `until_built()` runs on a `sys::relay` thread — jlib's established answer for a long external action, and what jserve already does for generation — reporting back through a pipe while the curses loop reads keys with a 50 ms `timeout()` and drains events between them. `net::http` being synchronous is right here rather than a limitation: the async machinery exists for things that are not a single connection in their own thread, and this is one.
+The harness blocks: `exchange` makes a synchronous HTTP request, `builder` runs a compiler, `apply` touches disk. So `until_built()` runs on a `sys::relay` thread — jlib's established answer for a long external action, and what jicuna already does for generation — reporting back through a pipe while the curses loop reads keys with a 50 ms `timeout()` and drains events between them. `net::http` being synchronous is right here rather than a limitation: the async machinery exists for things that are not a single connection in their own thread, and this is one.
 
 The model list is fetched on **a second relay**, at startup and on `/model`. It started on the request's, which meant a prompt typed while the list was in flight was refused with "still working" for a question nobody had asked.
 
@@ -102,7 +102,7 @@ Every event flows worker to UI except one: a write question. The worker asks, **
 sequenceDiagram
     participant U as UI thread
     participant W as worker, on a relay
-    participant S as jserve
+    participant S as jicuna
     U->>W: a request, copied into a job
     W->>S: POST chat completions, streaming
     S-->>W: chunks, then usage, then DONE
@@ -125,7 +125,7 @@ Two more hazards were found by thinking about the keyboard rather than in the de
 
 ## Escape
 
-It stops a reply. Returning false from the body sink abandons the response and closes the socket, and a closed socket is what jserve notices — in `peer_gone()` between tokens and, since #402, during prefill — so Escape frees the server's model rather than merely stopping the rendering. What had arrived stays in the transcript.
+It stops a reply. Returning false from the body sink abandons the response and closes the socket, and a closed socket is what jicuna notices — in `peer_gone()` between tokens and, since #402, during prefill — so Escape frees the server's model rather than merely stopping the rendering. What had arrived stays in the transcript.
 
 **What the design said next was wrong until #461.** It said Escape stops a reply *without ending the conversation, because the turns so far are the context for the next prompt* — and every prompt was laid out afresh, so there was no conversation to keep. Now there is, and an Escape keeps every round the model finished; the round it cut off stays in the transcript and is not sent.
 
@@ -141,7 +141,7 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 
 `/new` starts a fresh conversation. A prompt the model never answered — cancelled before its first round finished — is not kept, because it would sit in front of the next one as a second question; the transcript already shows it. The pieces are `jcode::remember()` and `jcode::fit()`, and `until_built()` now hands back the conversation as it ended; jcode's own CLI is one prompt and does not use them.
 
-**It lands at once** (#556), whatever the request is waiting for: the thread that has the keyboard ends the connection, by a `sys::cutoff`. It used to be noticed when the server sent something, which in the silence before the first token could take a minute. Against jserve that frees the model as well, since it sees that nobody is there. `/quit` with a request in flight leaves as quickly. What nothing can end is the looking up of a name.
+**It lands at once** (#556), whatever the request is waiting for: the thread that has the keyboard ends the connection, by a `sys::cutoff`. It used to be noticed when the server sent something, which in the silence before the first token could take a minute. Against jicuna that frees the model as well, since it sees that nobody is there. `/quit` with a request in flight leaves as quickly. What nothing can end is the looking up of a name.
 
 ## How far a prompt may go
 
@@ -249,7 +249,7 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 
 `/stats` answers two questions rather than one. #437 measured a conversation's key-value cache at 1.53x the model's file size by 2048 tokens, and on a 16 GB machine with a 4.4 GB coder model that is a limit reached in ordinary use — and the symptom is paging rather than an error, because **a load that does not fit succeeds**. The second question is speed: decode falls from 20.1 to 9.6 tok/s between 256 and 4096 tokens of context, so the same number explains why a long session feels slower than a fresh one.
 
-**The ceiling comes from the server now.** The OpenAI model list carries names and nothing a client could size a request by, so jcode's `--context` was always *told, not asked*. #450 adds `context_length` to jserve's `/v1/models` — the GGUF's own key, read with the same function a load uses, so the ceiling reported is the ceiling enforced. A client that does not know the field ignores it. jserve reads it for every model at startup, about 10 ms a file, so the list never touches a disk. With several models offered and none chosen, juanaco shows `?` rather than guess which one the server will pick.
+**The ceiling comes from the server now.** The OpenAI model list carries names and nothing a client could size a request by, so jcode's `--context` was always *told, not asked*. #450 adds `context_length` to jicuna's `/v1/models` — the GGUF's own key, read with the same function a load uses, so the ceiling reported is the ceiling enforced. A client that does not know the field ignores it. jicuna reads it for every model at startup, about 10 ms a file, so the list never touches a disk. With several models offered and none chosen, juanaco shows `?` rather than guess which one the server will pick.
 
 Three bugs in these commands were found while making them real, and each was invisible from the outside. **`/model NAME` had never switched anything**: it set the field the top line drew from, and every request was built from `--model`. **`/stats`' token totals reset at every prompt**: the worker sent a running total and the UI assigned it. And the doc and a message both promised a conversation that did not exist (above).
 
@@ -664,7 +664,7 @@ If saving fails, that is said once and juanaco carries on without it.
 
 ## A key, for an endpoint that wants one
 
-**juanaco sends a key only when a command gives it one** (#497). That is what an endpoint other than jserve needs, such as Anthropic's:
+**juanaco sends a key only when a command gives it one** (#497). That is what an endpoint other than jicuna needs, such as Anthropic's:
 
 ```
 [~/src/jlib]
@@ -694,24 +694,24 @@ key-command = security find-generic-password -a me -s anthropic-api-key -w
 
 **The key is never on the screen.** The opening note says a key was read and which program gave it, and the tests check that the key appears nowhere in the bytes juanaco wrote to the terminal, from the first draw to `/quit`. What the command printed is not repeated in any refusal either.
 
-**What Anthropic does not give juanaco**, or gives it otherwise than jserve, from their own documentation:
+**What Anthropic does not give juanaco**, or gives it otherwise than jicuna, from their own documentation:
 
-- **No prefill progress**, which is jserve's (#451). The status line says `waiting`, which is true.
-- **A model list that is not jserve's.** It is Anthropic's own API at the path OpenAI's has, so to `api.anthropic.com` juanaco sends `anthropic-version`, asks for every model at once, since a page is twenty, and reads `max_input_tokens` as the context (#521). Another server's may carry neither that nor `context_length`; the ceiling is then `?` and not a guess, so set `context` in the section. A listing that is refused is said with the server's own reason, on one line.
+- **No prefill progress**, which is jicuna's (#451). The status line says `waiting`, which is true.
+- **A model list that is not jicuna's.** It is Anthropic's own API at the path OpenAI's has, so to `api.anthropic.com` juanaco sends `anthropic-version`, asks for every model at once, since a page is twenty, and reads `max_input_tokens` as the context (#521). Another server's may carry neither that nor `context_length`; the ceiling is then `?` and not a guess, so set `context` in the section. A listing that is refused is said with the server's own reason, on one line.
 - **A key that can act in several workspaces needs an `anthropic-workspace-id` header**: `header = anthropic-workspace-id: wrkspc_...`.
 
 **`header` adds a field to every request** (#521), and can be given as often as there are fields. One of the same name replaces the one before, so a section replaces the top's and a flag the file's. It refuses a line break, which would be another field, what juanaco sends itself, such as `Host` and `Content-Length`, and what is a secret, such as `Authorization` and `x-api-key`: those are `key-command`'s, for the reasons above.
 - **A `temperature` below 1 is a 400 on recent Claude models.** juanaco sends none unless asked, so nothing changes.
 
-**The first two live runs, by OpenAI's protocol, found three gaps jserve could never show** (#499). Both are fixed, and the scripted endpoint in `make check` now behaves as Anthropic's does, so the next gap of this kind fails a test instead of a paid request.
+**The first two live runs, by OpenAI's protocol, found three gaps jicuna could never show** (#499). Both are fixed, and the scripted endpoint in `make check` now behaves as Anthropic's does, so the next gap of this kind fails a test instead of a paid request.
 
-- **A tool result did not say which call it answered.** The protocol requires `tool_call_id` on every `role: "tool"` turn, and jserve, which renders results in order, never asked for it. Anthropic refused the conversation: `messages.3.tool.tool_call_id: Field required`. `jcode::converse` now gives every call an id before it is recorded, the server's or one it invents unique across the conversation, and puts the same id on the call's result.
-- **A streamed call was kept from its first piece.** OpenAI's protocol streams a call as pieces, the id and name first and the arguments after, each saying which call by `index`. juanaco and jcode took each chunk's calls whole and dropped any piece without a name, so such a call ran with no arguments. `ai::openai::gather()` puts the pieces back together by index. jserve's whole calls, which carry no index, come out as they always did.
-- **A call written as text ended the conversation.** jcode's system prompt asks for `<tool_call>` markup, because Qwen's own is not stable, and jserve lifts it out of the model's text on the server side. A server that also offers the tools natively leaves the model two instructions. Claude has followed each, on the same request on consecutive runs. Only structured calls continued the loop, so the markup was printed and nothing ran. `converse()` now lifts it with the same `calls_in()` jserve uses, when a reply has no structured calls and tools were declared. Against jserve it finds nothing, the server having taken them already.
+- **A tool result did not say which call it answered.** The protocol requires `tool_call_id` on every `role: "tool"` turn, and jicuna, which renders results in order, never asked for it. Anthropic refused the conversation: `messages.3.tool.tool_call_id: Field required`. `jcode::converse` now gives every call an id before it is recorded, the server's or one it invents unique across the conversation, and puts the same id on the call's result.
+- **A streamed call was kept from its first piece.** OpenAI's protocol streams a call as pieces, the id and name first and the arguments after, each saying which call by `index`. juanaco and jcode took each chunk's calls whole and dropped any piece without a name, so such a call ran with no arguments. `ai::openai::gather()` puts the pieces back together by index. jicuna's whole calls, which carry no index, come out as they always did.
+- **A call written as text ended the conversation.** jcode's system prompt asks for `<tool_call>` markup, because Qwen's own is not stable, and jicuna lifts it out of the model's text on the server side. A server that also offers the tools natively leaves the model two instructions. Claude has followed each, on the same request on consecutive runs. Only structured calls continued the loop, so the markup was printed and nothing ran. `converse()` now lifts it with the same `calls_in()` jicuna uses, when a reply has no structured calls and tools were declared. Against jicuna it finds nothing, the server having taken them already.
 
 ## Anthropic's own protocol, and what it keeps
 
-**juanaco speaks two protocols** (#548): OpenAI's, which jserve and nearly everybody has, and Anthropic's own, `POST /v1/messages`, to `api.anthropic.com`. They answer the first as well, which is what juanaco used until this. **But only their own has a cache**, and that decides what a session costs: a prompt that uses tools sends the whole conversation again in every round, and what the server still has costs a twentieth of what it costs to send, or for some models a tenth.
+**juanaco speaks two protocols** (#548): OpenAI's, which jicuna and nearly everybody has, and Anthropic's own, `POST /v1/messages`, to `api.anthropic.com`. They answer the first as well, which is what juanaco used until this. **But only their own has a cache**, and that decides what a session costs: a prompt that uses tools sends the whole conversation again in every round, and what the server still has costs a twentieth of what it costs to send, or for some models a tenth.
 
 ```
 -- 12 rounds, 641,220 in (93% from the cache), 4,310 out, $0.24
@@ -792,7 +792,7 @@ Through the pty harness from #445 and a scripted OpenAI endpoint (`tests/scripte
 
 Every guard was broken and watched to fail. The findings that cost the most were in the test harness rather than the program, and are the reason the rules below exist:
 
-- **A scripted endpoint has to answer the question it was asked.** It ignored the request's `stream` flag, answered a stream request with a whole reply, and the client rendered nothing; then it sent a stream with a `Content-Length`, which a reader may buffer whole, so the delays were invisible. It reads `stream` and `include_usage` from the request, sends chunked SSE as jserve does, and answers `GET /v1/models` now.
+- **A scripted endpoint has to answer the question it was asked.** It ignored the request's `stream` flag, answered a stream request with a whole reply, and the client rendered nothing; then it sent a stream with a `Content-Length`, which a reader may buffer whole, so the delays were invisible. It reads `stream` and `include_usage` from the request, sends chunked SSE as jicuna does, and answers `GET /v1/models` now.
 - **`settle()` must wait.** It called one `select`, and a pty master hands back as little as one byte per read, so a 30-second poll spun through 300 iterations in 0.1 s. It failed six runs of six and passed the moment a `printf` was added — the printf being the only delay in the loop.
 - **The screen model has to model what curses actually sends.** ncurses shortens a line in the middle with a delete-character sequence when that is cheaper than rewriting it, and `vt.hh` discarded it — so `... streaming 0s` turning into `... asking 0s` was reconstructed as `askeaming 0s`, which no terminal ever showed. It surfaced only when a sabotage changed the line's length, which means any assertion on a line whose length changes could have been failing, or passing, for the wrong reason. `vt.hh` handles `DCH`, `ICH` and `ECH` now.
 - **An assertion that cannot fail is not one.** Two were caught before they ran: a request count compared against zero, true of any run at all, and an "Escape ends the attempt" check that could not fail without a build that made a second attempt the thing that would happen next.
@@ -815,15 +815,15 @@ Prefill is superlinear — doubling the prompt roughly triples the wait — and 
 - **Decode needs no attention at all.** At 9.6 to 20 tok/s, rendering a token at a time is free.
 - **The thirty seconds are now thirty seconds of a number that moves**, from the server, because the prefill loop that already asked every 256 tokens whether anyone was still listening (#402) now says how far it has got too. That makes the wait legible, not shorter.
 
-There is still no estimate, deliberately: prefill is superlinear and machine-dependent, so a number juanaco computed would be fabricated. What is shown is what jserve counted.
+There is still no estimate, deliberately: prefill is superlinear and machine-dependent, so a number juanaco computed would be fabricated. What is shown is what jicuna counted.
 
-**That replaying a conversation helps a small model in general.** Measured once, small: two dependent follow-ups against Qwen2.5-Coder-7B through jserve, each with the conversation and with `/new` before it. "Do the same for product()", after "in sum(), skip negative numbers", and "now do that in average() too", after a rename in count(). With the conversation it did what was meant both times. Without it, it changed nothing in one case and made an unrelated change in the other. Two cases on small files is a direction, not a rate.
+**That replaying a conversation helps a small model in general.** Measured once, small: two dependent follow-ups against Qwen2.5-Coder-7B through jicuna, each with the conversation and with `/new` before it. "Do the same for product()", after "in sum(), skip negative numbers", and "now do that in average() too", after a rename in count(). With the conversation it did what was meant both times. Without it, it changed nothing in one case and made an unrelated change in the other. Two cases on small files is a direction, not a rate.
 
-**That any endpoint but jserve works.** juanaco can send a key since #497, which is what Anthropic's compatibility layer needs, and that layer documents streaming, `stream_options` and tools as supported. No test here can establish that it answers: `make check` has no key and no network. Rate limits, `context_length` and the usage chunk's shape remain jserve's to promise and another server's to differ on.
+**That any endpoint but jicuna works.** juanaco can send a key since #497, which is what Anthropic's compatibility layer needs, and that layer documents streaming, `stream_options` and tools as supported. No test here can establish that it answers: `make check` has no key and no network. Rate limits, `context_length` and the usage chunk's shape remain jicuna's to promise and another server's to differ on.
 
 **That a session means the same to another model.** It is restored with the model it had, and nothing stops `--model` choosing a different one, which is then handed a conversation it did not have. That has not been tried live.
 
-**That two models can be resident at once.** jserve lists every model it was given, and #278's admission half is unbuilt, so choosing a second one is answered by whatever a failed allocation looks like — on this machine, a load that succeeds and pages. juanaco's part is to say so rather than appear to hang: a refused request is a transcript line with the server's reason, and a slow one is a clock that keeps counting.
+**That two models can be resident at once.** jicuna lists every model it was given, and #278's admission half is unbuilt, so choosing a second one is answered by whatever a failed allocation looks like — on this machine, a load that succeeds and pages. juanaco's part is to say so rather than appear to hang: a refused request is a transcript line with the server's reason, and a slow one is a clock that keeps counting.
 
 ## Deliberately absent
 

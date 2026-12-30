@@ -91,7 +91,7 @@ Machine learning
     where there is one.  Chat templates are rendered by evaluating the model's
     own Jinja2 template rather than by scanning it.
 
-    New programs: jchat, jalpaca (a curses front end), and jserve -- an
+    New programs: jchat, jalpaca (a curses front end), and jicuna -- an
     OpenAI-compatible endpoint, which aider drives end to end.
 
 Graphics

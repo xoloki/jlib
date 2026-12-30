@@ -197,7 +197,7 @@ Response request(const std::string& method,
  * `request()` above opens a socket, says `Connection: close`, reads the whole
  * response and hangs up. That is the right shape for the call this client was
  * written for -- one OAuth2 token exchange -- and the wrong one for a caller
- * that makes many: jcode asks a local jserve for a completion per edit, and
+ * that makes many: jcode asks a local jicuna for a completion per edit, and
  * paid a TCP handshake, and a TLS handshake where there is one, for each (#242).
  *
  * ## What it is not

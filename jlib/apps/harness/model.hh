@@ -198,7 +198,7 @@ struct state {
      * The most context the model in use takes; 0 when that is not known.
      *
      * **Not guessed for the server's default when several are offered.**
-     * jserve uses the first it was given, but nothing in the protocol says
+     * jicuna uses the first it was given, but nothing in the protocol says
      * so, and a ceiling taken from the wrong model is worse than "?" -- it is
      * the number #437's warning would be read against.
      */
@@ -222,7 +222,7 @@ struct state {
      * which changed in the same branch. `/mode whole` is a command away.
      *
      * **In between it was `whole`, as a workaround.** #447 pointed juanaco at
-     * a real jserve, and the `hunks` default failed on the first trivial
+     * a real jicuna, and the `hunks` default failed on the first trivial
      * edit: Qwen2.5-Coder-7B answered with `path/to/hello.cc` -- the prompt's
      * own example prefix pasted back -- and the edit was refused, because
      * `hunks_in` took the line before the marker raw and cleaned nothing.
@@ -360,17 +360,17 @@ struct state {
      * guess.** #451 measured 30.13 seconds between a 4096-token request and
      * its first token, about 93% of the whole wait, and from here that is
      * indistinguishable from a server that has died. So the status line says
-     * `waiting` unless the server says how far it has got -- jserve does,
+     * `waiting` unless the server says how far it has got -- jicuna does,
      * since #451, and then it is `reading N of M`; see prefill_done. Never a
      * guess dressed as a fact.
      */
     bool streaming = false;
 
     /**
-     * How far the server says prefill has got (#451), when it says: jserve
+     * How far the server says prefill has got (#451), when it says: jicuna
      * sends `: prefill DONE TOTAL` between chunks, and that turns `waiting`
      * into something true -- `reading 2048 of 4096`. Zero `total` when
-     * nothing has been said, which is every server but jserve and every
+     * nothing has been said, which is every server but jicuna and every
      * prompt too short to be chunked.
      */
     std::size_t prefill_done = 0;

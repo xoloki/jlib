@@ -889,7 +889,7 @@ static void the_cache_changes_nothing() {
  *
  * #283. A long prompt is chunked, and the chunk loop emits no tokens, so the
  * per-token callback -- the only place generation asked whether anybody was
- * still listening -- cannot fire for the length of it. jserve held the model
+ * still listening -- cannot fire for the length of it. jicuna held the model
  * through the whole prefill of a prompt whose client had already gone.
  *
  * Synthetic and tiny: one layer, d_model 8, so 600 tokens of prefill is
@@ -919,7 +919,7 @@ static void prefill_stops_when_asked() {
 
     // The chunked path is the *cached* one -- without a cache each forward
     // re-reads the whole prompt, so there is nothing to chunk and nowhere to
-    // stop.  jserve's sessions are cached; this makes the synthetic one match.
+    // stop.  jicuna's sessions are cached; this makes the synthetic one match.
     m.enable_cache();
 
     // Above the 256-token chunk, and not a multiple of it: 600 chunks twice
@@ -982,7 +982,7 @@ static void prefill_stops_when_asked() {
        std::to_string(asked) + " asks");
 
     // And it produced nothing.  Returning the prompt is what the caller gets
-    // for an abandoned generation; what matters to jserve is that the model
+    // for an abandoned generation; what matters to jicuna is that the model
     // came back rather than what it came back with.
     ok("  and no tokens were generated", cut.size() == prompt.size(),
        std::to_string(cut.size()) + " vs " + std::to_string(prompt.size()));

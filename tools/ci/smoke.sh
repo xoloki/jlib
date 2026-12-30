@@ -42,7 +42,7 @@ done
 [ "$n" -gt 5 ] || fail "there are $n programs in the packages"
 ok "$n programs have all of their libraries"
 
-for p in jhttpd jynx jicama jmail jserve; do
+for p in jhttpd jynx jicama jmail jicuna; do
     "$p" --help > /tmp/help 2>&1 || { cat /tmp/help; fail "$p --help"; }
 done
 ok "and start"

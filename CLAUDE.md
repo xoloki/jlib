@@ -82,7 +82,7 @@ Dependency direction: `sys` ← `util` ← `crypt` ← `net`; `gl` ← `glu` ←
   MNIST. Its error rule is on purpose not backpropagation (#141).
 - `jjoystick`, `jjoy2xev` — Linux joystick → X events, with `*-{axes,buttons}-*.map`
   data files for WoW / KSP / SW:TOR on PS3 and X360 pads.
-- `jserve` — an OpenAI-compatible endpoint over `ai::engine` and
+- `jicuna` — an OpenAI-compatible endpoint over `ai::engine` and
   `net::http::server`, so a coding harness can drive jlib's inference.
   **aider works against it end to end**, in its `whole` edit format, which is
   the one that needs no tool calling. Asynchronous since #218: tokens stream
@@ -278,7 +278,7 @@ and `run_until_complete` exists so that a synchronous caller stays synchronous.
 A mail client with one connection blocking in its own thread is fine; the
 machinery is there for the things that are not.
 
-**`jserve` is the exception, and it was migrated later and on purpose** (#218).
+**`jicuna` is the exception, and it was migrated later and on purpose** (#218).
 It is the one thing here that wanted what async bought: a coding harness makes
 many requests, and it had been paying a TCP and TLS handshake for each. Its
 token loop is the shape the architecture asks for -- inference on a thread of
@@ -309,7 +309,7 @@ each because the one before it made the next worth having: keep-alive (which
 found three latent defects in `sys` that only a reused connection could reach —
 a missing `TCP_NODELAY` worth ~44ms per TLS connection, an unguarded
 `cancel_token`, and `stop()` tearing connections down on the caller's thread);
-chunked output; `jserve` converted to async; route patterns with 405; HEAD and
+chunked output; `jicuna` converted to async; route patterns with 405; HEAD and
 conditional requests; a static file handler; streamed file bodies; and byte
 ranges.
 

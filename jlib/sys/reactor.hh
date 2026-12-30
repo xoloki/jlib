@@ -118,7 +118,7 @@ class reactor_backend;
  * reactor is one thread driving every connection, every timer and every
  * cross-thread handoff, so anything that waits there stops all of them, and
  * anything that waits *forever* there stops them forever -- including whatever
- * would have released the thing being waited on. That is jserve#273: a mutex
+ * would have released the thing being waited on. That is jicuna#273: a mutex
  * taken on the reactor, and a server that never answered again.
  *
  * The value of asking is that it **does not need contention to fire**. #273

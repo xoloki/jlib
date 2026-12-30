@@ -56,7 +56,7 @@ What a header cannot hold is the shape that spans several of them, and that is i
 | [jicama.md](docs/jicama.md) | mail in the terminal: signing in, its keys, and what a mail may not make it do |
 | [jmail.md](docs/jmail.md) | mail for scripts: whose it can read, what it prints, and what it is careful of |
 | [ai.md](docs/ai.md) | the transformer, the backend, and the network that trains from scratch |
-| [jserve.md](docs/jserve.md) | an OpenAI-compatible endpoint over a local model |
+| [jicuna.md](docs/jicuna.md) | an OpenAI-compatible endpoint over a local model |
 | [jchat.md](docs/jchat.md) | talking to one from a terminal |
 | [jalpaca.md](docs/jalpaca.md) | the same, with a transcript, and why that is a second program |
 | [jcode.md](docs/jcode.md) | the coding harness, its two edit formats, and the write that is deliberately not a tool |

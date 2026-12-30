@@ -22,6 +22,6 @@ curses owns both halves. Doing it by hand with `tcsetattr` is about forty lines 
 
 ## The cost, stated
 
-**It is the only program here with no test in `make check`.** jserve, jchat, jcode and jhttpd all have one; this has none — which is the same fact as the first section, seen from the other side. The argument that a curses program cannot be driven down a pipe is also the reason nothing drives this one.
+**It is the only program here with no test in `make check`.** jicuna, jchat, jcode and jhttpd all have one; this has none — which is the same fact as the first section, seen from the other side. The argument that a curses program cannot be driven down a pipe is also the reason nothing drives this one.
 
 A harness that *can* test it exists — a pty with a terminal emulator on the other end, so an assertion is made against a rendered screen rather than a byte stream — and it lives outside the repository, which is **#247**. Until that lands, changes here are checked by running it.

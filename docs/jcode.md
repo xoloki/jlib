@@ -3,9 +3,9 @@
 A map. Every type named here is documented at its declaration, and where the two disagree the header is right.
 
 - `jlib/apps/harness/jcode.hh`, `jcode.cc`, and `jlib/apps/jcode_main.cc`
-- `docs/jserve.md` — the server it talks to
+- `docs/jicuna.md` — the server it talks to
 
-A coding harness over jserve: read the files, lay out a request that fits, send it down a connection that stays open, stream the reply, read the edits out of it, and put them on disk after saying what will happen.
+A coding harness over jicuna: read the files, lay out a request that fits, send it down a connection that stays open, stream the reply, read the edits out of it, and put them on disk after saying what will happen.
 
 **It asks before it writes**, unless `--yes`, and before a few things even then: reading what may hold a secret, and editing `AGENTS.md` or `CLAUDE.md`. Nothing in `.git` is read or written at all. The rules are in `harness/rules.hh` and are described in [juanaco.md](juanaco.md#what-a-model-may-do) (#519). A harness that writes without asking is fine when version control is watching and reckless when it is not, and jcode cannot tell which it is in. `--dry-run` decides everything and writes nothing.
 
@@ -19,7 +19,7 @@ This is the part worth understanding, and the reason both exist (#348):
 | needs tool calling | no | no |
 | how it goes wrong | **by omission, into the file** | **by not matching, into a refusal** |
 
-**`hunks` is the default, measured** (#480). With the build loop on, against Qwen2.5-Coder-7B through jserve, `tools/edit-formats` found hunks 9 of 10 correct in under two minutes a case, at about 150 tokens a reply. A whole-file attempt took six to ten minutes and 1,500 to 2,300 tokens, and a build loop multiplies that by its retries, so whole format is not usable in one. `--format whole` is a flag away, and it is still the one aider was verified against. The library's own defaults, `system_prompt()` and `lay_out()`, stay `whole`: they are API, and every caller in the tree says which it wants.
+**`hunks` is the default, measured** (#480). With the build loop on, against Qwen2.5-Coder-7B through jicuna, `tools/edit-formats` found hunks 9 of 10 correct in under two minutes a case, at about 150 tokens a reply. A whole-file attempt took six to ten minutes and 1,500 to 2,300 tokens, and a build loop multiplies that by its retries, so whole format is not usable in one. `--format whole` is a flag away, and it is still the one aider was verified against. The library's own defaults, `system_prompt()` and `lay_out()`, stay `whole`: they are API, and every caller in the tree says which it wants.
 
 A whole-file reply that quietly drops a function writes a file missing a function, and nothing notices until something fails to build. A hunk whose `search` text is not in the file cannot be applied, so it is refused and said out loud. A block with nothing in SEARCH makes a file that is not there (#565). What was refused goes back to the model with the reason, as one of the `--attempts` (#572). `search` is the text **as it is now, exactly** — not a pattern and not a paraphrase — and `apply()` refuses a hunk it cannot find *and one it finds twice*, rather than guessing which was meant.
 
@@ -116,7 +116,7 @@ filename-and-fence rules, for the same reason.
 jcode does not choose its own files: the layout decides what fits in the
 request, and a file nobody named is a file the model never sees.
 
-It does not link `ai::engine`. It speaks the OpenAI wire format to jserve,
+It does not link `ai::engine`. It speaks the OpenAI wire format to jicuna,
 which is what lets it point at a hosted model instead without knowing the
 difference — and is why `--url` is a flag rather than a default that could
 reach past the machine.

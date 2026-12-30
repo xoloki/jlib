@@ -384,7 +384,7 @@ public:
      * deadlock, because the thread being asked to wait is the thread that
      * would drain the queue.
      *
-     * jserve#273 is what this looks like when nobody checks: a lock taken on
+     * jicuna#273 is what this looks like when nobody checks: a lock taken on
      * the reactor, and a server that never answered again.
      */
     bool wait(Predicate pred) {

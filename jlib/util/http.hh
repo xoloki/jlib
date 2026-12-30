@@ -322,13 +322,13 @@ typedef std::function<bool(std::string_view)> body_sink;
  *
  * **A `bool` here would have been a design error**, and the tree has already
  * paid for that one: #218 records that a callback cannot `co_await`, which is
- * why ai::generate taking one forced jserve's token loop onto a thread of its
+ * why ai::generate taking one forced jicuna's token loop onto a thread of its
  * own with a relay to report back. A sink that cannot await cannot write what
  * it was given anywhere that suspends, so a server streaming a request body
  * onward would have to buffer the whole thing -- which is the exercise.
  *
  * It costs a coroutine frame per block: **20.2 ns**, measured against 2.8 ns
- * for the plain form. A token from jserve takes ~19 ms to produce, so the
+ * for the plain form. A token from jicuna takes ~19 ms to produce, so the
  * frame is one part in a million of what delivered the block to it.
  */
 typedef std::function<sys::task<bool>(std::string_view)> async_body_sink;

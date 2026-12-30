@@ -11,7 +11,7 @@ This is a map. Every type named here is documented at its declaration, and where
 - `jlib/ai/neural.hh` — the from-scratch network
 - `jlib/ai/openai.hh` — talking to somebody else's model
 - `jlib/ai/anthropic.hh` — the same, by Anthropic's own protocol
-- `docs/jserve.md` — the servers built on this
+- `docs/jicuna.md` — the servers built on this
 
 ## The device is a parameter, not a copy of the code
 
@@ -93,7 +93,7 @@ It has an unexplained wall. Five hidden layers train; six do not. Three fixes mo
 
 ## Talking to somebody else's model
 
-`openai.hh` is a client for the OpenAI-shaped API — the same shape jserve serves, which is what lets jcode point at either a local model or a hosted one without knowing which. It includes the event-stream reader for streamed completions, which has to reassemble server-sent events across block boundaries because a block is not a message.
+`openai.hh` is a client for the OpenAI-shaped API — the same shape jicuna serves, which is what lets jcode point at either a local model or a hosted one without knowing which. It includes the event-stream reader for streamed completions, which has to reassemble server-sent events across block boundaries because a block is not a message.
 
 `anthropic.hh` is the client's half of Anthropic's own protocol, `POST /v1/messages`, which has a cache where the other has none (#548). It takes the same turns and gives the same `openai::answer`, so that a loop need not know which of the two it speaks. What is new is `message::blocks`: a reply as the server sent it, which has to go back unchanged while its tools are being run, since what the model thought is in it and is tied to all that was said before.
 

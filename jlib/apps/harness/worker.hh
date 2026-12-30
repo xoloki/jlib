@@ -235,7 +235,7 @@ std::vector<std::string> first_lines(const std::string& text, std::size_t most);
  * in their own thread. This is a single connection in its own thread. So is
  * the build, and so is the write.
  *
- * `sys::relay` is the established shape for exactly that -- jserve uses it
+ * `sys::relay` is the established shape for exactly that -- jicuna uses it
  * for the same purpose -- and what it gives that a bare `std::thread` does
  * not is a **descriptor**: output arrives with a byte down a pipe, so the
  * curses loop can drain it between keystrokes without a condition variable

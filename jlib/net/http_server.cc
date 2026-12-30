@@ -2999,7 +2999,7 @@ sys::task<void> server::async_responder::send(const response& r) {
     // **A whole response carries its own length, so it can be followed.**
     // This used to serialise with str()'s default, which is close -- so every
     // route that could stream but answered whole shut the connection, and
-    // jserve's non-streaming completions did exactly that.  Found by pointing
+    // jicuna's non-streaming completions did exactly that.  Found by pointing
     // curl at two of them and watching the second say close.
     m_persist = m_want_persist;
 

@@ -572,7 +572,7 @@ static void heard_by_the_operator(http::server& s) {
  * The case it exists for is a handler that produces one whole answer after a
  * long time: it writes nothing until it finishes, so the failed write that
  * tells a *streaming* handler its client left never happens, and it spends the
- * whole time on a reply nobody will read. jserve's non-streaming path holds a
+ * whole time on a reply nobody will read. jicuna's non-streaming path holds a
  * model for the length of a generation on exactly that basis.
  *
  * Driven with a raw socket because the point is to hang up **mid-request**,
