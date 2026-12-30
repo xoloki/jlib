@@ -296,14 +296,27 @@ static void a_mail(imapserver::server& s, const httpserver::server& web, bool ke
     j.keys("/there\r");
     ok("/ finds words in it", j.says("1 of 1: there"), j.dump());
 
-    j.keys("J");
-    ok("J has the next one", j.opened("Lunch"), j.dump());
+    j.keys("j");
+    ok("j has the next one", j.opened("Lunch"), j.dump());
     j.keys("v");
     ok("and v what that is made of", j.titled("Source") && j.shows("Subject: Lunch"), j.dump());
     j.keys("v");
     j.not_titled("Source");
-    j.keys("K");
-    ok("and K the one before", j.opened("Newest"), j.dump());
+    j.keys("k");
+    ok("and k the one before", j.opened("Newest"), j.dump());
+    j.keys("J");
+    ok("capitals are for nothing", j.says("Nothing is done by J") && j.opened("Newest"), j.dump());
+    j.keys("z");
+    j.shows("quoted line 9");
+    j.keys(DOWN);
+    ok("and Down is a line of this one", j.until([](const tests::vt& v) { return !has(v.row(2), "Newest") && has(v.row(2), "==="); }), j.dump());
+    j.keys("gz");
+    j.keys("v");
+    j.titled("Source");
+    j.keys("j");
+    ok("as j is in its source, which has no next", j.until([](const tests::vt& v) { return has(v.row(2), "To: ") && has(v.row(0), "Source"); }), j.dump());
+    j.keys("v");
+    j.not_titled("Source");
     j.keys(LEFT);
     ok("Left is the list, where it was", j.titled("unread") && j.says("ann@x.example"), j.dump());
 
@@ -719,7 +732,7 @@ static void from_whom(imapserver::server& s) {
     ok("and where that cannot be scrolled away", j.says("info@bank.example   localhost says that it is not from there"), j.dump());
     j.keys("t");
     ok("as text too", j.until([](const tests::vt& v) { return has(v.row(2), "says that this is not from bank.example"); }), j.dump());
-    j.keys("J");
+    j.keys("j");
     ok("one that is says nothing", j.opened("Genuine") && j.says("info@bank.example") && !j.screen().shows("localhost says"), j.dump());
     j.keys("q");
     j.ended();
@@ -766,7 +779,7 @@ static void saving(imapserver::server& s) {
     for(const auto& f : std::filesystem::directory_iterator(there, e)) { n++; (void)f; }
     ok("and there is nothing else", n == 4, std::to_string(n));
 
-    j.keys("J");
+    j.keys("j");
     j.opened("None");
     j.keys("s");
     ok("where there is nothing it says so", j.says("Nothing came with this mail"), j.dump());

@@ -35,7 +35,7 @@ The newest is on top, and a dot is before those that have not been read. The tim
 
 | key | what it does |
 | --- | --- |
-| Down, Up, Space, `b`, `g`, `G` | go through it. Going on past the last fetches more that are older |
+| Down, Up, `j`, `k`, Space, `b`, `g`, `G` | go through it. Going on past the last fetches more that are older |
 | Enter | open the mail |
 | `/` | the mails that have some words in them. The server does the looking |
 | `o` | the folders |
@@ -62,7 +62,7 @@ A mail that is HTML is shown as [jynx](jynx.md) shows a page, and most of the ke
 | `t` | the plain text of a mail that came as both, and back |
 | `v` | what the mail is made of, and back |
 | `/`, `n`, `N` | look for words in it |
-| `J`, `K` | the next mail in the list, or the one before |
+| `j`, `k` | the next mail, or the one before, as in the list. Down and Up go through this one |
 | `d`, `a`, `U`, `u` | as in the list. After `d` and `a` the next mail is opened |
 | `r`, `R`, `m` | as in the list |
 | Left | back to the list |
