@@ -3394,6 +3394,9 @@ static void rules_held() {
     may.say = [&](const std::string& l) { told.push_back(l); };
 
     const auto tool = [&](const std::string& name, const std::string& build = "") {
+        // Which is not in the box where there is a shell, and is made all the same.
+        if(name == "build") return jcode::build_tool(root, build, may);
+
         for(const jcode::tool& t : jcode::toolbox(root, build, 65536, may)) if(t.name == name) return t;
 
         return jcode::tool();
@@ -3815,21 +3818,31 @@ static void rules_held() {
                 r = run("/usr/bin/cc --version");
                 ok("  and nothing of how macOS looks for a compiler", r.find("xcodebuild[") == std::string::npos, r);
 
-                const char* const had = std::getenv("TMPDIR");
-                const std::string was = had ? had : "";
-                char fresh_one[] = "/tmp/jlib_jcode_XXXXXX";
+                r = tool("build", "/usr/bin/cc --version").run("{}");
+                ok("  nor in a build", r.find("exit ") == 0 && r.find("xcodebuild[") == std::string::npos, r);
+            }
 
-                if(::mkdtemp(fresh_one)) {
-                    ::setenv("TMPDIR", fresh_one, 1);
-                    r = tool("build", "/usr/bin/cc --version").run("{}");
-                    ok("  nor in a build", r.find("exit ") == 0 && r.find("xcodebuild[") == std::string::npos, r);
+            // The build, which is one of these where there are any.
+            {
+                std::vector<std::string> names;
+                for(const jcode::tool& t : jcode::toolbox(root, "echo built", 65536, may)) names.push_back(t.name);
+                ok("with a shell there is no other way to build", std::count(names.begin(), names.end(), "run") == 1 && std::count(names.begin(), names.end(), "build") == 0);
+                ok("  and it is told what the build is", (tool("run", "echo built").description.find("The project is built with `echo built`") != std::string::npos) == sandbox &&
+                   tool("run").description.find("The project is built") == std::string::npos);
 
-                    if(had) ::setenv("TMPDIR", was.c_str(), 1); else ::unsetenv("TMPDIR");
+                if(sandbox) {
+                    asked.clear();
+                    for(const jcode::tool& t : jcode::toolbox(root, "echo built", 65536, may))
+                        if(t.name == "run") r = t.run("{\"command\":\"echo built\",\"writes\":true}");
+                    ok("  which nobody is asked about", r == "exit 0\nbuilt\n" && asked.empty(), r);
 
-                    std::error_code ignored;
-                    std::filesystem::remove_all(fresh_one, ignored);
+                    r = tool("build", "/bin/pwd").run("{}");
+                    ok("  nor where it is run: in the project", r == run("/bin/pwd") && r.find("/root\n") != std::string::npos, r);
+
+                    r = tool("build", "printenv TMPDIR").run("{}");
+                    ok("one is run where the other is", r == run("printenv TMPDIR") && r.find("/juanaco-") != std::string::npos, r);
+                    ok("  and it is told to ask for no more than it needs", tool("run").description.find("only for the part that needs it") != std::string::npos);
                 }
-                else ok("  a directory to build with", false);
             }
 
             r = run("seq 1 30");
@@ -4050,6 +4063,16 @@ static void rules_held() {
                 ok("  a command", run("true; echo forbidden").find("is not allowed here") != std::string::npos);
                 ok("  one that is not to be run outside", run("echo not-there").find("is not allowed here") != std::string::npos);
                 ok("  a build that is not", tool("build", "echo built").name.empty());
+
+                {
+                    // And where it is confined, which a rule about `outside` is not about.
+                    jcode::guard no = may;
+                    no.how.box.on = true;
+                    rules::rule d;
+                    rules::parse(rules::answer::deny, "run echo made*", "here", d);
+                    no.gate.add(d);
+                    ok("  nor one that is not to be run at all", jcode::build_tool(root, "echo made", no).name.empty() && !jcode::build_tool(root, "echo other", no).name.empty());
+                }
 
                 if(sandbox) {
                     r = run("cat secrets/a; mv secrets s; cat s/a; echo x >> kept/a; echo and on");
@@ -4371,9 +4394,7 @@ static void rules_held() {
                 fresh();
 
                 const auto build = [&](const std::string& what) {
-                    for(const jcode::tool& t : jcode::toolbox(repo, "cat " + repo + "/" + what, 65536, may))
-                        if(t.name == "build") return t.run("{}");
-                    return std::string();
+                    return jcode::build_tool(repo, "cat " + repo + "/" + what, may).run("{}");
                 };
 
                 ok("a build does not see a secret that git ignores", build(".env").find("hunter2") == std::string::npos &&

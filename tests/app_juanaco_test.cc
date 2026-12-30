@@ -2652,7 +2652,8 @@ static void rest_of_the_session(place& at) {
                            "echo x > " + tr.path + "/.git/hook || exit 1\n"
                            "test ! -e " + tr.path + "/slow || sleep 60\n");
 
-        const std::vector<std::string> flags = { "--build", "sh " + tr.path + "/build.sh", "--loop" };
+        // Where there is no shell, which would have this instead.
+        const std::vector<std::string> flags = { "--build", "sh " + tr.path + "/build.sh", "--loop", "--no-commands" };
 
         sc.calls = { { "c1", "build", "{}" } };
         sc.calls_each_prompt = true;
@@ -3553,7 +3554,7 @@ static void rest_of_the_session(place& at) {
 
     {
         // Read, and then built, in one prompt.
-        std::unique_ptr<tests::pty> p = start({ "--no-sandbox", "--build", "echo building", "--loop" });
+        std::unique_ptr<tests::pty> p = start({ "--no-sandbox", "--no-commands", "--build", "echo building", "--loop" });
 
         sc.calls = { { "c1", "read_file", R"({"path":".env"})" }, { "c2", "build", "{}" } };
         sc.calls_each_prompt = true;
@@ -3593,7 +3594,7 @@ static void rest_of_the_session(place& at) {
         // Back again, it has still read it, and nothing is agreed to.
         sc.calls = { { "c1", "build", "{}" } };
 
-        p = start({ "--no-sandbox", "--build", "echo building", "--loop", "--resume" });
+        p = start({ "--no-sandbox", "--no-commands", "--build", "echo building", "--loop", "--resume" });
 
         ok("a resumed session has still read it",
            asks(*p, "build it").find("? run echo building? .env was read") == 0, shown(*p).dump());
@@ -3615,7 +3616,7 @@ static void rest_of_the_session(place& at) {
 
         quit(*p);
 
-        p = start({ "--no-sandbox", "--build", "echo building", "--loop", ".env" });
+        p = start({ "--no-sandbox", "--no-commands", "--build", "echo building", "--loop", ".env" });
 
         ok("one that you offer it is read as well",
            asks(*p, "build it").find("? run echo building? .env was read") == 0, shown(*p).dump());
@@ -3625,6 +3626,32 @@ static void rest_of_the_session(place& at) {
 
         sc.calls.clear();
         sc.calls_each_prompt = false;
+    }
+
+    // **What is built after an edit does not hang on the tool** (it is not there
+    // beside a shell), and is held to the same as a command.
+    {
+        tr.put("check.sh", "echo \"in $TMPDIR\"; grep -q right a.cc\n");
+
+        std::unique_ptr<tests::pty> p = start({ "--no-sandbox", "--yes", "--build", "sh check.sh", "--loop" });
+
+        sc.calls.clear();
+        const int first = sc.requests + 1;
+
+        sc.asks = [&](int, const std::string&) {
+            sc.content = std::string("a.cc\n```\n") + (sc.requests > first ? "right" : "wrong") + "\n```\n";
+            return std::vector<oa::call>();
+        };
+
+        // The first prompt that could write code and have it run is asked about.
+        std::string q = asks(*p, "put it right");
+        if(!q.empty()) { p->send("y"); until(*p, [&](const tests::vt& v) { return v.shows("sh check.sh` passes") || v.shows("out of attempts"); }, 20.0); }
+
+        ok("with a shell an edit is built all the same, and one that fails is mended", tr.get("a.cc") == "right\n" && shown(*p).shows("and `sh check.sh` passes"), shown(*p).dump());
+        ok("  and there is no tool for it", sc.last_body.find("\"name\": \"build\"") == std::string::npos && sc.last_body.find("\"name\": \"run\"") != std::string::npos);
+
+        sc.asks = nullptr;
+        quit(*p);
     }
 
     {

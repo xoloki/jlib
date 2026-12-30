@@ -447,18 +447,23 @@ It is refused above the sections and there is no flag for it, because there it w
 
 ### Where a build runs
 
-**In the operating system's own sandbox** (#520), `harness/sandbox.hh`, on macOS. jcode's does as well.
+**In the operating system's own sandbox** (#520), `harness/sandbox.hh`, on macOS. jcode's does as well. **A command that a model runs goes the same way**, in the project's root and with the same `$TMPDIR`. A model that has a shell is told what the build is and has no tool of its own for it; with `commands = off`, and in jcode, there is one. The build after an edit, `loop`, is juanaco's to run and there either way.
+
+**With a shell and a model that knows its way about, neither `build` nor `loop` is needed.** It finds out from the project how that is built, and builds what it has changed. Of 71 prompts here with Opus 5.6, the loop ran some dozen times and never found anything, three of them after a change to nothing but documentation. They are for a small model on this machine, which may well say that it is done with what does not compile, and for where there is no shell. `allow = run make -C build*` is for not being asked about any of them, where that is still asked.
 
 | | |
 | --- | --- |
 | the project | read and written, but for `.git`, which is only read by a build: a hook in it is a program that git would run later, outside |
-| the temporary directories | read and written |
+| `/tmp`, and a `$TMPDIR` of juanaco's own in it | read and written |
+| what macOS keeps for your programs, your own temporary and cache directories | nothing: `git`, `cc` and `make` find out there which program they are, and would run what a build had put there |
 | compilers, headers and all else outside of your home directory | read |
 | the rest of your home directory | nothing, not even what is there |
 | this machine | connected to and listened on, for tests that have a server |
 | other machines | not reached, and no name is looked up, which can carry something out by itself |
 | the Keychain, and opening or starting anything outside of the sandbox | refused |
 | the GPU | none: it is reached through the same services |
+
+**A program that has to have the user's own directories does not work in there.** They were open until somebody looked at what is in them: whoever can write to that one file chooses what you run the next time you type `git`, outside of any sandbox. `sandbox-write` can open one that a project needs, by its path.
 
 It has no input, a session of its own and so not your terminal, and what it leaves running is ended with it. Escape ends it at once.
 

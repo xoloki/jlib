@@ -105,8 +105,9 @@ std::string parse_network(const std::string& text, network& into);
 const std::string& missing();
 
 /**
- * A directory for those that only read, there until this program ends. Empty if
- * none could be made. **Whatever is in it was written by a model.**
+ * A directory that is the `$TMPDIR` of all that is confined, there until this
+ * program ends. Empty if none could be made. **Whatever is in it was written by
+ * a model**, and so it is not the user's own, which other programs believe.
  */
 const std::string& scratch();
 
@@ -124,8 +125,10 @@ struct manner {
     /** It changes nothing; see above. Only a sandbox can hold it to that. */
     bool reads_only = false;
 
-    /** Its `$TMPDIR` is the one that those have, so that what one of them made
-     *  there can be put in the project. */
+    /** Its `$TMPDIR` is scratch(), though nothing confines it. One that is
+     *  confined always has that, so that what one of them made there can be put
+     *  in the project by another. **And it can name what it needs** when it
+     *  fails, being a command and not the build; see explain(). */
     bool shares_scratch = false;
 
     /**
@@ -201,9 +204,9 @@ outcome run(const std::vector<std::string>& argv, const std::string& root, const
  *
  * `/usr/bin/cc`, `make` and `git` ask `xcrun` where the real one is. In here that
  * complains of what is closed to it, until the answer is in `$TMPDIR`, and what
- * it says would be sent to a model with the rest. It is tried once for each
- * `$TMPDIR`, and not again if it was stopped or took too long, and does nothing
- * where there is no sandbox or no Xcode. It never throws.
+ * it says would be sent to a model with the rest. It is tried once, all of them
+ * having the same `$TMPDIR`, and not again if it was stopped or took too long, and
+ * does nothing where there is no sandbox or no Xcode. It never throws.
  *
  * @param how what is about to be run
  */

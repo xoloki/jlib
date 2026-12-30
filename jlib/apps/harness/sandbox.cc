@@ -152,19 +152,36 @@ std::vector<std::string> repository(const std::string& root) {
     return all;
 }
 
-/** Where this user's temporary files go. */
-std::vector<std::string> temporary() {
-    std::vector<std::string> all{ real("/tmp") };
+/**
+ * Where macOS has this user's programs keep what they will want again, each in
+ * a directory with no other user's: closed, like a home directory.
+ *
+ * **What is in there is believed.** `/usr/bin/git`, `cc` and `make` go by a file
+ * there that says where the real ones are, so that whoever can write to it
+ * chooses what the user runs next, with nothing to hold it. There are more of
+ * that kind than anybody has a list of. And to read, there are address books.
+ */
+std::set<std::string> personal() {
+    std::set<std::string> all;
 
 #if defined(__APPLE__)
     for(const int which : { _CS_DARWIN_USER_TEMP_DIR, _CS_DARWIN_USER_CACHE_DIR }) {
         char at[PATH_MAX];
 
-        if(::confstr(which, at, sizeof(at)) > 0) all.push_back(real(at));
+        if(::confstr(which, at, sizeof(at)) == 0) continue;
+
+        std::string dir = real(at);
+
+        while(dir.size() > 1 && dir.back() == '/') dir.pop_back();
+
+        // The one that both are in, where they are where they are expected.
+        const std::size_t up = dir.rfind('/');
+
+        if(dir.compare(0, 21, "/private/var/folders/") == 0 && up > 21) dir.resize(up);
+
+        if(dir != "/" && dir != real("/tmp")) all.insert(dir);
     }
 #endif
-
-    for(std::string& t : all) while(t.size() > 1 && t.back() == '/') t.pop_back();
 
     return all;
 }
@@ -256,7 +273,7 @@ std::vector<std::string> surroundings(bool confined, const manner& how) {
         all.push_back(name + "=" + value);
     };
 
-    if((confined && how.reads_only) || how.shares_scratch) set("TMPDIR", scratch());
+    if(confined || how.shares_scratch) set("TMPDIR", scratch());
 
     if(!how.front.empty()) {
         const char* const path = std::getenv("PATH");
@@ -566,10 +583,12 @@ profile profile_for(const std::string& root, const manner& how, const std::strin
     else {
         line("(allow file-read*)");
 
-        writable = temporary();
+        // Where a program puts what it does not look for again. $TMPDIR is in it.
+        writable = { real("/tmp") };
     }
 
     for(const std::string& h : homes()) line("(deny file-read* (subpath " + name(h) + "))");
+    for(const std::string& d : personal()) line("(deny file-read* file-write* (subpath " + name(d) + "))");
 
     for(const std::string& r : s.read) readable.push_back(real(r));
     for(const std::string& w : s.write) (how.reads_only ? readable : writable).push_back(real(w));
@@ -749,20 +768,19 @@ void find_compiler(const std::string& root, const manner& how) {
     if(!(how.box.on || how.reads_only) || !missing().empty()) return;
 
     static std::mutex one;
-    static std::set<std::string> tried;
-
-    const bool shares = how.reads_only || how.shares_scratch;
-    const char* const theirs = std::getenv("TMPDIR");
+    static bool tried = false;
 
     // Held while it looks, so that another waits for the answer.
     const std::lock_guard<std::mutex> lock(one);
 
-    if(!tried.insert(shares ? scratch() : theirs ? theirs : "").second) return;
+    if(tried) return;
+
+    tried = true;
 
     manner looks;
 
     looks.box = how.box;
-    looks.reads_only = shares;
+    looks.reads_only = true;
     looks.kept_back = how.kept_back;
     looks.unread = how.unread;
     looks.unwritten = how.unwritten;
@@ -791,8 +809,8 @@ std::string explain(const manner& how) {
                "\"writes\": true, and a path outside of it is to be named in \"also_reads\". What cannot work in "
                "a sandbox at all is to be asked for with \"outside\".]";
 
-    return std::string("[This ran in a sandbox: it can write only in the project and the temporary "
-                       "directories, but not in .git (a git command that the user agrees to can, but for hooks, "
+    return std::string("[This ran in a sandbox: it can write only in the project, in $TMPDIR "
+                       "and in /tmp, but not in .git (a git command that the user agrees to can, but for hooks, "
                        "config and rebases), cannot read the user's home directory or files that may "
                        "hold secrets, and ") +
            (s.reach == network::none ? "has no network"
@@ -812,7 +830,7 @@ std::vector<std::string> describe(const settings& s) {
         return { "nothing is confined, so a build or a command is asked about each time: " + missing() };
 
     std::vector<std::string> all{
-        "a build, or a command that writes, is confined: it writes in the project, but not in .git, and in the temporary directories",
+        "a build, or a command that writes, is confined: it writes in the project, but not in .git, and in /tmp",
         std::string("  and ") + (s.reach == network::none ? "has no network"
                                  : s.reach == network::loopback ? "connects to this machine only"
                                                                 : "has the network") +
