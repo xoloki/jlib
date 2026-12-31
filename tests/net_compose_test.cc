@@ -135,6 +135,12 @@ static void names() {
     }
 
     net::draft d = some();
+    d.to = { { "", "=?a?q?b@c?=" }, { "Ann", "a=?u?q?x@c" }, { "", "d?=@example.com" } };
+    const auto odd = net::mailbox::parse_header(util::Headers(net::compose(d))["To"], net::strict());
+    ok("addresses that look like an encoded word", odd.size() == 3 && odd[0].addr().str() == "=?a?q?b@c?=" && odd[1].addr().str() == "a=?u?q?x@c" && odd[2].addr().str() == "d?=@example.com",
+       net::compose(d));
+
+    d = some();
     std::string longest;
     for(int i = 0; i < 100; i++) longest += "\xe5\xb1\xb1";
     d.to = { { longest, "ann@example.com" } };

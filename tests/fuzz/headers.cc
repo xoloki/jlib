@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 using jlib::util::Headers;
 
@@ -61,6 +62,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
             JLIB_FUZZ_CHECK(jlib::net::mailbox::parse_header(f.value(), jlib::net::lenient()).size() <= signs, in);
         }
         catch(jlib::net::address::exception&) {}
+
+        // Whom it is to is what the grammar says, whatever their names are.
+        std::vector<jlib::net::mailbox> plain;
+        try { plain = jlib::net::mailbox::parse_list(f.value(), jlib::net::lenient()); }
+        catch(jlib::net::address::exception&) { continue; }
+
+        const auto named = jlib::net::mailbox::parse_header(f.value(), jlib::net::lenient());
+        JLIB_FUZZ_CHECK(named.size() == plain.size(), in);
+        for(std::size_t i = 0; i < plain.size(); i++) JLIB_FUZZ_CHECK(named[i].addr().str() == plain[i].addr().str(), in);
     }
 
     // What somebody writes comes back, and is one header whatever is in it.

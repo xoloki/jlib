@@ -24,6 +24,8 @@
 #include <jlib/util/abnf.hh>
 #include <jlib/util/encoded_word.hh>
 
+#include <algorithm>
+#include <exception>
 #include <set>
 #include <string>
 
@@ -462,61 +464,143 @@ std::vector<mailbox> mailbox::parse_header(std::string_view s)
 
 std::vector<mailbox> mailbox::parse_header(std::string_view s, const policy& p)
 {
-    // Each encoded word is one atom while the addresses are read: a mark that is
-    // nowhere in there, and its number.
-    std::string mark = "=w";
-    while(s.find(mark) != s.npos) mark += 'w';
+    // As it is written, which says who it is to or from if it can be read.
+    std::vector<mailbox> plain;
+    std::exception_ptr why;
+
+    try { plain = parse_list(s, p); }
+    catch(exception&) { why = std::current_exception(); }
+
+    const auto decoded = [](std::vector<mailbox> all) {
+        for(mailbox& m : all) {
+            m.m_name = util::rfc2047::text(m.m_name);
+            m.m_group = util::rfc2047::text(m.m_group);
+        }
+
+        return all;
+    };
+
+    if(s.find("=?") == s.npos) {
+        if(why) std::rethrow_exception(why);
+        return decoded(plain);
+    }
+
+    // And with each encoded word as one atom, for what many have in one: a mark
+    // that is nowhere in there, not without its backslashes either, since in
+    // quotes they are taken out.  It is short, for it is there once for each.
+    std::string bare(s);
+    bare.erase(std::remove(bare.begin(), bare.end(), '\\'), bare.end());
+
+    std::set<std::string> taken;
+    for(std::size_t at = 0; (at = bare.find("=w", at)) != bare.npos; ) {
+        const std::size_t from = at + 2;
+        at = std::min(bare.find_first_not_of("0123456789", from), bare.size());
+        taken.insert(bare.substr(from, at - from));
+    }
+
+    std::size_t unused = 0;
+    while(taken.count(std::to_string(unused))) unused++;
+
+    const std::string mark = "=w" + std::to_string(unused) + "x";
 
     std::string rest;
     std::vector<std::string> hidden;
 
-    for(std::size_t at = 0; at < s.size(); ) {
-        std::size_t end = s.npos;
+    // The next of something, from where it was last time if that is still ahead:
+    // looked for anew at each "=?", a long header would take minutes.
+    const auto next = [&s](std::size_t& was, std::size_t from, const auto& find) {
+        if(was < from) was = std::min(find(from), s.size());
+        return was;
+    };
 
-        if(s.compare(at, 2, "=?") == 0) {
-            // The charset, the encoding, and then the "?=" that ends the text.
-            end = s.find('?', at + 2);
-            if(end != s.npos) end = s.find('?', end + 1);
-            if(end != s.npos) end = s.find("?=", end + 1);
-            if(end != s.npos && s.substr(at, end - at).find_first_of(" \t\r\n") != s.npos) end = s.npos;
+    std::size_t ends = 0, blank = 0;
+
+    // Where the encoded word that begins here ends, or npos if there is none.
+    const auto word = [&](std::size_t at) {
+        if(s.compare(at, 2, "=?") != 0) return s.npos;
+
+        // A charset and an encoding, each of them a token, and any text.
+        std::size_t text = at + 2;
+        for(int i = 0; i < 2; i++) {
+            const std::size_t from = text;
+            while(text < s.size() && s[text] != '=' && s[text] != '?' && atext().find(s[text]) != std::string::npos) text++;
+            if(text == from || text == s.size() || s[text] != '?') return s.npos;
+            text++;
         }
 
-        if(end == s.npos) {
-            rest += s[at++];
+        const std::size_t end = next(ends, text, [&](std::size_t i) { return s.find("?=", i); }) + 2;
+        if(end > s.size() || next(blank, text, [&](std::size_t i) { return s.find_first_of(" \t\r\n", i); }) < end) return s.npos;
+
+        return end;
+    };
+
+    // There is none to put aside in quotes or in a comment, which hold by themselves.
+    bool quoted = false;
+    std::size_t depth = 0;
+
+    for(std::size_t at = 0; at < s.size(); ) {
+        const std::size_t end = quoted || depth ? s.npos : word(at);
+
+        if(end != s.npos) {
+            rest += mark + std::to_string(hidden.size()) + "=";
+            hidden.emplace_back(s.substr(at, end - at));
+            at = end;
             continue;
         }
 
-        rest += mark + std::to_string(hidden.size()) + "=";
-        hidden.emplace_back(s.substr(at, end + 2 - at));
-        at = end + 2;
+        const char c = s[at];
+
+        if((quoted || depth) && c == '\\' && at + 1 < s.size()) rest += s[at++];
+        else if(c == '"' && !depth) quoted = !quoted;
+        else if(c == '(' && !quoted) depth++;
+        else if(c == ')' && depth) depth--;
+
+        rest += s[at++];
     }
 
-    const auto shown = [&](std::string t) {
-        for(std::size_t at = 0; (at = t.find(mark, at)) != t.npos; ) {
+    const auto shown = [&](const std::string& t) {
+        std::string out;
+        std::size_t done = 0;
+
+        for(std::size_t at; (at = t.find(mark, done)) != t.npos; ) {
             const std::size_t from = at + mark.size(), end = t.find('=', from);
 
             if(end == t.npos) break;
 
-            const std::string& was = hidden.at(std::stoul(t.substr(from, end - from)));
-
-            t.replace(at, end + 1 - at, was);
-            at += was.size();
+            out.append(t, done, at - done);
+            out += hidden.at(std::stoul(t.substr(from, end - from)));
+            done = end + 1;
         }
 
-        return t;
+        return out.append(t, done, t.npos);
     };
 
-    std::vector<mailbox> all = parse_list(rest, p);
+    std::vector<mailbox> all;
+    bool read = true;
 
+    try { all = parse_list(rest, p); }
+    catch(exception&) { read = false; }
+
+    // There is none in an address, RFC 2047 5.
     for(mailbox& m : all) {
-        m.m_name = util::rfc2047::text(shown(m.m_name));
-        m.m_group = util::rfc2047::text(shown(m.m_group));
+        if(m.m_addr.m_local.find(mark) != std::string::npos || m.m_addr.m_domain.find(mark) != std::string::npos) read = false;
+
+        m.m_name = shown(m.m_name);
+        m.m_group = shown(m.m_group);
         m.m_source = shown(m.m_source);
-        m.m_addr.m_local = shown(m.m_addr.m_local);
-        m.m_addr.m_domain = shown(m.m_addr.m_domain);
     }
 
-    return all;
+    if(why) {
+        if(!read) std::rethrow_exception(why);
+        return decoded(all);
+    }
+
+    // The names can be from this one, and nobody else: "=?a?q?x@c>,<d?=@g" may
+    // be one word, and has two addresses in it for whoever delivers the mail.
+    read = read && std::equal(all.begin(), all.end(), plain.begin(), plain.end(),
+                              [](const mailbox& a, const mailbox& b) { return a.m_addr.str() == b.m_addr.str(); });
+
+    return decoded(read ? all : plain);
 }
 
 std::string mailbox::str() const
