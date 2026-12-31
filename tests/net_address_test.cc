@@ -420,8 +420,8 @@ static void a_hostile_header() {
     }
 
     // The same shape, shallow enough to be legal, still works.
-    ok("a hundred deep is a perfectly good address",
-       mailbox::parse(std::string(100, '(') + "x" + std::string(100, ')')
+    ok("fifty deep is a perfectly good address",
+       mailbox::parse(std::string(50, '(') + "x" + std::string(50, ')')
                       + "joe@x.com").addr().str() == "joe@x.com");
 }
 

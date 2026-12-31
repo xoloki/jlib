@@ -267,6 +267,10 @@ std::vector<directive> parse(const std::string& text) {
     if(!r) {
         const abnf::error& e = r.why();
 
+        // It may be right, and is not looked at any further.
+        if(dynamic_cast<const abnf::budget_exceeded*>(&e))
+            throw error("nested too deep, or too much of it", e.line(), e.column());
+
         throw error(wanted(e, text.substr(std::min(e.offset(), text.size()))),
                     e.line(), e.column());
     }

@@ -723,6 +723,10 @@ document parse(std::string_view text)
     if(!r) {
         const abnf::error& e = r.why();
 
+        // It may be right, and is not looked at any further.
+        if(dynamic_cast<const abnf::budget_exceeded*>(&e))
+            throw error("nested too deep, or too much of it", e.line(), e.column());
+
         // Built from the parts rather than from what(), which already
         // carries abnf's own prefix and would give a message naming two
         // libraries for one failure.

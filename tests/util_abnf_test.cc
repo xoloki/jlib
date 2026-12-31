@@ -417,14 +417,14 @@ static void the_depth_guard_fires_instead_of_the_stack() {
     };
 
     // The guard counts nested rule invocations, and each level of nesting is
-    // one, so the default of 1000 is reached at about 1000 parens -- not at
+    // one, so the default of 200 is reached at about 200 parens -- not at
     // some much larger number.  Worth pinning, because "deep enough" is
     // exactly the sort of thing that gets assumed.
-    ok("five hundred deep parses with the defaults", matches(p, nest(500)));
+    ok("a hundred and fifty deep parses with the defaults", matches(p, nest(150)));
 
     {
-        const parse_result r = p.try_parse(nest(2000));
-        ok("two thousand does not", !r);
+        const parse_result r = p.try_parse(nest(250));
+        ok("two hundred and fifty does not", !r);
     }
 
     {

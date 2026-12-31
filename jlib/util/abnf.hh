@@ -206,8 +206,14 @@ struct options {
     /** 0 means 1000 * input.size() + 100000. */
     std::size_t step_budget = 0;
 
-    /** Nested rule invocations before budget_exceeded. */
-    std::size_t max_depth = 1000;
+    /**
+     * Nested rule invocations before budget_exceeded.
+     *
+     * Each takes one to two kilobytes of stack, and a second thread on macOS
+     * has 512 of them.  A bracket in a bracket is one or two, and a block in a
+     * block of util::conf four.  What the programs here read needs 45.
+     */
+    std::size_t max_depth = 200;
 };
 
 // ------------------------------------------------------------ generation

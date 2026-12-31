@@ -304,6 +304,29 @@ public:
  */
 static bool run(const expr* e, context& ctx, std::size_t& pos);
 
+// Not in the functions that recurse: the text of an error takes room on the stack
+// at each level there, whether or not there is an error.
+
+[[noreturn, gnu::noinline]] static void too_deep(const context& ctx, const std::string& name, std::size_t pos)
+{
+    throw budget_exceeded(
+        "recursion passed " + std::to_string(ctx.max_depth) +
+        " while parsing \"" + name + "\"",
+        std::string(ctx.input), pos);
+}
+
+[[noreturn, gnu::noinline]] static void too_long(const context& ctx)
+{
+    throw budget_exceeded(
+        "gave up after " + std::to_string(ctx.steps) + " steps",
+        std::string(ctx.input), ctx.furthest);
+}
+
+[[noreturn, gnu::noinline]] static void undefined(const std::string& name)
+{
+    throw grammar_error("rule \"" + name + "\" is referenced but never defined");
+}
+
 // ------------------------------------------------------------------ terminals
 
 class charclass : public expr {
@@ -837,17 +860,9 @@ public:
 
     virtual bool parse(context& ctx, std::size_t& pos) const
     {
-        if(!m_slot->body) {
-            throw grammar_error("rule \"" + m_slot->name +
-                                "\" is referenced but never defined");
-        }
+        if(!m_slot->body) undefined(m_slot->name);
 
-        if(ctx.depth >= ctx.max_depth) {
-            throw budget_exceeded(
-                "recursion passed " + std::to_string(ctx.max_depth) +
-                " while parsing \"" + m_slot->name + "\"",
-                std::string(ctx.input), pos);
-        }
+        if(ctx.depth >= ctx.max_depth) too_deep(ctx, m_slot->name, pos);
 
         ctx.depth++;
         ctx.stack.push_back(m_slot->name);
@@ -1255,11 +1270,7 @@ static bool run(const expr* e, context& ctx, std::size_t& pos)
 {
     ctx.steps++;
 
-    if(ctx.steps > ctx.budget) {
-        throw budget_exceeded(
-            "gave up after " + std::to_string(ctx.steps) + " steps",
-            std::string(ctx.input), ctx.furthest);
-    }
+    if(ctx.steps > ctx.budget) too_long(ctx);
 
     const std::size_t start = pos;
     const bool ok = e->parse(ctx, pos);
