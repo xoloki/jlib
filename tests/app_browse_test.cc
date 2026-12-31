@@ -576,6 +576,12 @@ static void staying_logged_in(const httpserver::server& plain, const jlib::tests
 
     if(!make_cert(cert, key)) return ok("a certificate", false);
 
+    // Whichever way it ends: there may be no keychain to try the most of it on.
+    const struct tidy {
+        const std::string &cert, &key;
+        ~tidy() { ::unsetenv("SSL_CERT_FILE"); std::remove(cert.c_str()); std::remove(key.c_str()); }
+    } after{ cert, key };
+
     httpserver::server s(site, cert, key);
     ::setenv("SSL_CERT_FILE", cert.c_str(), 1);
 
@@ -705,10 +711,6 @@ static void staying_logged_in(const httpserver::server& plain, const jlib::tests
     const std::string before = prints({ "--logins" });
     prints({ "--forget", "localhost" });
     ok("and one can be forgotten without going there", before == "localhost\n" && prints({ "--logins" }).empty() && nobody());
-
-    ::unsetenv("SSL_CERT_FILE");
-    std::remove(cert.c_str());
-    std::remove(key.c_str());
 }
 
 static void looking_at_pictures(const httpserver::server& s) {
