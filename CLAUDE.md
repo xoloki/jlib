@@ -122,7 +122,8 @@ and runs `tools/ci/suite.sh` in it, which can be run at home as well. A test tha
 there, unless `tools/ci/skips.txt` has it. What juanaco lets a command
 get at is tried on Ubuntu itself, by `tools/ci/sandbox.sh`. It runs each fuzz target
 for a minute (`tools/ci/fuzz.sh`), and the suite on a machine with nothing optional (`tools/ci/least.sh`). It also builds the packages, and `tools/ci/smoke.sh` installs them on
-a clean Ubuntu and has jhttpd serve there; those of a commit on master can be had from its run, with
+a clean Ubuntu and has jhttpd serve there. `tools/ci/installed.sh` installs juanaco's on Ubuntu itself, and tries
+whether its AppArmor profile lets it have a sandbox. The packages of a commit on master can be had from its run, with
 `gh run download`. macOS is not in it, and is for whoever makes the change.
 
 `.github/workflows/nightly.yml` runs the fuzz targets for 40 minutes each, every night, from what the nights

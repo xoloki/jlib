@@ -151,3 +151,7 @@ override_dh_install:
 	find debian/jlib/usr/lib -name '*.la' -delete
 	debian/split-by-linkage.sh debian/jlib debian/jlib-gl graphical
 	debian/split-by-linkage.sh debian/jlib debian/jlib-gpg gpg
+	# Without it juanaco has no sandbox on Ubuntu 24.04, and asks about each
+	# command. Not in juanaco.install, which cannot give a file another name.
+	install -D -m 644 jlib/apps/juanaco.apparmor debian/juanaco/etc/apparmor.d/juanaco
+	dh_apparmor --profile-name=juanaco -pjuanaco

@@ -139,6 +139,10 @@ jobs:
       - name: Install and serve
         run: docker run --rm --init -v "$PWD/../debs-${{ matrix.arch }}:/debs:ro" -v "$PWD/tools/ci:/ci:ro" ubuntu:24.04 sh /ci/smoke.sh
 
+      # On the machine itself, since a container has no AppArmor of its own.
+      - name: Install juanaco and try its sandbox
+        run: bash tools/ci/installed.sh "../debs-${{ matrix.arch }}"
+
       # Only what has been merged, so that nobody deploys what a stranger has
       # proposed. STAMP in it says which commit it is.
       - name: Keep
