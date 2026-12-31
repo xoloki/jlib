@@ -24,6 +24,7 @@
 
 #include <iostream>
 #include <string>
+#include <thread>
 #include <map>
 #include <utility>
 #include <vector>
@@ -663,6 +664,115 @@ static void it_matches_real_jinja_on_expressions() {
     }
 }
 
+/** It comes with a model's file, which somebody else made. */
+static void a_template_cannot_take_the_program_with_it() {
+    std::cout << "\na template that means harm is refused:\n";
+
+    const auto comes_to = [](const std::string& source) -> std::string {
+        std::vector<value> many(50, value(std::string("x")));
+
+        const value ctx = value::of(std::map<std::string, value>{ { "many", value::of(many) }, { "m", value::of(std::map<std::string, value>{ { "a", value(3L) } }) } });
+
+        try { return tmpl(source).str(ctx); }
+        catch(const tmpl::exception& e) { return std::string("refused: ") + e.what(); }
+        catch(std::exception& e) { return std::string("something else: ") + e.what(); }
+    };
+    const auto refused = [&](const std::string& what, const std::string& source, const std::string& why) {
+        const std::string got = comes_to(source);
+        ok(what, got.compare(0, 8, "refused:") == 0 && got.find(why) != std::string::npos, got.substr(0, 120));
+    };
+    const auto is = [&](const std::string& source, const std::string& want) {
+        const std::string got = comes_to(source);
+        ok(source, got == want, got.substr(0, 120));
+    };
+
+    // Found by tests/fuzz/jinja.cc: signed, and so undefined.
+    is("{{ 9223372036854775806 + 1 }}", "9223372036854775807");
+    is("{{ 0 - 9223372036854775807 - 1 }}", "-9223372036854775808");
+    is("{{ (0-7) // (0-1) }} {{ (0-7) % (0-1) }} {{ 7 // 2 }} {{ 7 % 4 }}", "7 0 3 3");
+
+    // As Python has it, which is not as C++ does.
+    is("{{ (0-7) // 2 }} {{ (0-7) % 4 }} {{ 7 // (0-2) }} {{ 7 % (0-4) }} {{ (0-8) // 2 }} {{ (0-8) % 4 }}", "-4 1 -4 -1 -4 0");
+    is("{{ (0 - 9223372036854775807 - 1) % (0-1) }}", "0");
+    refused("a sum", "{{ 9223372036854775807 + 1 }}", "too large");
+    refused("a difference", "{{ 0 - 9223372036854775807 - 2 }}", "too large");
+    refused("a product", "{{ 9223372036854775807 * 2 }}", "too large");
+    refused("the least by -1, which stops an x86", "{{ (0 - 9223372036854775807 - 1) / (0-1) }}", "too large");
+    refused("a number by itself", "{{ 9223372036854775808 }}", "too large");
+    refused("by nothing", "{{ 1 % 0 }}", "division by zero");
+
+    // Each pair of brackets used to take twice as long as what is in it: here
+    // that would be more steps than there are.
+    std::string deep = "1";
+    for(int i = 0; i < 14; i++) deep = "(" + deep + "+1)";
+    is("{% for a in many %}{% for b in many %}{% if " + deep + " != 15 %}wrong{% endif %}{% endfor %}{% endfor %}{{ " + deep + " }}", "15");
+
+    is("{{ m | tojson(indent=4) }}", "{\n    \"a\": 3\n}");
+    refused("an indent of a hundred million", "{{ m | tojson(indent=100000000) }}", "indent");
+
+    // Taken or refused, and nothing else: it is the stack that would end. On a
+    // second thread, which has less of it on macOS, and which a server loads a
+    // model on.
+    std::vector<std::pair<std::string, std::string>> nested;
+
+    std::thread([&] {
+        for(const int n : { 15, 90, 180, 400, 900, 5000 }) {
+            std::string brackets = "1", nots, fors, ends;
+            for(int i = 0; i < n; i++) { brackets = "(" + brackets + ")"; nots += "not "; fors += "{% for a in m %}"; ends += "{% endfor %}"; }
+
+            for(const std::string& source : { "{{ " + brackets + " }}", "{{ " + nots + "m }}", fors + "x" + ends })
+                nested.emplace_back(source.substr(0, 12) + "... " + std::to_string(n) + " deep", comes_to(source));
+        }
+    }).join();
+
+    for(std::size_t i = 0; i < nested.size(); i++)
+        ok(nested[i].first, i < 3 ? nested[i].second.compare(0, 7, "refused") != 0 : i < 9 || nested[i].second.compare(0, 7, "refused") == 0, nested[i].second.substr(0, 60));
+
+    std::string doubled = "{% set x = 'aaaaaaaaaa' %}";
+    for(int i = 0; i < 60; i++) doubled += "{% set x = x + x %}";
+    refused("a string that doubles sixty times", doubled + "{{ x | length }}", "too much");
+
+    std::string quoted = "{% set x = '\"' %}";
+    for(int i = 0; i < 60; i++) quoted += "{% set x = x | tojson %}";
+    refused("one that is quoted sixty times, which doubles it too", quoted + "{{ x | length }}", "too much");
+
+    std::string loops = "x";
+    for(int i = 0; i < 8; i++) loops = "{% for a in many %}" + loops + "{% endfor %}";
+    refused("a loop in a loop, eight deep", loops, "too long");
+
+    // Few steps, and each with sixteen million letters there to be copied or
+    // read. Copied they are not; and to read them counts for what it is.
+    std::string large = "{% set x = 'aaaaaaaaaaaaaaaa' %}{% set y = 'aaaaaaaab' %}";
+    for(int i = 0; i < 20; i++) large += "{% set x = x + x %}";
+    const auto thrice = [&large](const std::string& body) {
+        return large + "{% for a in many %}{% for b in many %}{% for c in many %}" + body + "{% endfor %}{% endfor %}{% endfor %}";
+    };
+
+    is("{% set x = 1 %}{% for a in m %}{% set x = 2 %}{{ x }}{% for b in m %}{{ x }}{% set x = 3 %}{{ x }}{% endfor %}{{ x }}{% endfor %}{{ x }}", "22321");
+    ok("a long name in 125,000 turns of a loop", comes_to(thrice("")).empty());
+    ok("and named in each", comes_to(thrice("{% set z = x %}")).empty());
+    refused("compared in each", thrice("{% if x == x %}{% endif %}"), "too long");
+    refused("looked through in each", thrice("{% if y in x %}{% endif %}"), "too long");
+    refused("measured in each", thrice("{% if x | length %}{% endif %}"), "too long");
+    refused("and a slice of it", thrice("{% if x[1:] %}{% endif %}"), "too long");
+
+    // Nor does it help to have it in the template itself, or to have a name
+    // looked for through a hundred loops.
+    const std::string much(100000, 'a'), blank(100000, ' ');
+    refused("a long literal in each", thrice("{% if '" + much + "' == 1 %}{% endif %}"), "too long");
+    refused("a long key", thrice("{% if m['" + much + "'] %}{% endif %}"), "too long");
+    refused("blanks that come to nothing", thrice("{%- if true -%}" + blank + "{%- endif -%}"), "too long");
+
+    std::string within = thrice("{% if no or no or no or no or no or no or no or no %}{% endif %}"), out;
+    for(int i = 0; i < 60; i++) { within = "{% for z in m %}" + within; out += "{% endfor %}"; }
+    refused("a name that is not there, sixty loops in", within + out, "too long");
+
+    // Looking for what is nearly there everywhere is not the one times the other.
+    std::string nearly = "{% set x = 'aaaaaaaaaaaaaaaa' %}";
+    for(int i = 0; i < 16; i++) nearly += "{% set x = x + x %}";
+    is(nearly + "{% set y = x + 'b' %}{% set x = x + x %}{{ y in x }}{{ 'aab' in 'aaaab' }}{{ '' in 'a' }}{{ 'abac' in 'ababac' }}", "FalseTrueTrueTrue");
+}
+
 int main() {
     the_grammar_is_whole();
     it_reads_the_template_families();
@@ -678,6 +788,7 @@ int main() {
     it_yields_operands_and_not_just_truth();
     it_matches_real_jinja_on_real_templates();
     it_matches_real_jinja_on_expressions();
+    a_template_cannot_take_the_program_with_it();
 
     std::cout << "\n" << failures << " failure(s)\n";
 

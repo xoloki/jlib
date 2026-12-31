@@ -21,6 +21,7 @@
 #include <jlib/util/jinja.hh>
 
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 
@@ -127,18 +128,22 @@ value::value(long n) : m_kind(kind::number), m_bool(false), m_number(n) {}
 value::value(std::string s, bool literal)
     : m_kind(kind::string), m_bool(false), m_number(0)
 {
-    if(!s.empty()) m_text.push_back(span{ std::move(s), literal });
+    text t;
+
+    if(!s.empty()) t.push_back(span{ std::move(s), literal });
+
+    m_text = std::make_shared<const text>(std::move(t));
 }
 
 value::value(text t)
-    : m_kind(kind::string), m_bool(false), m_number(0), m_text(std::move(t)) {}
+    : m_kind(kind::string), m_bool(false), m_number(0), m_text(std::make_shared<const text>(std::move(t))) {}
 
 value value::of(std::vector<value> items)
 {
     value v;
 
     v.m_kind = kind::list;
-    v.m_items = std::move(items);
+    v.m_items = std::make_shared<const std::vector<value>>(std::move(items));
 
     return v;
 }
@@ -148,7 +153,7 @@ value value::of(std::map<std::string, value> fields)
     value v;
 
     v.m_kind = kind::map;
-    v.m_fields = std::move(fields);
+    v.m_fields = std::make_shared<const std::map<std::string, value>>(std::move(fields));
 
     return v;
 }
@@ -159,9 +164,11 @@ bool value::truthy() const
     case kind::none:    return false;
     case kind::boolean: return m_bool;
     case kind::number:  return m_number != 0;
-    case kind::string:  return !flat().empty();
-    case kind::list:    return !m_items.empty();
-    case kind::map:     return !m_fields.empty();
+    case kind::string:
+        for(const span& s : *m_text) if(!s.text.empty()) return true;
+        return false;
+    case kind::list:    return !m_items->empty();
+    case kind::map:     return !m_fields->empty();
     }
 
     return false;
@@ -171,12 +178,12 @@ const text& value::str() const
 {
     if(m_kind != kind::string) throw exception("not a string");
 
-    return m_text;
+    return *m_text;
 }
 
 std::string value::flat() const
 {
-    if(m_kind == kind::string) return flatten(m_text);
+    if(m_kind == kind::string) return flatten(*m_text);
     if(m_kind == kind::number) return std::to_string(m_number);
     if(m_kind == kind::boolean) return m_bool ? "True" : "False";
     if(m_kind == kind::none) return "";
@@ -195,29 +202,26 @@ const std::vector<value>& value::items() const
 {
     if(m_kind != kind::list) throw exception("not a list");
 
-    return m_items;
+    return *m_items;
 }
 
 const std::map<std::string, value>& value::fields() const
 {
     if(m_kind != kind::map) throw exception("not a map");
 
-    return m_fields;
+    return *m_fields;
 }
 
 bool value::has(const std::string& key) const
 {
-    return m_kind == kind::map && m_fields.find(key) != m_fields.end();
+    return m_kind == kind::map && m_fields->find(key) != m_fields->end();
 }
 
 const value& value::at(const std::string& key) const
 {
-    std::map<std::string, value>::const_iterator i = m_fields.find(key);
+    if(!has(key)) throw exception("no such field '" + key + "'");
 
-    if(m_kind != kind::map || i == m_fields.end())
-        throw exception("no such field '" + key + "'");
-
-    return i->second;
+    return m_fields->find(key)->second;
 }
 
 bool value::operator==(const value& o) const
@@ -235,8 +239,8 @@ bool value::operator==(const value& o) const
     case kind::boolean: return m_bool == o.m_bool;
     case kind::number:  return m_number == o.m_number;
     case kind::string:  return flat() == o.flat();
-    case kind::list:    return m_items == o.m_items;
-    case kind::map:     return m_fields == o.m_fields;
+    case kind::list:    return *m_items == *o.m_items;
+    case kind::map:     return *m_fields == *o.m_fields;
     }
 
     return false;
@@ -264,8 +268,97 @@ abnf::match::list direct(const abnf::match& m, const char* name)
     return out;
 }
 
-/** Names bound while rendering: the context, plus set and loop variables. */
-typedef std::map<std::string, value> scope;
+/**
+ * What one rendering may take. A template is somebody else's, and a loop in a
+ * loop, or a string that is set to itself and itself again, is in a few lines
+ * more than there is time or memory for. A real one is far from either: for
+ * ten thousand messages of a thousand letters the templates of tests/ take
+ * 280,000 steps at the most, and 24 MiB.
+ */
+struct budget {
+    std::size_t steps = 2000000;
+    std::size_t bytes = std::size_t(256) << 20;
+
+    void step(std::size_t n = 1)
+    {
+        if(n > steps) throw tmpl::exception("this template takes too long");
+
+        steps -= n;
+    }
+
+    /** Before it is made: so much text is to be written, or joined to something. */
+    void take(std::size_t n)
+    {
+        if(n > bytes) throw tmpl::exception("this template writes too much");
+
+        bytes -= n;
+    }
+
+    void take(const text& t) { take(size(t)); }
+
+    /** For @p n letters of the template itself, which are gone through each time. */
+    void letters(std::size_t n) { step(1 + n / 64); }
+
+    /** Before it is read from end to end, which for a long one is no one step. */
+    void read(const value& v, std::size_t times = 1) { step(times * (size(v) / 1024)); }
+
+private:
+    static std::size_t size(const text& t)
+    {
+        std::size_t n = t.size() * sizeof(span);
+
+        for(const span& one : t) n += one.text.size();
+
+        return n;
+    }
+
+    static std::size_t size(const value& v)
+    {
+        std::size_t n = sizeof(value);
+
+        if(v.type() == value::kind::string) n += size(v.str());
+        else if(v.type() == value::kind::list) for(const value& one : v.items()) n += size(one);
+        else if(v.type() == value::kind::map) for(const auto& one : v.fields()) n += one.first.size() + size(one.second);
+
+        return n;
+    }
+};
+
+/**
+ * Names bound while rendering: the context, plus set and loop variables.
+ *
+ * Those of a block, and around it those of the block that
+ * it is in. What is set in a loop does not leave it.
+ */
+struct scope {
+    explicit scope(budget& b) : left(&b) {}
+    explicit scope(const scope& around) : left(around.left), m_around(&around) {}
+
+    scope& operator=(const scope&) = delete;
+
+    value& operator[](const std::string& name) { return m_own[name]; }
+
+    const value* find(const std::string& name) const
+    {
+        for(const scope* s = this; s; s = s->m_around) {
+            const auto i = s->m_own.find(name);
+
+            if(i != s->m_own.end()) return &i->second;
+
+            // A hundred loops of one turn each are a hundred to go through.
+            left->step();
+        }
+
+        return nullptr;
+    }
+
+    /** What is left for all of the rendering. */
+    budget* left;
+
+private:
+    const scope* m_around = nullptr;
+    std::map<std::string, value> m_own;
+};
 
 std::string trim_ws(const std::string& s)
 {
@@ -370,16 +463,16 @@ std::string layout(const std::string& src, std::size_t b, std::size_t e)
 // The evaluator is mutually recursive: an expression may contain a block's
 // variable and a block's body contains expressions.
 value eval(const abnf::match& m, const scope& s);
-std::string to_json(const value& v, long indent, long depth);
+std::string to_json(const value& v, budget& left, long indent, long depth);
 void render_nodes(const std::string& src, const abnf::match& node,
                   scope& s, text& out);
 
 const value& look_up(const std::string& name, const scope& s)
 {
     static const value nothing;
-    const scope::const_iterator i = s.find(name);
+    const value* const v = s.find(name);
 
-    return i == s.end() ? nothing : i->second;
+    return v ? *v : nothing;
 }
 
 /**
@@ -411,13 +504,81 @@ std::string bare_name(const abnf::match& m)
     return n ? std::string(n.text()) : std::string();
 }
 
+/**
+ * A number from two, or a refusal. A template is somebody else's, and what is
+ * more than a long is undefined here; the least of them by -1 ends a program.
+ */
+long arithmetic(const std::string& op, long a, long b)
+{
+    long out = 0;
+    bool over = false;
+
+    if(op == "+") over = __builtin_add_overflow(a, b, &out);
+    else if(op == "-") over = __builtin_sub_overflow(a, b, &out);
+    else if(op == "*") over = __builtin_mul_overflow(a, b, &out);
+    else {
+        if(b == 0) throw tmpl::exception("division by zero in the template");
+
+        // Towards the lesser one, as Python does, and not towards zero.
+        const long rest = b == -1 ? 0 : a % b;
+        const bool lower = rest != 0 && (rest < 0) != (b < 0);
+
+        // "/" and "//" alike: integers only.
+        if(op == "%") out = lower ? rest + b : rest;
+        else if(b == -1) over = __builtin_sub_overflow(0L, a, &out);
+        else out = a / b - (lower ? 1 : 0);
+    }
+
+    if(over) throw tmpl::exception("a number in the template is too large");
+
+    return out;
+}
+
+/**
+ * Whether @p what is somewhere in @p all, in a time that is the two of them
+ * together (Knuth, Morris and Pratt). std::string::find takes the one times
+ * the other, for a text that is nearly there everywhere.
+ */
+bool holds(const std::string& all, const std::string& what)
+{
+    if(what.empty()) return true;
+
+    // For each beginning of it, how much of its end is its beginning again.
+    std::vector<std::size_t> again(what.size(), 0);
+
+    for(std::size_t i = 1, n = 0; i < what.size(); i++) {
+        while(n > 0 && what[i] != what[n]) n = again[n - 1];
+        if(what[i] == what[n]) n++;
+        again[i] = n;
+    }
+
+    std::size_t n = 0;
+
+    for(const char c : all) {
+        while(n > 0 && c != what[n]) n = again[n - 1];
+        if(c == what[n]) n++;
+        if(n == what.size()) return true;
+    }
+
+    return false;
+}
+
 value eval_atom(const abnf::match& m, const scope& s)
 {
+    s.left->letters(m.text().size());
+
     if(const abnf::match str = m.child("string"))
         return value(unquote(std::string(str.text())), true);
 
-    if(const abnf::match n = m.child("number"))
-        return value(static_cast<long>(std::atol(std::string(n.text()).c_str())));
+    if(const abnf::match n = m.child("number")) {
+        const std::string digits(n.text());
+        long out = 0;
+
+        if(std::from_chars(digits.data(), digits.data() + digits.size(), out).ec != std::errc())
+            throw tmpl::exception("a number in the template is too large");
+
+        return value(out);
+    }
 
     if(const abnf::match b = m.child("boolean")) {
         const std::string t = std::string(b.text());
@@ -467,6 +628,9 @@ value eval_postfix(const abnf::match& m, const scope& s)
             const long lo_v = has_lo ? eval(lo_e.child("expr"), s).number() : 0;
             const long hi_v = has_hi ? eval(hi_e.child("expr"), s).number() : 0;
 
+            if(v.type() == value::kind::list) s.left->step(v.items().size() / 16);
+            else s.left->read(v);
+
             const std::size_t n = v.type() == value::kind::list
                 ? v.items().size() : v.flat().size();
 
@@ -513,6 +677,8 @@ value eval_postfix(const abnf::match& m, const scope& s)
                 }
             }
             else {
+                s.left->read(key);
+
                 const std::string k = key.flat();
 
                 v = v.type() == value::kind::map && v.has(k) ? v.at(k) : value();
@@ -562,8 +728,11 @@ value eval_postfix(const abnf::match& m, const scope& s)
  *
  * indent 0 is the compact form; anything larger is Python's json.dumps
  * layout, which is what a template asking for indent=4 was written against.
+ *
+ * What it makes is taken from @p left before it is made: quoting what has been
+ * quoted is twice as long each time.
  */
-std::string to_json(const value& v, long indent = 0, long depth = 0)
+std::string to_json(const value& v, budget& left, long indent = 0, long depth = 0)
 {
     const std::string pad(std::size_t(indent * (depth + 1)), ' ');
     const std::string close_pad(std::size_t(indent * depth), ' ');
@@ -576,8 +745,18 @@ std::string to_json(const value& v, long indent = 0, long depth = 0)
     case value::kind::number:  return v.flat();
 
     case value::kind::string: {
+        std::size_t n = 2;
+
+        for(const span& one : v.str())
+            for(const char c : one.text)
+                n += c == '"' || c == '\\' || c == '\n' || c == '\t' || c == '\r' ? 2 : static_cast<unsigned char>(c) < 0x20 ? 6 : 1;
+
+        left.take(n);
+
         const std::string t = v.flat();
         std::string out = "\"";
+
+        out.reserve(n);
 
         for(std::size_t i = 0; i < t.size(); i++) {
             const unsigned char c = static_cast<unsigned char>(t[i]);
@@ -610,7 +789,8 @@ std::string to_json(const value& v, long indent = 0, long depth = 0)
         for(std::size_t i = 0; i < v.items().size(); i++) {
             if(i) out += sep + nl;
 
-            out += pad + to_json(v.items()[i], indent, depth + 1);
+            left.take(pad.size() + sizeof(value));
+            out += pad + to_json(v.items()[i], left, indent, depth + 1);
         }
 
         return out + nl + close_pad + "]";
@@ -629,8 +809,9 @@ std::string to_json(const value& v, long indent = 0, long depth = 0)
             if(!first) out += sep + nl;
 
             first = false;
-            out += pad + to_json(value(i->first, true)) + ": " +
-                   to_json(i->second, indent, depth + 1);
+            left.take(pad.size() + sizeof(value));
+            out += pad + to_json(value(i->first, true), left) + ": " +
+                   to_json(i->second, left, indent, depth + 1);
         }
 
         return out + nl + close_pad + "}";
@@ -645,13 +826,17 @@ value apply_filter(const value& v, const abnf::match& f, const scope& s)
     const std::string name = std::string(f.child("name").text());
 
     if(name == "trim") {
+        s.left->read(v);
+
         // Trimming a span list has to keep the spans: the characters go, the
         // provenance of what is left does not change.
         text t = v.type() == value::kind::string ? v.str()
                                                  : literal_text(v.flat());
 
-        while(!t.empty()) {
-            std::string& front = t.front().text;
+        std::size_t blank = 0;
+
+        for(; blank < t.size(); blank++) {
+            std::string& front = t[blank].text;
             std::size_t i = 0;
 
             while(i < front.size() &&
@@ -660,9 +845,10 @@ value apply_filter(const value& v, const abnf::match& f, const scope& s)
             front.erase(0, i);
 
             if(!front.empty()) break;
-
-            t.erase(t.begin());
         }
+
+        // At once: one by one, each moves all that come after it.
+        t.erase(t.begin(), t.begin() + long(blank));
 
         while(!t.empty()) {
             std::string& back = t.back().text;
@@ -687,6 +873,8 @@ value apply_filter(const value& v, const abnf::match& f, const scope& s)
         if(v.type() == value::kind::map)
             return value(static_cast<long>(v.fields().size()));
 
+        s.left->read(v);
+
         return value(static_cast<long>(v.flat().size()));
     }
 
@@ -703,13 +891,17 @@ value apply_filter(const value& v, const abnf::match& f, const scope& s)
                             indent = eval(kw.child("expr"), s).number();
             }
 
+        // It is written before each line, once for each level.
+        if(indent < 0 || indent > 64)
+            throw tmpl::exception("tojson(indent=" + std::to_string(indent) + ") is not implemented: from 0 to 64 is");
+
         // The result is the template's own text, not the value's: it is a
         // *rendering* of the value, produced here, and a model reading it
         // reads punctuation this code wrote.  Marking it literal keeps that
         // honest, at the cost of a caller's string losing its origin when it
         // is serialised -- which is the right trade, because the quotes and
         // braces around it were never theirs.
-        return value(to_json(v, indent), true);
+        return value(to_json(v, *s.left, indent), true);
     }
 
     throw tmpl::exception("this template uses the filter '" + name +
@@ -790,7 +982,7 @@ value eval(const abnf::match& m, const scope& s)
                 const std::string bare = bare_name(parts[0]);
 
                 held = bare.empty() ? v.type() != value::kind::none
-                                    : s.find(bare) != s.end();
+                                    : s.find(bare) != nullptr;
             }
             else if(test == "none")     held = v.type() == value::kind::none;
             else if(test == "string")   held = v.type() == value::kind::string;
@@ -811,6 +1003,9 @@ value eval(const abnf::match& m, const scope& s)
         const value r = eval(parts[1], s);
         const std::string op = trim_ws(std::string(m.child("compare-op").text()));
 
+        s.left->read(l, r.type() == value::kind::list ? 1 + r.items().size() : 1);
+        s.left->read(r);
+
         if(op == "==") return value(l == r);
         if(op == "!=") return value(l != r);
 
@@ -822,7 +1017,7 @@ value eval(const abnf::match& m, const scope& s)
                     found = r.items()[i] == l;
             }
             else if(r.type() == value::kind::map) found = r.has(l.flat());
-            else found = r.flat().find(l.flat()) != std::string::npos;
+            else found = holds(r.flat(), l.flat());
 
             return value(op == "in" ? found : !found);
         }
@@ -875,14 +1070,7 @@ value eval(const abnf::match& m, const scope& s)
                r.type() != value::kind::number)
                 throw tmpl::exception("'" + op + "' wants two numbers");
 
-            const long a = acc.number(), b = r.number();
-
-            if((op == "/" || op == "//" || op == "%") && b == 0)
-                throw tmpl::exception("division by zero in the template");
-
-            if(op == "*")  acc = value(a * b);
-            else if(op == "%")  acc = value(a % b);
-            else acc = value(a / b);   // "/" and "//" alike: integers only
+            acc = value(arithmetic(op, acc.number(), r.number()));
         }
 
         return acc;
@@ -897,6 +1085,13 @@ value eval(const abnf::match& m, const scope& s)
         // string, and arithmetic when neither is.  That is Jinja following
         // Python, and it is why this cannot simply join the spans.
         const abnf::match::list ops = direct(m, "add-op");
+
+        // Each of them once: twice is twice as long for each pair of brackets
+        // around it, and thirty of those are hours.
+        std::vector<value> of;
+
+        for(std::size_t i = 0; i < parts.size(); i++) of.push_back(eval(parts[i], s));
+
         bool all_plus = true;
 
         for(std::size_t i = 0; i < ops.size(); i++)
@@ -905,9 +1100,7 @@ value eval(const abnf::match& m, const scope& s)
         if(all_plus) {
             bool numeric = true;
 
-            for(std::size_t i = 0; i < parts.size() && numeric; i++)
-                if(eval(parts[i], s).type() != value::kind::number)
-                    numeric = false;
+            for(const value& v : of) if(v.type() != value::kind::number) numeric = false;
 
             if(!numeric) {
 
@@ -916,11 +1109,11 @@ value eval(const abnf::match& m, const scope& s)
                 // order.
                 text joined;
 
-                for(std::size_t i = 0; i < parts.size(); i++) {
-                    const value v = eval(parts[i], s);
+                for(const value& v : of) {
                     const text t = v.type() == value::kind::string
                         ? v.str() : literal_text(v.flat());
 
+                    s.left->take(t);
                     joined.insert(joined.end(), t.begin(), t.end());
                 }
 
@@ -930,16 +1123,12 @@ value eval(const abnf::match& m, const scope& s)
 
         long acc = 0;
 
-        for(std::size_t i = 0; i < parts.size(); i++) {
-            const value v = eval(parts[i], s);
-
-            if(v.type() != value::kind::number)
+        for(std::size_t i = 0; i < of.size(); i++) {
+            if(of[i].type() != value::kind::number)
                 throw tmpl::exception("arithmetic on something that is not a "
                                       "number");
 
-            if(i == 0) acc = v.number();
-            else acc = std::string(ops[i-1].text()) == "-" ? acc - v.number()
-                                                           : acc + v.number();
+            acc = i == 0 ? of[i].number() : arithmetic(std::string(ops[i-1].text()), acc, of[i].number());
         }
 
         return value(acc);
@@ -1044,9 +1233,11 @@ void render_for(const std::string& src, const abnf::match& m,
     }
 
     for(std::size_t i = 0; i < items.size(); i++) {
-        // A copy per iteration: Jinja scopes the loop variable to the block,
+        s.left->step();
+
+        // One for each iteration: Jinja scopes the loop variable to the block,
         // and a set inside the body does not escape it.
-        scope inner = s;
+        scope inner(s);
 
         if(names.size() == 1) inner[std::string(names[0].text())] = items[i];
         else {
@@ -1071,6 +1262,8 @@ void render_for(const std::string& src, const abnf::match& m,
 void render_nodes(const std::string& src, const abnf::match& node,
                   scope& s, text& out)
 {
+    s.left->step();
+
     const abnf::match::list kids = node.children();
 
     if(kids.empty()) return;
@@ -1081,9 +1274,17 @@ void render_nodes(const std::string& src, const abnf::match& node,
     if(what == "raw-text") {
         // layout() reads the bytes on either side of this run, which are not
         // part of it -- hence the whole source rather than just the match.
+        // Counted as it is there: of blanks there may be nothing left.
+        s.left->letters(m.end() - m.begin());
+
         std::string t = layout(src, m.begin(), m.end());
 
-        if(!t.empty()) out.push_back(span{ std::move(t), true });
+        if(!t.empty()) {
+            const text one{ span{ std::move(t), true } };
+
+            s.left->take(one);
+            out.insert(out.end(), one.begin(), one.end());
+        }
 
         return;
     }
@@ -1095,6 +1296,7 @@ void render_nodes(const std::string& src, const abnf::match& node,
         const text t = v.type() == value::kind::string ? v.str()
                                                        : literal_text(v.flat());
 
+        s.left->take(t);
         out.insert(out.end(), t.begin(), t.end());
 
         return;
@@ -1119,7 +1321,13 @@ void render_nodes(const std::string& src, const abnf::match& node,
 tmpl::tmpl(std::string source)
     : m_source(std::make_shared<const std::string>(std::move(source)))
 {
-    const abnf::parse_result r = grammar().at("template").try_parse(*m_source);
+    // The deepest of the templates in tests/ takes 45. 200 are read with 256
+    // KiB of stack, and a second thread of macOS has 512: it is on one that a
+    // server loads the model somebody asks for.
+    abnf::options o;
+    o.max_depth = 200;
+
+    const abnf::parse_result r = grammar().at("template").try_parse(*m_source, o);
 
     if(!r)
         throw exception(std::string("this template does not parse: ") +
@@ -1130,7 +1338,8 @@ tmpl::tmpl(std::string source)
 
 text tmpl::render(const value& context) const
 {
-    scope s;
+    budget all;
+    scope s(all);
 
     if(context.type() == value::kind::map) {
         const std::map<std::string, value>& f = context.fields();
