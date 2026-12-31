@@ -1,0 +1,385 @@
+.\" -*- mode: nroff -*-
+.\"
+.\" Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+.\"
+.\" SPDX-License-Identifier: Apache-2.0
+.\"
+.\" tests/app_man_test.cc holds the options in here against --help.
+.Dd December 30, 2026
+.Dt JUANACO 1
+.Os jlib
+.Sh NAME
+.Nm juanaco
+.Nd work on code with a language model, in the terminal
+.Sh SYNOPSIS
+.Nm
+.Op Ar options
+.Op Ar
+.Nm
+.Fl \-resume Op Ar ID
+.Nm
+.Fl \-sessions
+.Sh DESCRIPTION
+.Nm
+is a conversation with a language model about the project in the current
+directory.
+The model can read and search the project, edit it, build it and run commands.
+What it says and does is in a transcript that can be scrolled, above the
+prompt.
+.Pp
+The files that are named on the command line are given to the model with each
+request.
+.Pp
+Edits are asked about before they are written, and so are commands that write;
+see
+.Sx PERMISSIONS .
+.Pp
+The model is at an endpoint that speaks the protocol of OpenAI, or that of
+Anthropic.
+.Xr jicuna 1
+is one for a model on this machine.
+.Sh OPTIONS
+Most options can also be in the configuration file; see
+.Sx CONFIGURATION .
+Those on the command line win.
+.Ss The model
+.Bl -tag -width Ds
+.It Fl \-url Ar URL
+The endpoint,
+.Li http://127.0.0.1:8080/v1
+by default.
+.It Fl \-model Ar NAME
+Which model to ask for.
+.It Fl \-protocol Ar NAME
+What the endpoint speaks,
+.Cm openai
+or
+.Cm anthropic .
+The default,
+.Cm by-url ,
+is the second for
+.Li api.anthropic.com
+and the first for all others.
+.It Fl \-key\-command Ar COMMAND
+A program that prints the key of the endpoint.
+It is run once, without a shell.
+The key is sent only over https or to this machine, and is never shown.
+.It Fl \-header Ar "NAME: VALUE"
+A header field for every request.
+Can be given more than once, and is not for a key.
+.It Fl \-context Ar N
+How many tokens a request may come to, 8192 by default.
+.It Fl \-tokens Ar N
+How many a reply may have.
+0, the default, leaves that to the server.
+.It Fl \-timeout Ar SECONDS
+How long to wait for a reply, 600 by default.
+.It Fl \-stream , Fl \-no\-stream
+Show the reply as it arrives, which is the default, or wait for all of it.
+.It Fl \-cache , Fl \-no\-cache
+Have the server keep what is sent for the next request, where the protocol can,
+or not.
+It does by default, which costs much less.
+.It Fl \-warm Ar MINUTES
+For how long after a prompt that is kept for the next one, 30 by default.
+0 is not at all.
+.It Fl \-price Ar "MODEL IN OUT"
+What a model costs, in dollars for a million tokens in and out, so that what is
+spent can be shown.
+Two more numbers are for tokens that are written to the cache and read from it.
+.El
+.Ss The project
+.Bl -tag -width Ds
+.It Fl \-root Ar DIR
+The directory of the project, which no edit can leave.
+The default is the current one.
+.It Fl \-instructions Ar FILE
+The instructions of the project for a model.
+The default is
+.Pa AGENTS.md ,
+or else
+.Pa CLAUDE.md .
+An empty name is none.
+.It Fl \-build Ar COMMAND
+How the project is built.
+The command is split at spaces and run without a shell.
+.It Fl \-loop , Fl \-no\-loop
+Build after each edit and give the model what went wrong, or do not, which is
+the default.
+.It Fl \-attempts Ar N
+How often a prompt may build and try again, 3 by default.
+.It Fl \-rounds Ar N
+How many rounds of tool calls a prompt may have.
+.Cm none
+is the default.
+.It Fl \-format Ar NAME
+How edits are asked for:
+.Cm hunks ,
+the default, or
+.Cm whole
+files.
+.It Fl \-skill\-dir Ar DIR
+Another directory to look for skills in.
+.It Fl \-no\-skills
+Have none.
+.It Fl \-no\-compact
+Leave out the oldest prompts of a long conversation.
+Otherwise the model puts it together in a note first.
+.It Fl \-monitor Ar "NAME COMMAND"
+Run a command for as long as
+.Nm
+runs.
+Each line that it prints is an event, which wakes the model when nothing else
+is going on.
+.It Fl \-monitor\-rounds Ar N
+How many rounds events may have with nobody typing in between, 50 by default.
+.It Fl \-no\-monitors
+Run none.
+.El
+.Ss What the model may do
+.Bl -tag -width Ds
+.It Fl \-ask
+Ask about every edit, which is the default.
+.It Fl \-yes
+Write edits without asking, except where a rule says to.
+.It Fl \-auto
+That, and run builds and commands that write, where a sandbox holds them to the
+project.
+.It Fl \-commands , Fl \-no\-commands
+Let the model run commands, which is the default, or not.
+.It Fl \-fetch Ar HOW
+Whether it may read pages from the web.
+.Cm on ,
+the default, asks once about each site, and with
+.Fl \-auto
+only about long addresses.
+.Cm ask
+asks then too, and
+.Cm off
+is not at all.
+.It Fl \-lend Ar "PROGRAM NAME"
+Give
+.Ar PROGRAM
+the network and the variable
+.Ar NAME
+of the environment when the model runs it, such as
+.Dq gh GH_TOKEN .
+.It Fl \-sandbox , Fl \-no\-sandbox
+Confine builds and commands that write, which is the default, or let them do
+anything that you can.
+.It Fl \-sandbox\-read Ar PATH , Fl \-sandbox\-write Ar PATH
+Open a path outside of the project to what is confined.
+Can be given more than once.
+.It Fl \-network Ar WHICH
+What the network of a build, or of a command that writes, is:
+.Cm none ,
+.Cm loopback ,
+which is the default, or
+.Cm all .
+On Linux,
+.Cm loopback
+reaches only servers that were started in the same sandbox, and not one that
+you have running.
+A command that only reads has no network, whatever this says.
+.It Fl \-bypass
+No sandbox, and no questions, but about what a monitor wakes the model for.
+Your own
+.Ic deny
+rules hold, and the model can still not read or edit
+.Pa .git
+and the files of
+.Nm
+itself with its own tools.
+This is for a virtual machine, or an account that has no keys in it.
+.El
+.Ss The session
+.Bl -tag -width Ds
+.It Fl \-resume Op Ar ID
+Go on with a saved session of this project, the last one if no
+.Ar ID
+is given.
+.It Fl \-sessions
+List them, and exit.
+.It Fl \-task Ar TEXT
+What the top line says.
+.It Fl \-color , Fl \-no\-color
+Use colours, which is the default, or do not.
+.It Fl \-mouse , Fl \-no\-mouse
+Scroll with the wheel, which is the default, or leave the mouse to the terminal,
+so that dragging selects text.
+.It Fl \-help
+Say how it is used, and exit.
+.It Fl \-version
+Say which version it is, and exit.
+.El
+.Sh KEYS
+.Bl -tag -width "Ctrl-B, Ctrl-F"
+.It Ic Enter
+Send the prompt.
+.It Ic Shift-Enter , Ic Ctrl-J
+Begin a new line in it.
+.It Ic Tab
+Finish a command, or a name after one.
+.It Ic Shift-Tab
+Change what is asked about: everything, no edits, or as with
+.Fl \-auto .
+.It Ic Escape
+Stop the reply.
+.It Ic Up , Ic Down
+Bring back what was sent before.
+.It Ic Ctrl-B , Ic Ctrl-F
+Read back a page, or forward.
+.It Ic Ctrl-U
+Clear the prompt.
+.It Ic Ctrl-C
+Leave.
+.El
+.Pp
+A question is answered with
+.Ic y
+or
+.Ic n ,
+with
+.Ic a
+for yes and not to be asked about this again, or with
+.Ic Escape
+for no, and to stop.
+.Sh COMMANDS
+A command is typed as a prompt.
+.Ic /help
+lists all of them.
+.Bl -tag -width "/undo [N], /redo"
+.It Ic /model Op Ar NAME
+List the models, or choose one.
+.It Ic /add Ar NAME ... , Ic /drop Ar NAME ...
+Give these files with each request, or no longer.
+.It Ic /files
+What the last request had in it.
+.It Ic /stats
+Tokens, what they cost, and how full the context is.
+.It Ic /rules
+What the model may do.
+.It Ic /undo Op Ar N , Ic /redo
+Put back what the last prompts changed, and take that back.
+This works on macOS only so far.
+.It Ic /compact
+Put the conversation together in a note.
+.It Ic /new
+Begin another conversation.
+.It Ic /sessions
+The saved sessions of this project.
+.It Ic /skills
+The skills that there are.
+.Ic / Ns Ar NAME
+loads one.
+.It Ic /monitors
+The monitors that run.
+.It Ic /mode
+The format of edits, and whether and how often to build.
+.It Ic /quit
+Leave.
+.El
+.Sh CONFIGURATION
+Each line of the file is
+.Ar name Li = Ar value .
+The name is that of the option without its dashes, and an option that is there
+or not is
+.Cm on
+or
+.Cm off .
+Lines after
+.Li [DIR]
+are only for projects in that directory.
+.Sq #
+at the beginning of a line makes it a comment.
+.Pp
+The options that cannot be in the file are
+.Fl \-root ,
+.Fl \-resume ,
+.Fl \-sessions ,
+.Fl \-task ,
+.Fl \-bypass ,
+.Fl \-help
+and
+.Fl \-version .
+.Sh PERMISSIONS
+The model can read the project without a question, but for files that usually
+hold secrets, such as
+.Pa .env
+and
+.Pa *.pem .
+It can edit nothing in
+.Pa .git .
+.Pp
+Builds and commands run in a sandbox, which keeps them to the project and
+temporary directories.
+On Linux it is made with
+.Xr bwrap 1 ,
+0.8 or later, from the package bubblewrap.
+A command that only reads is held to that, and is not asked about.
+Where there is no sandbox, each build and each command is asked about.
+.Pp
+Rules of your own go into the configuration file, as
+.Ic allow ,
+.Ic ask
+or
+.Ic deny ,
+each with
+.Cm read ,
+.Cm edit ,
+.Cm run ,
+.Cm outside
+or
+.Cm fetch ,
+and a pattern:
+.Bd -literal -offset indent
+deny  = read private/
+allow = run make*
+.Ed
+.Pp
+.Ic deny
+beats
+.Ic ask ,
+and
+.Ic ask
+beats
+.Ic allow .
+.Sh ENVIRONMENT
+.Bl -tag -width XDG_CONFIG_HOME
+.It Ev NO_COLOR
+If it is set to anything, there are no colours, unless
+.Fl \-color
+asks for them.
+.It Ev XDG_CONFIG_HOME , Ev XDG_DATA_HOME
+Where the configuration and the sessions are, if not in the places below.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.config/juanaco/config
+The configuration.
+.It Pa ~/.local/share/juanaco/
+The saved sessions.
+What was said in them is in there as text.
+.It Pa ~/.local/lib/juanaco/skills/
+Your skills.
+Those of a project are in its
+.Pa .claude/skills/ .
+.El
+.Sh EXIT STATUS
+0 when you leave, and 1 if it could not start.
+.Sh EXAMPLES
+A model on this machine, and how the project is built:
+.Pp
+.Dl $ juanaco \-\-build \(aqmake \-C build\(aq
+.Pp
+A configuration for a model at Anthropic, in one project:
+.Bd -literal -offset indent
+[~/src/project]
+url = https://api.anthropic.com/v1
+model = claude-sonnet-5-5
+context = 100000
+key-command = security find-generic-password -s anthropic-api-key -w
+.Ed
+.Sh SEE ALSO
+.Xr jcode 1 ,
+.Xr jicuna 1

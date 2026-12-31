@@ -1,0 +1,115 @@
+.\" -*- mode: nroff -*-
+.\"
+.\" Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+.\"
+.\" SPDX-License-Identifier: Apache-2.0
+.\"
+.\" tests/app_man_test.cc holds the options in here against --help.
+.Dd December 30, 2026
+.Dt JCODE 1
+.Os jlib
+.Sh NAME
+.Nm jcode
+.Nd have a language model change some files
+.Sh SYNOPSIS
+.Nm
+.Op Ar options
+.Ar request
+.Op Ar
+.Sh DESCRIPTION
+.Nm
+sends one request and the files that are named to a language model, and writes
+the edits that come back.
+Each is asked about first, unless
+.Fl \-yes
+is given.
+For a conversation there is
+.Xr juanaco 1 .
+.Pp
+The model can also read and search what is in the directory of the project.
+It can run nothing, unless
+.Fl \-build
+names a command.
+Then
+.Nm
+builds after it has written, and gives the model what went wrong to try again.
+What was written is not taken back if that fails.
+.Pp
+The model is at an endpoint that speaks the protocol of OpenAI, such as
+.Xr jicuna 1 .
+.Nm
+sends no key.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl \-url Ar URL
+The endpoint,
+.Li http://127.0.0.1:8080/v1
+by default.
+.It Fl \-model Ar NAME
+Which model to ask for, if there are several.
+.It Fl \-root Ar DIR
+What the names of files are relative to, and the directory that no edit can
+leave.
+The default is the current one.
+.It Fl \-context Ar N
+How many tokens the request may come to, 8192 by default.
+.It Fl \-tokens Ar N
+How many the reply may have.
+.It Fl \-temp Ar F
+The temperature.
+0 always takes the likeliest token.
+.It Fl \-timeout Ar SECONDS
+How long to wait for a reply, 600 by default.
+.It Fl \-no\-stream
+Wait for the whole reply and do not show it as it arrives.
+.It Fl \-format Ar NAME
+How edits are asked for:
+.Cm hunks ,
+the default, or
+.Cm whole
+files.
+.It Fl \-build Ar COMMAND
+How the project is built.
+The command is split at spaces and run without a shell.
+.It Fl \-attempts Ar N
+How often to write, build and try again, 3 by default.
+.It Fl \-rounds Ar N
+How many rounds of tool calls there may be, 8 by default.
+.It Fl \-no\-sandbox
+Let the build do anything that you can.
+Otherwise it is confined, or asked about each time where there is no sandbox.
+.It Fl \-sandbox\-read Ar PATH , Fl \-sandbox\-write Ar PATH
+Open a path outside of the project to a build that is confined.
+.It Fl \-network Ar WHICH
+What the network of the build is:
+.Cm none ,
+.Cm loopback ,
+which is the default, or
+.Cm all .
+On Linux,
+.Cm loopback
+reaches only servers that the build started itself.
+.It Fl \-dry\-run
+Say what would be written, and write nothing.
+.It Fl \-yes
+Do not ask before writing.
+Files that may hold a secret, and the instructions of the project, are asked
+about even so.
+.It Fl \-help
+Say how it is used, and exit.
+.It Fl \-version
+Say which version it is, and exit.
+.El
+.Sh EXIT STATUS
+0 if it did what was asked, and otherwise 1.
+.Sh EXAMPLES
+See what would be changed in a file:
+.Pp
+.Dl $ jcode \-\-dry\-run \(aqskip negative numbers in sum()\(aq sum.cc
+.Pp
+Change it, and build:
+.Pp
+.Dl $ jcode \-\-build make \(aqskip negative numbers in sum()\(aq sum.cc
+.Sh SEE ALSO
+.Xr jicuna 1 ,
+.Xr juanaco 1

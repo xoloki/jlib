@@ -39,6 +39,8 @@ for p in jynx jicama juanaco jicuna jhttpd; do
         grep -q '^usage:' /tmp/help || { cat /tmp/help; fail "$f does not say how it is used"; }
         "$f" --version > /tmp/version 2>&1 || { cat /tmp/version; fail "$f --version"; }
         grep -q "^$(basename "$f") (jlib) [0-9]" /tmp/version || { cat /tmp/version; fail "$f does not say which version it is"; }
+        # What the package has: an image like this one leaves manual pages out.
+        dpkg -L "$p" | grep -q -E "^/usr/share/man/man[18]/$(basename "$f")\.[18](\.gz)?$" || fail "$p has no manual page for $f"
         n=$((n + 1))
     done
     [ "$n" -gt 0 ] || fail "there is no program in $p"

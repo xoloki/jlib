@@ -96,6 +96,8 @@ Machine learning
 
 Programs
     Those that take options say which version they are, with --version.
+    There are manual pages for jhttpd, jynx, jicama, jmail, juanaco, jcode
+    and jicuna.
 
 Graphics
     The headline goal since 1999 is done: jhardhyper draws 4-D objects as
