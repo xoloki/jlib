@@ -801,8 +801,9 @@ inline sorted_error sort_error(const std::exception& e) {
     // fallback.
     //
     // Note what is deliberately *not* demoted: `async_tls::exception` itself.
-    // A SYSCALL or a protocol error is still ours until shown otherwise, and
-    // still arrives at `core:error` through the last rule in this function.
+    // A protocol error, or a SYSCALL that does not say that the peer has gone
+    // (#691), is still ours until shown otherwise, and still arrives at
+    // `core:error` through the last rule in this function.
     if(dynamic_cast<const jlib::sys::async_tls::closed*>(&e))
         return { "http", level::info };
 
