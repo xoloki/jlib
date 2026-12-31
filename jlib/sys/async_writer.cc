@@ -37,11 +37,15 @@ task<void> async_fd_writer::write(const char* data, std::size_t n) {
         // suspension, so holding one across a co_await would block SIGPIPE for
         // whatever ran next.
         ssize_t took;
+        int err;
 
         {
             sigpipe_guard guard;
 
             took = ::write(m_fd, data + sent, n - sent);
+
+            // Before the end of the guard, which makes calls of its own.
+            err = errno;
         }
 
         if(took > 0) {
@@ -50,9 +54,9 @@ task<void> async_fd_writer::write(const char* data, std::size_t n) {
             continue;
         }
 
-        if(took < 0 && errno == EINTR) continue;
+        if(took < 0 && err == EINTR) continue;
 
-        if(took < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        if(took < 0 && (err == EAGAIN || err == EWOULDBLOCK)) {
             // The socket buffer is full.  Wait for room rather than spin.
             co_await until_ready(m_reactor, m_fd, reactor::WRITE, m_token);
 

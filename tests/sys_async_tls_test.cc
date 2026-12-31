@@ -39,6 +39,8 @@
 #include <jlib/sys/tls.hh>
 #include <jlib/util/http.hh>
 
+#include <fcntl.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -469,6 +471,57 @@ static void a_handshake_can_be_cancelled() {
     mute.join();
 }
 
+/** Writes until it cannot, which is said by the type of what is thrown. */
+static sys::task<std::string> write_on(sys::async_tls& t, std::atomic<bool>& reset) {
+    co_await t.handshake();
+    co_await t.writer().write("hello\r\n");
+
+    // The peer may be slower than this. One write after it has gone can still
+    // go into the buffer of the socket, so it is not one that is asked for.
+    while(!reset) ::usleep(1000);
+
+    const std::string much(65536, 'x');
+
+    try { for(int i = 0; i < 10000; i++) co_await t.writer().write(much); }
+    catch(sys::async_tls::closed& e) { co_return std::string("closed: ") + e.what(); }
+    catch(std::exception& e) { co_return std::string("a failure: ") + e.what(); }
+
+    co_return "it was all written";
+}
+
+/** As a browser does whose tab is closed in the middle of a picture (#691). */
+static void a_peer_that_drops_the_connection(const std::string& cert, const std::string& key) {
+    std::cout << "\na peer that drops the connection:\n";
+
+    peer p(cert, key);
+    std::atomic<bool> reset{false};
+
+    p.serve([&reset](sys::tlsstream& s) {
+        std::string line;
+        std::getline(s, line);
+
+        // No close_notify and no FIN: with no time to linger, closing is a reset.
+        const linger none = { 1, 0 };
+        const int fd = s.get_socket();
+        ::setsockopt(fd, SOL_SOCKET, SO_LINGER, &none, sizeof none);
+
+        // Over the same number, so that what the stream closes is this one.
+        const int nothing = ::open("/dev/null", O_RDWR);
+        ::dup2(nothing, fd);
+        ::close(nothing);
+        reset = true;
+    });
+
+    sys::reactor r;
+    sys::socketstream sock("localhost", p.l.port());
+    sys::async_tls tls(r, sock.get_socket(), "localhost");
+
+    sys::task<std::string> writing = write_on(tls, reset);
+    const std::string got = sys::run_until_complete(r, writing);
+
+    ok("  is a peer that has gone, and no failure of ours", got.find("closed: ") == 0, got);
+}
+
 int main() {
     std::cout << std::unitbuf;
 
@@ -489,6 +542,7 @@ int main() {
     the_framing_functions_do_not_know(cert, key);
     the_name_is_still_checked(cert, key);
     a_handshake_can_be_cancelled();
+    a_peer_that_drops_the_connection(cert, key);
 
     std::remove(cert.c_str());
     std::remove(key.c_str());
@@ -520,7 +574,9 @@ int main() {
     //     64 KB went into the socket buffer before the FIN was processed.
     //     Three outcomes from one scenario, chosen by the scheduler.
     //
-    // So no assertion here can pin the thrower without keying on a race, and
+    // a_peer_that_drops_the_connection() has the second of them, by a reset and
+    // with writes that do not end before one fails (#691). For the first,
+    // no assertion here can pin the thrower without keying on a race, and
     // a test whose answer moves with the load is worse than none -- it fails
     // intermittently until somebody deletes it or adds a retry. Raw OpenSSL
     // on the server side of this file would do it, and that is its own piece

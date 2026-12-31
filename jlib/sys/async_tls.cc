@@ -24,6 +24,8 @@
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
+#include <cerrno>
+#include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -34,15 +36,22 @@ namespace sys {
 
 namespace {
 
-/** Whatever OpenSSL has to say about the last failure on this thread. */
-std::string why(SSL* ssl, const std::string& what, int ret) {
+/**
+ * Whatever OpenSSL has to say about the last failure on this thread.
+ *
+ * @param err errno as it was right after the call, or 0 if it was not kept
+ */
+std::string why(SSL* ssl, const std::string& what, int ret, int err = 0) {
     std::ostringstream o;
 
     o << what << " failed";
 
     switch(SSL_get_error(ssl, ret)) {
     case SSL_ERROR_ZERO_RETURN: o << ": the connection was closed";      break;
-    case SSL_ERROR_SYSCALL:     o << ": an I/O error";                   break;
+    case SSL_ERROR_SYSCALL:
+        o << ": an I/O error";
+        if(err != 0) o << ", " << std::strerror(err);
+        break;
     case SSL_ERROR_SSL:         o << ": a protocol error";               break;
     default: break;
     }
@@ -57,6 +66,20 @@ std::string why(SSL* ssl, const std::string& what, int ret) {
     }
 
     return o.str();
+}
+
+/**
+ * Whether a write failed since there is nobody at the other end any more.
+ *
+ * One that times out is a client whose laptop was shut. It could be the network
+ * of the server, and then it is all of them at once.
+ */
+bool gone(int err) {
+#ifdef __APPLE__
+    // What macOS says of a socket that is just being taken down.
+    if(err == EPROTOTYPE) return true;
+#endif
+    return err == ECONNRESET || err == EPIPE || err == ETIMEDOUT;
 }
 
 }
@@ -130,10 +153,17 @@ public:
             // partial count.  sslstream.hh's sync() carries the same note.
             // See async_fd_writer::write, which has had this since it was
             // written: the plain half was guarded and the TLS half was not.
-            sigpipe_guard guard;
+            // Around the call and no more, as there: it is of this thread, which
+            // does something else while this waits.
+            int took, err = 0;
 
-            const int took = SSL_write(m_tls.m_ssl, data + sent,
-                                       int(n - sent));
+            {
+                sigpipe_guard guard;
+
+                errno = 0;
+                took = SSL_write(m_tls.m_ssl, data + sent, int(n - sent));
+                err = errno;
+            }
 
             if(took > 0) {
                 sent += static_cast<std::size_t>(took);
@@ -163,13 +193,16 @@ public:
             // go, and the caller has to know -- but it is still the peer
             // finishing properly rather than anything failing here.
             //
-            // SYSCALL and SSL fall through to `exception` and stay at error,
-            // which is the point of distinguishing them: this must not become
-            // a blanket demotion of everything async_tls can throw.
-            if(e == SSL_ERROR_ZERO_RETURN)
-                throw async_tls::closed(why(m_tls.m_ssl, "SSL_write", took));
+            // So is one that drops the connection without a word, as a browser
+            // does whose tab is closed (#691).
+            //
+            // Any other SYSCALL and SSL fall through to `exception` and stay at
+            // error, which is the point of distinguishing them: this must not
+            // become a blanket demotion of everything async_tls can throw.
+            if(e == SSL_ERROR_ZERO_RETURN || (e == SSL_ERROR_SYSCALL && gone(err)))
+                throw async_tls::closed(why(m_tls.m_ssl, "SSL_write", took, err));
 
-            throw async_tls::exception(why(m_tls.m_ssl, "SSL_write", took));
+            throw async_tls::exception(why(m_tls.m_ssl, "SSL_write", took, err));
         }
 
         co_return;
@@ -261,9 +294,15 @@ task<void> async_tls::handshake() {
     for(;;) {
         ERR_clear_error();
 
-        sigpipe_guard guard;
+        int r, err = 0;
 
-        const int r = m_accept ? SSL_accept(m_ssl) : SSL_connect(m_ssl);
+        {
+            sigpipe_guard guard;
+
+            errno = 0;
+            r = m_accept ? SSL_accept(m_ssl) : SSL_connect(m_ssl);
+            err = errno;
+        }
 
         if(r == 1) {
             m_up = true;
@@ -279,7 +318,7 @@ task<void> async_tls::handshake() {
             continue;
         }
 
-        throw exception(why(m_ssl, m_accept ? "SSL_accept" : "SSL_connect", r));
+        throw exception(why(m_ssl, m_accept ? "SSL_accept" : "SSL_connect", r, err));
     }
 }
 
@@ -293,9 +332,13 @@ task<void> async_tls::shutdown() {
     for(;;) {
         ERR_clear_error();
 
-        sigpipe_guard guard;
+        int r;
 
-        const int r = SSL_shutdown(m_ssl);
+        {
+            sigpipe_guard guard;
+
+            r = SSL_shutdown(m_ssl);
+        }
 
         // 1 is a complete two-way shutdown; 0 means ours went out and the
         // peer's has not come back, which is enough -- waiting for theirs is
