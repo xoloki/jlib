@@ -19,6 +19,7 @@
 
 #include <jlib/net/imap_response.hh>
 
+#include <algorithm>
 #include <cstdlib>
 #include <jlib/net/rfc3501.hh>
 
@@ -235,16 +236,22 @@ std::string read(std::istream& is)
 
         if(!literal_size(line, n)) return out;
 
-        // Exactly n octets, whatever they are.
-        std::string body(n, '\0');
+        // Exactly n octets, whatever they are.  In pieces, since n is only
+        // what the server says is to come: room for all of it at once would
+        // be 2 GB for a line of sixty octets.
+        while(n > 0) {
+            const std::size_t at = out.size();
+            const std::size_t piece = std::min<std::size_t>(n, 64 * 1024);
 
-        is.read(&body[0], static_cast<std::streamsize>(n));
+            out.resize(at + piece);
+            is.read(&out[at], static_cast<std::streamsize>(piece));
 
-        if(is.gcount() != static_cast<std::streamsize>(n)) {
-            throw error("connection ended inside a literal");
+            if(is.gcount() != static_cast<std::streamsize>(piece)) {
+                throw error("connection ended inside a literal");
+            }
+
+            n -= piece;
         }
-
-        out += body;
     }
 }
 
@@ -315,21 +322,25 @@ sys::task<std::string> read(sys::async_reader& in)
         if(!literal_size(line, n)) co_return out;
 
         // Exactly n octets, whatever they are -- which is the whole reason
-        // read() exists and why a response is not a line.
-        std::string body(n, '\0');
+        // read() exists and why a response is not a line.  Room is made only
+        // for what is here, as in the blocking one.
+        while(n > 0) {
+            const std::size_t have = std::min(n, in.buffered());
 
-        std::size_t got = 0;
+            if(have == 0) {
+                if(!co_await in.fill())
+                    throw error("connection ended inside a literal");
 
-        while(got < n) {
-            got += in.take(&body[got], n - got);
+                continue;
+            }
 
-            if(got == n) break;
+            const std::size_t at = out.size();
 
-            if(!co_await in.fill())
-                throw error("connection ended inside a literal");
+            out.resize(at + have);
+            in.take(&out[at], have);
+
+            n -= have;
         }
-
-        out += body;
     }
 }
 
