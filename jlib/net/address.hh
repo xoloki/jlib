@@ -204,7 +204,8 @@ public:
      * is one mailbox, evil@example.com, whose name is "boss@work.example,".
      *
      * jlib: an encoded word may have in it what RFC 2047 5 does not allow in
-     * one that is part of a name, a "." say.  Many do.
+     * one that is part of a name, a "," say.  Many do.  That never changes who
+     * is meant: where parse_list() can read it, the addresses are the same.
      */
     static std::vector<mailbox> parse_header(std::string_view s);
     static std::vector<mailbox> parse_header(std::string_view s, const policy& p);

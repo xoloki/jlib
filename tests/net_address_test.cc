@@ -32,8 +32,10 @@
 
 #include <jlib/util/abnf.hh>
 
+#include <chrono>
 #include <iostream>
 #include <string>
+#include <utility>
 
 using jlib::net::address;
 using jlib::net::mailbox;
@@ -328,6 +330,70 @@ static void utf8_as_it_is() {
     ok("nor where it is strict", !address::valid("Pel\xc3\xa9@example.com", jlib::net::strict()));
 }
 
+/** An encoded word is part of a name, and what looks like one in an address is not one. */
+static void encoded_words() {
+    std::cout << "\nwhat looks like an encoded word:\n";
+
+    const auto read = [](const std::string& s) {
+        std::string all;
+
+        try { for(const mailbox& m : mailbox::parse_header(s, jlib::net::lenient())) all += "[" + m.name() + "|" + m.addr().str() + "]"; }
+        catch(address::exception&) { return std::string("refused"); }
+        catch(std::exception& e) { return std::string("something else: ") + e.what(); }
+
+        return all;
+    };
+
+    const std::pair<std::string, std::string> each[] = {
+        { "=?utf-8?Q?a=40b=2C_c,?= <e@x>", "[a@b, c,|e@x]" },
+        { "=?utf-8?Q?Joe_(Sales)?= <e@x>", "[Joe (Sales)|e@x]" },
+        { "=?utf-8?Q?Joe_<joe@b>?= <e@x>", "[Joe <joe@b>|e@x]" },
+        { "=?utf-8*en?Q?a,?=<e@x>", "[a,|e@x]" },
+        { "\"=?utf-8?Q?a,?=\" <e@x>", "[a,|e@x]" },
+        { "=?utf-8?Q?a,?= =?utf-8?Q?b,?= <e@x>, <c@d>", "[a,b,|e@x][|c@d]" },
+
+        // Two of them, and not one with the other in it.
+        { "<a=?b@c>,<d?e?f?=@g>", "[|a=?b@c][|d?e?f?=@g]" },
+        { "<a=?u?q?x@c>,<d?=@g>", "[|a=?u?q?x@c][|d?=@g]" },
+        { "a=?u?q?x@c,d?=z@g", "[|a=?u?q?x@c][|d?=z@g]" },
+        { "Joe =?<a@b>,x?y?z?= <c@d>", "[Joe =?|a@b][x?y?z?=|c@d]" },
+        { "=?u?q?x@c,d?= <e@f>", "[|=?u?q?x@c][d?=|e@f]" },
+        { "<\"=?u?q?\"@c.d>,<\"?=\"@g>", "[|=?u?q?@c.d][|?=@g]" },
+        { "(=?u?q?)<a@b>,(?=)<c@d>", "[|a@b][|c@d]" },
+        { "\"=?u?q?\"<a@b>,\"?=\"<c@d>", "[=?u?q?|a@b][?=|c@d]" },
+        { "<a@ =?u?q?b>,<c@d?=.g>", "[|a@=?u?q?b][|c@d?=.g]" },
+        { "< =?u?q?b@c>,<d?= @g>", "[|=?u?q?b@c][|d?=@g]" },
+        { "=?u?q?b@c,d?=(x)@g", "[|=?u?q?b@c][|d?=@g]" },
+
+        // What cannot be read as it is, and has one in quotes or in an address.
+        { "=?u?q?x,?= <z@z>, \"=?u?q?\"<a@b>,\"?=\"<c@d>", "[x,|z@z][=?u?q?|a@b][?=|c@d]" },
+        { "=?u?q?x,?= <z@z>, Joe =?<a@b>,x?y?z?= <c@d>", "[x,|z@z][Joe =?|a@b][x?y?z?=|c@d]" },
+        { "=?u?q?x,?= <z@z>, <a=?u?q?y@c>,<d?=@g>", "refused" },
+        { "x@=?u?q?c,d?=", "refused" },
+        { "b@c, <=?u?q?y@c?=>", "[|b@c][|=?u?q?y@c?=]" },
+
+        // Nor is there anything by which they are told while they are read.
+        { "\"=\\w5=\" <a@b>", "[=w5=|a@b]" },
+        { "\"=w\\0x5=\" <a@b>", "[=w0x5=|a@b]" },
+        { "\"=w\\0x0= =?u?q?b?=\" <a@b>", "[=w0x0= b|a@b]" },
+        { "\"=w0x0= =w1x =?u?q?b?=\" <a@b>", "[=w0x0= =w1x b|a@b]" },
+    };
+
+    for(const auto& [s, want] : each) ok(s, read(s) == want, read(s));
+
+    // Longer by the square of it, each of these took minutes, and the last gigabytes.
+    std::string open, words;
+    while(open.size() < 600000) open += "=?a?q?b";
+    while(words.size() < 150000) words += "=?a?q?b?=";
+
+    const auto from = std::chrono::steady_clock::now();
+    ok("a long one that never ends", read(open + "@g").size() > open.size());
+    ok("and one after another", read("=" + std::string(150000, 'w') + " " + words + " <a@b>").size() < 400000);
+
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+    ok("take no minutes", took < 30, std::to_string(took));
+}
+
 static void a_hostile_header() {
     std::cout << "\ninput from a stranger:\n";
 
@@ -400,6 +466,7 @@ int main() {
     groups();
     extending_the_grammar();
     utf8_as_it_is();
+    encoded_words();
     a_hostile_header();
     the_grammar_itself();
 
