@@ -92,11 +92,11 @@ The status line's last word says what is true, not what is likely:
 
 The harness blocks: `exchange` makes a synchronous HTTP request, `builder` runs a compiler, `apply` touches disk. So `until_built()` runs on a `sys::relay` thread — jlib's established answer for a long external action, and what jicuna already does for generation — reporting back through a pipe while the curses loop reads keys with a 50 ms `timeout()` and drains events between them. `net::http` being synchronous is right here rather than a limitation: the async machinery exists for things that are not a single connection in their own thread, and this is one.
 
-The model list is fetched on **a second relay**, at startup and on `/model`. It started on the request's, which meant a prompt typed while the list was in flight was refused with "still working" for a question nobody had asked.
+The model list is fetched on **a second relay**, at startup and on `/model`. It started on the request's, which meant a prompt typed while the list was in flight was refused, as one was then, for a question nobody had asked.
 
-### The one exchange that runs backwards
+### What runs backwards
 
-Every event flows worker to UI except one: a write question. The worker asks, **blocks**, and is answered by a keystroke only the UI thread can collect. That is `confirmer` — a mutex, a condition variable and one slot, not a second relay, because a relay is a descriptor and a queue and this carries a single value that is only ever outstanding once.
+Every event flows worker to UI, and two things go the other way. One is what is [sent while the model is at work](#sent-while-the-model-is-at-work), in an `outbox` that both threads take from. The other is the answer to a question. The worker asks, **blocks**, and is answered by a keystroke only the UI thread can collect. That is `confirmer` — a mutex, a condition variable and one slot, not a second relay, because a relay is a descriptor and a queue and this carries a single value that is only ever outstanding once.
 
 ```mermaid
 sequenceDiagram
@@ -127,6 +127,8 @@ Two more hazards were found by thinking about the keyboard rather than in the de
 
 It stops a reply. Returning false from the body sink abandons the response and closes the socket, and a closed socket is what jicuna notices — in `peer_gone()` between tokens and, since #402, during prefill — so Escape frees the server's model rather than merely stopping the rendering. What had arrived stays in the transcript.
 
+**What was sent and waits goes back into the prompt**, since it may not be meant any more, or only be what the reply was stopped for. Enter sends it.
+
 **What the design said next was wrong until #461.** It said Escape stops a reply *without ending the conversation, because the turns so far are the context for the next prompt* — and every prompt was laid out afresh, so there was no conversation to keep. Now there is, and an Escape keeps every round the model finished; the round it cut off stays in the transcript and is not sent.
 
 ## A conversation, and the files as they are now
@@ -142,6 +144,24 @@ Each prompt carries the ones before it (#461). The design question was real: rep
 `/new` starts a fresh conversation. A prompt the model never answered — cancelled before its first round finished — is not kept, because it would sit in front of the next one as a second question; the transcript already shows it. The pieces are `jcode::remember()` and `jcode::fit()`, and `until_built()` now hands back the conversation as it ended; jcode's own CLI is one prompt and does not use them.
 
 **It lands at once** (#556), whatever the request is waiting for: the thread that has the keyboard ends the connection, by a `sys::cutoff`. It used to be noticed when the server sent something, which in the silence before the first token could take a minute. Against jicuna that frees the model as well, since it sees that nobody is there. `/quit` with a request in flight leaves as quickly. What nothing can end is the looking up of a name.
+
+## Sent while the model is at work
+
+**A prompt that is sent while a reply is coming waits, and goes with the model's next round** (#679). It was refused, and had to be sent again by somebody who watched for the end, when what one thinks of meanwhile is often about just what is being done: "leave the tests alone". It is above the prompt until it goes, and then in the transcript, where it was said:
+
+```
+waits: leave the tests alone   (Up takes it back)
+> 
+```
+
+- **It goes after the results of a round**, and what was sent before stays as it was, so that a provider's cache still has it. For the model it is a turn of the user's own, and not a line in a result, where it could as well be from a file. It says that it was sent meanwhile and that the request still stands, or a model would take it for a new one.
+- **With no further round it is the next prompt**, and so it is where the model had been told to answer with what it had, or where there is no room for it. Several go together, in their order.
+- **Up in an empty prompt takes the last one back**, to be changed or not sent.
+- **Escape gives all of them back**, and so does a request that fails: what is meant for a reply that nobody will see is not sent by itself. What is sent after the Escape goes.
+- **A question keeps the keyboard**, and nothing that waits is an answer to it.
+- **It is saved with the session**, and `--resume` puts it in the prompt.
+
+Commands are not prompts, and act at once as before. `/new`, `/compact`, `/undo` and a skill still ask you to wait for the end.
 
 ## How far a prompt may go
 
@@ -182,7 +202,7 @@ It used to compare an estimate with the first round alone, so nine rounds looked
 
 | key | what it does |
 | --- | --- |
-| Enter | sends — or, while a request is in flight, is refused and the line kept |
+| Enter | sends — or, while a request is in flight, [has it wait](#sent-while-the-model-is-at-work) for the model's next round |
 | Shift-Enter, or Ctrl-J | a newline in the prompt rather than a send |
 | Tab | finishes a command, or a model, file or mode after one, and then lists what it can be |
 | Shift-Tab | goes from asking, to edits unasked, to `auto`; see [below](#asking-less) |
@@ -193,16 +213,16 @@ It used to compare an estimate with the first round alone, so nine rounds looked
 | Ctrl-Left and Ctrl-Right, or with Option (Alt) | move by a word |
 | Ctrl-A or Home, Ctrl-E | the start and the end of the line |
 | Delete, or Ctrl-D with something typed | deletes the character at the caret |
-| Up, Down | bring back what was sent before, and come forward again |
+| Up, Down | bring back what was sent before, and come forward again; the first Up in an empty prompt takes back one that still waits |
 | the wheel, or a trackpad | scrolls the transcript |
 | Ctrl-B, Page Up | reads back a page |
 | Ctrl-F, Page Down | comes forward a page |
 | End | returns to the end |
-| Escape | stops a reply; at a write question, stops asking |
+| Escape | stops a reply, and gives back what waits for it; at a write question, stops asking |
 | `y` / `n` | at a write question |
 | Ctrl-C, Ctrl-D on an empty prompt, `/quit` | leaves |
 
-**Ctrl-U is load-bearing, not a convenience.** A line refused because a request is in flight stays in the prompt, which is the kind thing to do with a paragraph — and without a way to clear it, `/quit` typed next became `and so is this/quit`, which is not a command, so it was refused in turn and Ctrl-C was the only way out.
+**Ctrl-U is load-bearing, not a convenience.** The prompt can have something in it that nobody has just typed, such as what Escape gave back, and without a way to clear it, `/quit` typed next became `and so is this/quit`, which is not a command, and Ctrl-C was the only way out.
 
 **The editing keys are a shell's** (#525). A line is what was typed as one, up to a line break, and not a row it was wrapped into. Deleting several times running is one deletion to Ctrl-Y, in the order it was in. End is not the end of the line, because it returns to the end of the transcript; Ctrl-E is.
 

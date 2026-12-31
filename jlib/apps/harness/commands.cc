@@ -104,7 +104,7 @@ const char* HELP[] = {
     "Ctrl-B and Ctrl-F, Page Up and Page Down, or the wheel read back; End returns.",
     "To select text, hold fn while dragging (or Shift, or Option: it is the terminal's).",
     "Each prompt carries the ones before it; Escape stops a reply and keeps them.",
-    "Anything else is sent to the model.",
+    "Anything else is sent to the model; while it works, with its next round, and Up takes it back.",
     "At a question: y is yes, a is yes for this one until /new or you leave, n is no,",
     "and Escape is no to it and the rest.",
     0
@@ -184,6 +184,15 @@ bool is_command(const std::string& line) {
            line.substr(1, line.find(' ') - 1).find('/') == std::string::npos;
 }
 
+std::string together(const std::vector<std::string>& lines) {
+    std::string all;
+
+    for(const std::string& l : lines)
+        all += (all.empty() ? "" : "\n\n") + (l.compare(0, 2, "//") == 0 ? l.substr(1) : l);
+
+    return all;
+}
+
 bool same_file(const std::string& root, const std::string& offered,
                const std::string& typed)
 {
@@ -255,6 +264,7 @@ void keep(const session::store* store, const options& o, state& s, transcript& t
     now.attempts = s.attempts;
     now.names = s.names;
     now.secrets = s.memory.secrets;
+    now.waiting = s.queued->all();
     now.conversation = s.conversation;
 
     if(on) now.conversation.push_back(s.on_its_way);
@@ -269,7 +279,7 @@ void keep(const session::store* store, const options& o, state& s, transcript& t
        now.url == was.url && now.model == was.model && now.format == was.format &&
        now.loop == was.loop && now.rounds == was.rounds &&
        now.attempts == was.attempts && now.names == was.names &&
-       now.secrets == was.secrets)
+       now.secrets == was.secrets && now.waiting == was.waiting)
         return;
 
     try {
@@ -307,6 +317,7 @@ void replay(const std::vector<std::vector<ai::message> >& conversation, transcri
                 for(const std::string& l : events) t.add(kind::note, l);
             else if(m.role == "user" && first && skill::made(m.content, typed)) t.add(kind::you, typed);
             else if(m.role == "user" && first) t.add(kind::you, m.content);
+            else if(m.role == "user" && jcode::is_meanwhile(m.content, typed)) t.add(kind::you, typed);
             else if(m.role == "user")
                 for(const std::string& l : first_lines(m.content, 12))
                     t.add(kind::build, l);

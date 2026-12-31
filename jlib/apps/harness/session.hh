@@ -99,6 +99,9 @@ struct saved {
      * round, so that a machine that goes down takes a round and not an hour.
      */
     bool unfinished = false;
+
+    /** What was sent and had not reached the model (#679), as it was typed. */
+    std::vector<std::string> waiting;
 };
 
 /** One line of a list. */

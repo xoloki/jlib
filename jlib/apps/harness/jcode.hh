@@ -414,6 +414,14 @@ struct bounds {
      * first: what is being worked on is worth more than what was.
      */
     std::vector<std::size_t> earlier;
+
+    /**
+     * What somebody has said since, for the next round, as meanwhile() puts it
+     * (#679); or nothing, which is also the answer where it is more than so
+     * many tokens. Asked after the results of a round, but not where the model is
+     * to answer now with what it has: then it is for a prompt of its own.
+     */
+    std::function<std::string(std::size_t room)> heard;
 };
 
 /**
@@ -998,6 +1006,17 @@ std::vector<ai::message> noted(const std::string& note);
 inline const char* const NOTED = "[Asked by juanaco, to save room, and not by the user] Put this conversation together in a note to go on from.";
 
 inline bool is_noted(const std::string& text) { return text == NOTED; }
+
+/**
+ * What somebody sent while the model was at work (#679), as a turn of its own
+ * after the results of a round. **The user's turn and not a line in a result**,
+ * where it could as well be from a file. It says when it was said, or a model
+ * takes it for a new request and leaves the one that it was on.
+ */
+std::string meanwhile(const std::string& typed);
+
+/** Whether that made `text`, and what was typed. */
+bool is_meanwhile(const std::string& text, std::string& typed);
 
 /**
  * Give a prompt from a session saved before #550 the lines that remember()

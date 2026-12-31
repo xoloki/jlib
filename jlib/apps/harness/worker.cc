@@ -20,6 +20,7 @@
 
 #include <jlib/apps/harness/worker.hh>
 
+#include <jlib/apps/harness/commands.hh>
 #include <jlib/apps/harness/settings.hh>
 #include <jlib/apps/harness/skill.hh>
 #include <jlib/ai/anthropic.hh>
@@ -86,6 +87,7 @@ job compose(const options& o, const state& s, const std::string& request) {
     j.loans = o.loans;
     j.resumed = s.resumed;
     j.undo = s.undo;
+    j.queued = s.queued;
 
     j.context = o.context;
     j.density = s.density;
@@ -786,6 +788,29 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
 
     for(std::size_t k = forgotten; k < j.earlier.size(); k++) within.earlier.push_back(j.earlier[k].size());
 
+    // **What was sent meanwhile goes with the results** (#679): what was sent so
+    // far stays as it is, so nothing of it is read again. Not after an Escape,
+    // which gives it back.
+    if(j.queued)
+        within.heard = [&](std::size_t room) -> std::string {
+            if(!r.wanted()) return std::string();
+
+            const std::string typed = together(j.queued->take_if([room](const outbox::lines& l) {
+                return jcode::estimate_tokens(jcode::meanwhile(together(l))) + 4 <= room;
+            }));
+
+            if(typed.empty()) return std::string();
+
+            event e;
+
+            e.n = news::heard;
+            e.text = typed;
+
+            r.emit(e);
+
+            return jcode::meanwhile(typed);
+        };
+
     const jcode::attempts done =
         jcode::until_built(opening, tools, once, put, check, plan.sent,
                            j.attempts, within,
@@ -869,6 +894,9 @@ void work(sys::relay<event>& r, const job& j, confirmer& confirm) {
         // something else.
         if(prompt_tokens && guess > 1000) e.density = std::min(2.0, std::max(1.0, double(prompt_tokens) / double(guess)));
         e.attempts = done.made;
+
+        // Not where it only was told to stop asking.
+        e.failed = done.why == jcode::settled::failed && done.cut.empty();
 
         r.emit(e);
     }

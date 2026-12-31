@@ -147,8 +147,12 @@ void ui::draw(const transcript& t, const state& s, const std::string& prompt,
                            : question_rows(s.question, s.lasting).size(),
         std::size_t(5)));
 
-    // header, rule, [transcript], rule, prompt, status
-    int view = m_rows - 4 - prompt_rows;
+    // What was sent and waits, above the prompt that it was typed in, as long as
+    // there is some of the transcript to be seen (#679).
+    const std::vector<std::string> waits = waiting_rows(s.queued->all(), std::max(0, m_rows - 8 - prompt_rows));
+
+    // header, rule, [transcript], rule, what waits, prompt, status
+    int view = m_rows - 4 - prompt_rows - int(waits.size());
 
     if(view < 1) view = 1;
 
@@ -200,7 +204,13 @@ void ui::draw(const transcript& t, const state& s, const std::string& prompt,
         attrset(A_NORMAL);
     }
 
-    const int prow = 3 + view;
+    if(m_colour) attron(COLOR_PAIR(note_tone));
+
+    for(std::size_t i = 0; i < waits.size(); i++) mvaddstr(3 + view + int(i), 0, waits[i].c_str());
+
+    if(m_colour) attroff(COLOR_PAIR(note_tone));
+
+    const int prow = 3 + view + int(waits.size());
 
     int caret_y = prow;
     int caret_x = 0;
@@ -529,6 +539,35 @@ std::vector<std::string> ui::question_rows(const std::string& q, bool lasting) c
     }
 
     out.push_back(head(keys, width));
+
+    return out;
+}
+
+std::vector<std::string> ui::waiting_rows(const std::vector<std::string>& lines, int most) const {
+    const std::size_t width = std::size_t(m_cols > 1 ? m_cols - 1 : 1);
+    const std::string back = "   (Up takes it back)";
+
+    std::vector<std::string> out;
+
+    if(lines.empty() || most < 1) return out;
+
+    // The last of them, which is the one that Up is about.
+    const std::size_t rows = std::min(lines.size(), std::size_t(std::min(most, 3)));
+
+    for(std::size_t i = lines.size() - rows; i < lines.size(); i++) {
+        const bool first = i == lines.size() - rows, last = i + 1 == lines.size();
+        const std::string and_more = first && i ? " (and " + std::to_string(i) + " before it)" : "";
+
+        std::string row = "waits" + and_more + ": ";
+
+        for(const char c : lines[i]) row += (unsigned char)c < ' ' ? ' ' : c;
+
+        const std::size_t room = last && width > 60 ? width - back.size() : width;
+
+        if(chars_in(row, row.size()) > room) row = head(row, room > 3 ? room - 3 : room) + (room > 3 ? "..." : "");
+
+        out.push_back(row + (room < width ? back : ""));
+    }
 
     return out;
 }

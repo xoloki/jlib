@@ -306,6 +306,13 @@ saved store::load(const std::string& id) const {
                 ai::openai::request::parse(prompts->obj(unsigned(i))->str()).messages);
 
         s.unfinished = o->get("unfinished").bool_or(false);
+
+        if(o->get("waiting").present()) {
+            util::json::array::ptr waiting = o->arr("waiting");
+
+            for(int i = 0; i < waiting->size(); i++)
+                s.waiting.push_back(waiting->get(unsigned(i)));
+        }
     }
     catch(util::json::exception& e) {
         throw exception(at + ": damaged, " + e.what());
@@ -444,6 +451,14 @@ std::string store::save(saved& s) const {
     o->add("prompts", prompts);
 
     if(s.unfinished) o->add("unfinished", true);
+
+    if(!s.waiting.empty()) {
+        util::json::array::ptr waiting = util::json::array::create();
+
+        for(const std::string& l : s.waiting) waiting->add(l);
+
+        o->add("waiting", waiting);
+    }
 
     replace(path(id), o->str(true));
 

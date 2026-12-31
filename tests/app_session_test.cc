@@ -112,6 +112,7 @@ static session::saved one(const std::string& prompt) {
     s.attempts = 2;
     s.names = { "a.cc", "dir/with space.cc" };
     s.secrets = { ".env", "keys/a b.pem" };
+    s.waiting = { "leave the tests alone", "and\ntwo \"lines\"" };
 
     ai::message asked, called, result, said;
 
@@ -165,6 +166,7 @@ static void a_round_trip(const scratch& t) {
     ok("  and the files", b.names == s.names);
     ok("  and which secrets were read (#519)", b.secrets == s.secrets);
     ok("  and that its last prompt had ended", !b.unfinished);
+    ok("  and what the model had not been told (#679)", b.waiting == s.waiting);
 
     {
         // One saved before there were any.
