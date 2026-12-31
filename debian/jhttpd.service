@@ -29,10 +29,9 @@
 
 [Unit]
 Description=jhttpd
-# The example config, which the package installs.  There is no man page, and
-# pointing at one that does not exist makes `systemctl show` advertise a
-# document nobody can open.
+# The example config and the manual page, which the package installs.
 Documentation=file:/usr/share/doc/jhttpd/jhttpd.conf.example
+Documentation=man:jhttpd(8)
 After=network-online.target
 Wants=network-online.target
 

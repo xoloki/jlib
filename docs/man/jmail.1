@@ -1,0 +1,116 @@
+.\" -*- mode: nroff -*-
+.\"
+.\" Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+.\"
+.\" SPDX-License-Identifier: Apache-2.0
+.\"
+.\" tests/app_man_test.cc holds the options in here against --help.
+.Dd December 30, 2026
+.Dt JMAIL 1
+.Os jlib
+.Sh NAME
+.Nm jmail
+.Nd read mail from a script
+.Sh SYNOPSIS
+.Nm
+.Op Ar options
+.Ar ACCOUNT
+.Cm folders | list
+.Nm
+.Op Ar options
+.Ar ACCOUNT
+.Cm search Ar WORDS
+.Nm
+.Op Ar options
+.Ar ACCOUNT
+.Cm read | raw
+.Ar UID
+.Nm
+.Op Ar options
+.Cm show Ar FILE | \-
+.Sh DESCRIPTION
+.Nm
+reads the mail of an IMAP account, one command at a time, and prints it as
+plain text.
+It changes nothing, and marks nothing as read.
+To sit in front of there is
+.Xr jicama 1 .
+.Pp
+.Ar ACCOUNT
+is an address at Gmail or iCloud, or
+.Li imaps://NAME@SERVER/ ,
+or
+.Li imap://NAME@SERVER/?tls=starttls .
+Nothing goes over anything but TLS.
+.Pp
+The password is asked for, or is the first line of standard input if that is no
+terminal.
+It is not kept.
+Gmail and iCloud want an app password, which is made for one program, and not
+the one that you log in with.
+.Sh COMMANDS
+.Bl -tag -width Ds
+.It Cm folders
+The names of the folders.
+.It Cm list
+The last mails in a folder, the newest at the end.
+Each is a line, with tabs between: its UID,
+.Sq N
+if it has not been read or
+.Sq \-
+if it has, when the server got it, the address that it is from, the name that
+goes with that, and the subject.
+.It Cm search Ar WORDS
+The same, of the mails that have these words in them.
+.It Cm read Ar UID
+One mail, as text.
+.It Cm raw Ar UID
+One mail, just as it came.
+It is not made safe for a terminal, so send it to a file.
+.It Cm show Ar FILE
+A mail that is in a file, as
+.Cm read
+has it.
+.Sq \-
+is standard input.
+.El
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl \-folder Ar NAME
+Another folder than INBOX.
+.It Fl \-last Ar N
+How many mails
+.Cm list
+and
+.Cm search
+give, 20 by default.
+.It Fl \-html
+The HTML of a mail that came as both, made into text.
+Otherwise it is the plain one.
+.It Fl \-width Ar N
+How many columns to make a mail that is HTML, 80 by default.
+.It Fl \-help
+Say how it is used, and exit.
+.It Fl \-version
+Say which version it is, and exit.
+.El
+.Sh SECURITY
+A mail is taken apart in a process that has no files, no network and no other
+program.
+Nothing that a mail has on the web is fetched, and no control character from it
+is printed, except by
+.Cm raw .
+.Sh EXIT STATUS
+0 if it did what was asked, 1 if it could not, and 2 if the command line made
+no sense.
+.Sh EXAMPLES
+The last mails, and one of them:
+.Pp
+.Dl $ jmail joe@gmail.com list
+.Dl $ jmail joe@gmail.com read 4827313
+.Pp
+The last five that have a word in them:
+.Pp
+.Dl $ jmail \-\-last 5 joe@gmail.com search invoice
+.Sh SEE ALSO
+.Xr jicama 1

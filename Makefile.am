@@ -15,6 +15,12 @@ doc_DATA = docs/async.md docs/jhttpd.md docs/net.md docs/abnf.md \
            docs/crypt.md
 EXTRA_DIST += $(doc_DATA)
 
+# One for each program that has a package of its own, and those that come with
+# it. app_man_test holds their options against --help.
+dist_man_MANS = docs/man/jhttpd.8 docs/man/jynx.1 docs/man/jicama.1 \
+                docs/man/jmail.1 docs/man/juanaco.1 docs/man/jcode.1 \
+                docs/man/jicuna.1
+
 # The coverage-guided fuzzers (#268).
 #
 # **Deliberately not in TESTS, and so not in `make check`.** A fuzzer given a

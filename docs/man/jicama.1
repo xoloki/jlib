@@ -1,0 +1,200 @@
+.\" -*- mode: nroff -*-
+.\"
+.\" Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+.\"
+.\" SPDX-License-Identifier: Apache-2.0
+.\"
+.\" tests/app_man_test.cc holds the options in here against --help.
+.Dd December 30, 2026
+.Dt JICAMA 1
+.Os jlib
+.Sh NAME
+.Nm jicama
+.Nd read and write mail in the terminal
+.Sh SYNOPSIS
+.Nm
+.Op Ar options
+.Op Ar ACCOUNT
+.Nm
+.Fl \-accounts
+.Nm
+.Fl \-forget Ar ACCOUNT
+.Sh DESCRIPTION
+.Nm
+shows the mail of an IMAP account, one thing at a time: the list of a folder,
+or a mail.
+It answers mail, writes it, and moves it to the archive or the trash.
+For a script there is
+.Xr jmail 1 .
+.Sh ACCOUNTS
+.Ar ACCOUNT
+is an address at Gmail or iCloud.
+For any other server it is a URL,
+.Li imaps://NAME@SERVER/ ,
+or
+.Li imap://NAME@SERVER/?tls=starttls .
+Nothing goes over anything but TLS.
+.Pp
+These can follow in the URL, after a
+.Sq \&?
+and with
+.Sq &
+between them:
+.Bl -tag -width Ds
+.It Li send= Ns Ar SERVER
+Where to send mail, over TLS on port 465.
+With
+.Ar SERVER Ns :587
+it is by STARTTLS.
+.It Li from= Ns Ar ADDRESS
+The address that it is sent from.
+.It Li checks= Ns Ar NAME
+What the server calls itself in the Authentication-Results header.
+With that,
+.Nm
+warns of a mail that is not from where it says.
+.El
+.Pp
+The first time,
+.Nm
+asks for a password.
+Gmail and iCloud want an app password, which is made for one program, and not
+the one that you log in with.
+On macOS it is kept in the Keychain once it has worked, and
+.Ar ACCOUNT
+can be left out after that if there is only one.
+Elsewhere it is asked for each time.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl \-accounts
+List the accounts that there is a password for, and exit.
+.It Fl \-forget Ar ACCOUNT
+Delete the password of that one, and exit.
+.It Fl \-ask
+Ask for the password, and do not keep it.
+.It Fl \-plain
+No colours.
+.It Fl \-no\-mouse
+Leave the mouse to the terminal, so that dragging selects text.
+.It Fl \-help
+Say how it is used, and exit.
+.It Fl \-version
+Say which version it is, and exit.
+.El
+.Sh KEYS
+.Ic \&?
+shows all of them.
+.Pp
+In the list and in a mail:
+.Bl -tag -width "Tab, Shift-Tab"
+.It Ic j , Ic k
+The next mail, the one before.
+.It Ic d , Ic a
+Move the mail to the trash, or to the archive.
+.It Ic U
+Bring back the last one that went to either.
+.It Ic u
+Mark it as not read, or as read.
+.It Ic r , Ic R
+Answer who wrote it, or everybody that it was for.
+.It Ic m
+Write a new one.
+.It Ic Left
+Back.
+.It Ic q
+Leave.
+.El
+.Pp
+In the list:
+.Bl -tag -width "Tab, Shift-Tab"
+.It Ic Enter
+Open the mail.
+.It Ic /
+The mails that have some words in them.
+.It Ic o
+The folders.
+.It Ic c
+Check for new mail, which is not done otherwise.
+.El
+.Pp
+In a mail:
+.Bl -tag -width "Tab, Shift-Tab"
+.It Ic Tab , Ic Shift-Tab
+The next link, the one before.
+.It Ic Enter
+Open the link in
+.Xr jynx 1 .
+.It Ic s , Ic S
+Save what is chosen of what came with the mail, or all of it, in
+.Pa ~/Downloads .
+.It Ic i
+Show the picture that is chosen, if it came with the mail.
+.It Ic z
+Open what is quoted, or close it.
+.It Ic t
+The plain text of a mail that came as both, and back.
+.It Ic v
+The source of the mail, and back.
+.It Ic / , Ic n , Ic N
+Look for words in it, the next, the one before.
+.El
+.Sh WRITING
+A mail is written in
+.Ev EDITOR .
+At its top are the lines
+.Li From: ,
+.Li To: ,
+.Li Cc:
+and
+.Li Subject: ,
+and there can be
+.Li Bcc:
+and
+.Li Attach: ,
+which has the name of a file.
+After an empty line comes the text.
+.Pp
+Nothing is sent by leaving the editor.
+.Nm
+shows the mail with every address that it goes to, and
+.Ic y
+sends it,
+.Ic e
+goes back to the editor, and
+.Ic Escape
+puts it aside.
+What is put aside is gone when
+.Nm
+ends.
+.Sh SECURITY
+A mail is taken apart in a process that has no files, no network and no other
+program.
+Where the system has no way to confine one like that,
+.Nm
+does not start.
+Nothing that a mail has on the web is fetched, so nobody learns that you have
+read it.
+.Pp
+A mail that is opened is marked as read on the server.
+Nothing is ever erased, only moved.
+.Sh ENVIRONMENT
+.Bl -tag -width NO_COLOR
+.It Ev EDITOR
+What mail is written with,
+.Xr vi 1
+if it is not set.
+.It Ev NO_COLOR
+If it is set to anything, there are no colours.
+.It Ev TMPDIR
+Where a mail is while the editor has it.
+.El
+.Sh EXIT STATUS
+0 if all went well, 1 if something could not be done, and 2 if the command line
+made no sense.
+.Sh EXAMPLES
+.Dl $ jicama joe@gmail.com
+.Pp
+.Dl $ jicama 'imaps://joe@mail.example.com/?send=mail.example.com&from=joe@example.com'
+.Sh SEE ALSO
+.Xr jmail 1 ,
+.Xr jynx 1

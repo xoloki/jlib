@@ -39,7 +39,7 @@ So a test supplies an engine whose session answers with a fixed sequence of toke
 
 ## What it is not
 
-jicuna does not authenticate, and does not unload a model once loaded (#278). It does not batch across conversations: one model serves one conversation at a time, and the rest are refused rather than queued (#368).
+jicuna does not authenticate, and unloads a model only with `--keep-alive N`, once nothing has used it for N seconds (#278). It does not batch across conversations: one model serves one conversation at a time, and the rest are refused rather than queued (#368).
 
 That is the one gap here with a number attached. Decode on Qwen2.5-Coder 7B runs at 22 tok/s, which #196 measures at 83% of the device's bandwidth ceiling — so a token is mostly the cost of reading the weights, and four conversations sharing one pass would read them once for all four rather than four times.
 

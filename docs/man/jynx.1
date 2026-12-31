@@ -1,0 +1,204 @@
+.\" -*- mode: nroff -*-
+.\"
+.\" Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+.\"
+.\" SPDX-License-Identifier: Apache-2.0
+.\"
+.\" tests/app_man_test.cc holds the options in here against --help.
+.Dd December 30, 2026
+.Dt JYNX 1
+.Os jlib
+.Sh NAME
+.Nm jynx
+.Nd web browser for the terminal
+.Sh SYNOPSIS
+.Nm
+.Op Ar options
+.Op Ar URL | FILE | \-
+.Nm
+.Fl \-logins
+.Nm
+.Fl \-forget Ar SITE
+.Sh DESCRIPTION
+.Nm
+shows pages from the web in the terminal, or prints one as text.
+It leaves out what a page's stylesheets hide, folds its menus away, and runs no
+scripts.
+.Pp
+On a terminal it is something to read in.
+If its output goes into a file or a pipe, or it is given
+.Fl \-dump ,
+.Fl \-markdown
+or
+.Fl \-links ,
+it prints one page and ends.
+.Pp
+Without
+.Li https://
+in front, a name is a file if there is one of that name, and otherwise a site.
+.Sq \-
+is a page from standard input.
+.Sh OPTIONS
+.Ss Printing
+.Bl -tag -width Ds
+.It Fl \-dump
+Print the page, on a terminal too.
+.It Fl \-markdown
+Print it as Markdown.
+.It Fl \-links
+Print it, number the links, and list at the end where they go.
+.It Fl \-main
+Only the main part of the page, if it says which that is.
+.It Fl \-width Ar N
+How many columns to print.
+The default is the terminal's, up to 100, or 80 if there is none.
+.It Fl \-plain
+No bold, no colours, and no links to click.
+.It Fl \-anyway
+Print the page by which a site refuses as if it were the one asked for.
+.El
+.Ss Fetching
+.Bl -tag -width Ds
+.It Fl \-no\-styles
+Do not fetch stylesheets.
+This is faster, and shows things that the page hides.
+.It Fl \-own\-styles
+Fetch stylesheets only from the site itself.
+.It Fl \-https\-only
+Nothing over plain http, even if a page redirects there.
+.It Fl \-public\-only
+Nothing on this machine or this network.
+.It Fl \-lang Ar LANGS
+Which languages to ask for, such as
+.Dq de, en;q=0.5 .
+.It Fl \-dark
+Say that the screen is dark, for a page that asks.
+.It Fl \-timeout Ar SECONDS
+How long to wait for a connection and for each read, 20 by default.
+.It Fl \-max\-time Ar SECONDS
+How long all of a page may take.
+By default there is no limit.
+.El
+.Ss Cookies and logins
+.Bl -tag -width Ds
+.It Fl \-no\-cookies
+Keep none.
+Otherwise they are kept until
+.Nm
+ends.
+.It Fl \-no\-logins
+Be nobody, also at the sites where
+.Ic L
+has said to stay logged in.
+.It Fl \-logins
+List the sites that are remembered, and exit.
+.It Fl \-forget Ar SITE
+Remember that one no longer, and exit.
+.El
+.Ss Others
+.Bl -tag -width Ds
+.It Fl \-no\-mouse
+Leave the mouse to the terminal, so that dragging selects text.
+.It Fl \-help
+Say how it is used, and exit.
+.It Fl \-version
+Say which version it is, and exit.
+.El
+.Sh KEYS
+.Ic \&?
+shows all of them.
+.Bl -tag -width "Tab, Shift-Tab"
+.It Ic Space , Ic b
+A screen on, a screen back.
+.It Ic j , Ic k
+A line down or up, as the arrows do.
+.It Ic g , Ic G
+The top, the end.
+.It Ic Tab , Ic Shift-Tab
+The next link or field, the one before.
+.It Ic Enter
+Follow the link, open what is folded, or fill in the field.
+.It Ic Left , Ic Right
+Back, forward.
+.It Ic o , Ic e
+Go to a new address, or change this one.
+.It Ic r
+Fetch the page again.
+.It Ic Escape
+Stop fetching.
+.It Ic / , Ic n , Ic N
+Look for words, the next, the one before.
+.It Ic s
+Search the site, if the page has a search box.
+.It Ic c
+The headings of the page.
+.It Ic z
+Open all the menus, or close them.
+.It Ic i
+Show the picture that is chosen, or put it away.
+.It Ic v
+The source of the page, and back.
+.It Ic O
+Open the page in the browser that this machine has.
+.It Ic L
+Stay logged in to this site the next time too, or no longer.
+.It Ic K
+Forget all cookies.
+.It Ic q
+Leave.
+.El
+.Sh LOGINS
+Cookies are gone when
+.Nm
+ends, but for a site where
+.Ic L
+has said otherwise.
+Those are kept in the Keychain of macOS and in no file.
+There is no such place on Linux yet, so none are kept there.
+What is printed is never logged in.
+.Sh SECURITY
+No control character from a page gets to the terminal.
+Pictures are fetched only when asked for, and are decoded in a process that has
+no files and no network.
+A page from a public address can lead to no private one.
+.Pp
+What
+.Fl \-markdown
+prints is a stranger's words.
+Given to a language model, they may be written to mislead it.
+.Sh ENVIRONMENT
+.Bl -tag -width COLORTERM
+.It Ev NO_COLOR
+If it is set to anything, there are no colours.
+.It Ev COLORTERM
+.Li truecolor
+gives pictures their exact colours.
+.El
+.Sh EXIT STATUS
+When printing:
+.Bl -tag -width Ds
+.It 0
+There was a page.
+.It 1
+There was none: no such host, no answer, or not something to read.
+.It 2
+The command line made no sense.
+.It 3
+The site refused.
+.It 4
+There was a page, but it is an error's, such as a 404.
+.El
+.Sh EXAMPLES
+Read a page:
+.Pp
+.Dl $ jynx en.wikipedia.org/wiki/Lynx_(web_browser)
+.Pp
+Print the main part of one:
+.Pp
+.Dl $ jynx \-\-dump \-\-main https://docs.python.org/3/library/re.html
+.Pp
+Make Markdown of one that something else has fetched:
+.Pp
+.Dl $ curl \-s https://example.com/ | jynx \-\-markdown \-
+.Sh SEE ALSO
+.Xr jicama 1

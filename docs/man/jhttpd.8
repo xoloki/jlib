@@ -1,0 +1,335 @@
+.\" -*- mode: nroff -*-
+.\"
+.\" Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+.\"
+.\" SPDX-License-Identifier: Apache-2.0
+.\"
+.\" tests/app_man_test.cc holds the options in here against --help.
+.Dd December 30, 2026
+.Dt JHTTPD 8
+.Os jlib
+.Sh NAME
+.Nm jhttpd
+.Nd serve files over HTTP and HTTPS
+.Sh SYNOPSIS
+.Nm
+.Op Ar options
+.Nm
+.Fl \-config Ar FILE
+.Op Fl \-test Op Fl \-forking
+.Nm
+.Fl \-hash\-password
+.Sh DESCRIPTION
+.Nm
+serves directories of files over HTTP/1.1, with TLS if it is given a
+certificate.
+One process can have several sites, each with its own certificate, and can
+listen on several ports.
+.Pp
+With no options it serves the current directory at
+.Lk http://127.0.0.1:8080/ .
+For more than an afternoon, write a configuration file; see
+.Sx CONFIGURATION .
+.Pp
+A directory is answered with its index file, and never with a list of what is
+in it.
+.Sh OPTIONS
+An option on the command line overrides the configuration file.
+.Ss What is served
+.Bl -tag -width Ds
+.It Fl \-config Ar FILE
+Read
+.Ar FILE
+first.
+.It Fl \-root Ar DIR
+The directory to serve.
+The default is the current one.
+.It Fl \-prefix Ar PATH
+The URL prefix that it is served under.
+The default is
+.Pa / .
+.It Fl \-vhost Ar NAME:ROOT Ns Op Ar :CERT:KEY
+Serve
+.Ar ROOT
+to requests that name
+.Ar NAME ,
+and present
+.Ar CERT
+to clients that ask for it.
+Every other name gets what
+.Fl \-root
+and
+.Fl \-cert
+say.
+A site with a certificate needs
+.Fl \-cert
+to be there too.
+Can be given more than once.
+.It Fl \-cache\-control Ar VALUE
+A Cache-Control header to send with every file, such as
+.Dq max-age=3600 .
+.It Fl \-protect Ar PREFIX:REALM:FILE
+Ask for a name and a password for everything under
+.Ar PREFIX .
+.Ar FILE
+has a line
+.Ar user:hash
+for each user, and must be for its owner alone, mode 600.
+.It Fl \-hash\-password
+Read a password, print its hash for such a file, and exit.
+.El
+.Ss Where it listens
+.Bl -tag -width Ds
+.It Fl \-port Ar N
+The port, 8080 by default.
+Replaces every
+.Ic listen
+in the configuration.
+.It Fl \-host Ar ADDR
+The address, 127.0.0.1 by default.
+An empty one is every interface.
+.It Fl \-cert Ar FILE
+The certificate chain, in PEM.
+.It Fl \-key Ar FILE
+Its private key, in PEM.
+.El
+.Ss Limits
+.Bl -tag -width Ds
+.It Fl \-async
+Serve each connection as a coroutine and not with a thread of its own.
+Use this for anything that the internet can reach: without it there are no
+kept connections, and
+.Fl \-max\-connections ,
+.Fl \-max\-requests ,
+.Fl \-initial\-idle
+and
+.Fl \-idle\-timeout
+do nothing.
+.It Fl \-threads Ar N
+How many threads work on requests, 4 by default.
+.It Fl \-rate Ar N
+Requests per second that one address may make.
+0, the default, is no limit.
+.It Fl \-burst Ar N
+How many of them may arrive at once.
+The default is the rate.
+.It Fl \-max\-per\-address Ar N
+Connections that one address may hold.
+0, the default, is no limit.
+.It Fl \-max\-connections Ar N
+Connections in all, 256 by default.
+.It Fl \-max\-requests Ar N
+Requests on one connection before it is closed, 100 by default.
+.It Fl \-io\-timeout Ar SECONDS
+How long one request may take, 30 by default.
+.It Fl \-initial\-idle Ar SECONDS
+How long a new connection may say nothing, 5 by default.
+.It Fl \-idle\-timeout Ar SECONDS
+How long a kept connection may be idle between requests, 60 by default.
+.El
+.Pp
+The address is that of whoever connected, and no header is believed about it.
+Behind a proxy, set the limits in the proxy.
+.Ss How it runs
+.Bl -tag -width Ds
+.It Fl \-access\-log Ar FILE
+Where requests are written, in the Combined format.
+.Sq \-
+is standard output, and an empty name discards them.
+.It Fl \-error\-log Ar FILE
+Where errors are written.
+.Sq \-
+is standard error, and an empty name discards them.
+.It Fl \-user Ar NAME
+Become this user once the ports are bound and the files are open.
+.It Fl \-group Ar NAME
+And this group.
+The default is the user's own.
+.It Fl \-allow\-root
+Go on running as root, which is refused otherwise.
+.It Fl \-daemon
+Go into the background.
+The command returns once the server is answering, and with a failure if it
+never got that far.
+.It Fl \-pidfile Ar FILE
+Write the process id there.
+.It Fl \-test
+Check the configuration, and the directories and certificates that it names,
+and exit.
+.It Fl \-forking
+With
+.Fl \-test ,
+also refuse a configuration without
+.Ic daemon ,
+which a systemd unit of
+.Li Type=forking
+needs.
+.It Fl \-help
+Say how it is used, and exit.
+.It Fl \-version
+Say which version it is, and exit.
+.El
+.Sh CONFIGURATION
+The file looks like that of nginx: a directive ends in a semicolon, a block is
+in braces, and
+.Sq #
+begins a comment.
+A directive that is not known, or a value that makes no sense, stops the
+server with the number of the line.
+.Pp
+Outside of any block:
+.Bl -tag -width Ds
+.It Ic user Ar NAME Op Ar GROUP
+As
+.Fl \-user
+and
+.Fl \-group .
+.It Ic daemon , Ic async , Ic allow_root
+As the options.
+Each can be followed by
+.Ic off .
+.It Ic pid Ar FILE
+As
+.Fl \-pidfile .
+.It Ic threads Ar N
+As
+.Fl \-threads .
+.It Ic error_log Ar FILE Op Ar LEVEL
+Nothing below
+.Ar LEVEL
+is written.
+It is one of
+.Ic emerg , alert , crit , error , warn , notice , info
+and
+.Ic debug ,
+and
+.Ic notice
+by default.
+.It Ic http No { ... }
+The server.
+.El
+.Pp
+In
+.Ic http :
+.Bl -tag -width Ds
+.It Ic listen Oo Ar ADDR : Oc Ns Ar PORT Op Ic ssl | redirect
+Can be given more than once.
+A port alone is at 127.0.0.1, and not at every interface as with nginx.
+For that, write
+.Li :80
+or
+.Li 0.0.0.0:80 .
+With
+.Ic ssl
+the port speaks TLS, and with
+.Ic redirect
+it sends everybody to the one that does.
+.It Ic root , Ic prefix , Ic access_log , Ic cache_control
+As the options.
+.It Ic index Op Ar NAME ...
+What a directory is answered with, the first of them that is there.
+With no name, a directory has none.
+.It Ic log_format Cm combined | vhost_combined
+The second has the site and the port at the front.
+.It Ic gzip Cm on | off
+Whether text files are sent compressed to clients that take it.
+It is on by default.
+.It Ic ssl_certificate Ar FILE , Ic ssl_certificate_key Ar FILE
+As
+.Fl \-cert
+and
+.Fl \-key .
+.It Ic request_rate , Ic request_burst , Ic max_per_address
+As
+.Fl \-rate ,
+.Fl \-burst
+and
+.Fl \-max\-per\-address .
+.It Ic max_connections , Ic keepalive_requests , Ic keepalive_timeout
+As
+.Fl \-max\-connections ,
+.Fl \-max\-requests
+and
+.Fl \-idle\-timeout .
+.It Ic client_header_timeout , Ic io_timeout
+As
+.Fl \-initial\-idle
+and
+.Fl \-io\-timeout .
+.It Ic location Ar PREFIX No { ... }
+Has
+.Ic auth_basic Ar REALM
+and
+.Ic auth_basic_user_file Ar FILE ,
+which do what
+.Fl \-protect
+does.
+.It Ic server No { ... }
+Another site.
+It has
+.Ic server_name Ar NAME ... ,
+.Ic root ,
+and
+.Ic ssl_certificate
+and
+.Ic ssl_certificate_key
+if it has a certificate of its own.
+Then there has to be one in
+.Ic http
+too.
+.El
+.Sh SIGNALS
+.Bl -tag -width Ds
+.It Dv SIGHUP
+Open the log files again, for rotation, and read the configuration again.
+The certificates, the password files, the rate and the level of the error log
+change at once.
+What needs a restart is named in the error log.
+A configuration with a mistake in it changes nothing.
+.It Dv SIGTERM , Dv SIGINT
+Stop.
+.El
+.Pp
+A renewed certificate needs a restart if only root can read its key, since
+.Nm
+is no longer root by then.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/jhttpd.conf
+What the systemd unit of the Debian package reads.
+The package does not install one, and the service does not start without it.
+.It Pa /usr/share/doc/jhttpd/jhttpd.conf.example
+An example to begin with, where the Debian package has it.
+.El
+.Sh EXIT STATUS
+0 if it ended as it was asked to, 1 if it could not start or something went
+wrong, and 2 if the command line or the configuration made no sense.
+.Sh EXAMPLES
+Serve a directory on this machine:
+.Pp
+.Dl $ jhttpd \-\-root ~/site
+.Pp
+A site over TLS, for which port 80 only leads to port 443:
+.Bd -literal -offset indent
+user    www-data www-data;
+async;
+daemon;
+pid     /run/jhttpd.pid;
+error_log  /var/log/jhttpd/error.log;
+
+http {
+    listen  :80 redirect;
+    listen  :443 ssl;
+    ssl_certificate      /etc/ssl/certs/site.pem;
+    ssl_certificate_key  /etc/ssl/private/site.key;
+    access_log  /var/log/jhttpd/access.log;
+    root    /srv/www;
+}
+.Ed
+.Pp
+See whether it is right before it is used:
+.Pp
+.Dl # jhttpd \-\-config /etc/jhttpd.conf \-\-test
+.Sh SEE ALSO
+.Xr systemctl 1 ,
+.Xr logrotate 8
