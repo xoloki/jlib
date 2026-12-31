@@ -36,8 +36,11 @@
 
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
+#include <new>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -46,6 +49,23 @@ namespace imap = jlib::net::imap;
 namespace sys = jlib::sys;
 
 static int failures = 0;
+
+/** The most that was asked for at once, by either thread. */
+static std::atomic<std::size_t> most{0};
+
+void* operator new(std::size_t n) {
+    std::size_t seen = most;
+    while(n > seen && !most.compare_exchange_weak(seen, n)) ;
+
+    if(void* const p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
 static void ok(const std::string& what, bool good, const std::string& detail = "") {
     if(!good) ++failures;
@@ -182,6 +202,35 @@ static void the_two_reads_agree() {
     they_agree("a literal introduced then nothing", "* 1 FETCH (BODY[] {5}\r\n");
 }
 
+/** The size of a literal is what the server says, and it need not send it. */
+static void room_only_for_what_came() {
+    std::cout << "\nroom is made for what came, not for what was announced:\n";
+
+    const std::string wire = "* 1 FETCH (BODY[] {2147483647}\r\nshort";
+    const std::size_t mega = 1024 * 1024;
+
+    most = 0;
+    const outcome a = sync_read(wire);
+    const std::size_t blocking = most;
+
+    most = 0;
+    const outcome b = async_read(wire, wire.size());
+    const std::size_t suspending = most;
+
+    ok("  both refuse it", a.threw && a == b, a.why);
+    ok("  the blocking one in little memory", blocking > 0 && blocking < mega, std::to_string(blocking));
+    ok("  the suspending one too", suspending > 0 && suspending < mega, std::to_string(suspending));
+
+    // Longer than any piece it is read in, and not a multiple of one.
+    std::string body;
+    for(std::size_t i = 0; i < 200001; i++) body += static_cast<char>(i % 251);
+
+    const std::string whole = "* 1 FETCH (BODY[] {200001}\r\n" + body + ")\r\n";
+
+    ok("  a long literal arrives as it was", sync_read(whole).value == whole);
+    ok("  and by the suspending one", async_read(whole, whole.size()).value == whole);
+}
+
 /** The parser is untouched: it takes a string_view and is not a coroutine. */
 static void the_parser_is_untouched() {
     std::cout << "\nthe parser is untouched:\n";
@@ -217,6 +266,7 @@ int main() {
     std::cout << std::unitbuf;
 
     the_two_reads_agree();
+    room_only_for_what_came();
     the_parser_is_untouched();
 
     // What a green run does not establish.
