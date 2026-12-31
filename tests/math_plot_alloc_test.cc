@@ -67,6 +67,9 @@ struct probe : public Plot<double> {
     void draw_line(std::pair<uint,uint>, std::pair<uint,uint>, uint, uint) {}
 
     vertex<double> run(const vertex<double>& v) const { return transform(v); }
+
+    /** Reach m_target the way a subclass would, without going through the setter. */
+    void force_target(uint t) { m_target = t; }
 };
 
 static double per_corner(uint D, Plot<double>::projection_mode mode,
@@ -161,11 +164,120 @@ static void the_answer_did_not_change() {
                         : std::to_string(persp[2][0]) + ", " + std::to_string(persp[2][1]));
 }
 
+// The loop in transform() stopped at two for as long as it was a hardcoded
+// `d > 2`, which is why jhardhyper could not use this class and carried its
+// own copy of HyperPlot (#28).  It stops at m_target now (#20); these are the
+// two ends of that.
+static void the_target_is_a_parameter() {
+    std::cout << "\nthe target is a parameter:\n";
+
+    std::vector<std::pair<double,double> > clip;
+
+    for(uint i = 0; i < 5; i++)
+        clip.push_back(std::make_pair(-10.0, 10.0));
+
+    cuboid<double> shape(5);
+
+    probe two(5, clip);
+    two.set_projection_mode(Plot<double>::projection_mode::perspective);
+
+    ok("two dimensions unless a subclass asks otherwise",
+       two.get_target() == 2, std::to_string(two.get_target()));
+
+    // What was hardcoded before it was a parameter: perspective divides at
+    // every step, so five dimensions reduce all the way into two.
+    ok("a five-cube reduces to two",
+       two.run(shape[0]).D == 2, std::to_string(two.run(shape[0]).D));
+
+    probe three(5, clip);
+    three.set_projection_mode(Plot<double>::projection_mode::perspective);
+    three.set_target(3);
+
+    const vertex<double> t3 = three.run(shape[0]);
+
+    // One step fewer, so the last step to happen is the 4-to-3 rather than the
+    // 3-to-2.  In perspective every step ends with change(d-1), so what comes
+    // out is exactly three dimensions rather than a longer vertex that happens
+    // to start with three coordinates.
+    ok("and to three when asked", t3.D == 3, std::to_string(t3.D));
+
+    // The four values glVertex4dv takes are then real: three coordinates and
+    // the homogeneous 1 that change() writes.  This is the property jhardhyper
+    // needs, and the reason it is worth stopping at three rather than two.
+    ok("with a homogeneous coordinate of one past the end",
+       t3.D == 3 && t3[3] == 1.0,
+       t3.D == 3 ? std::to_string(t3[3]) : std::string("not three-dimensional"));
+
+    // The floor.  A target below two used to be stored as asked, and then the
+    // loop in transform() ran to it: m_project holds one matrix per step from D
+    // down to 3, so a walk to one indexes D-2 -- one past the end -- and the
+    // garbage matrix there meets a vertex of the wrong size, throws
+    // matrix::mismatched out of a draw loop, and nothing catches it.  That is
+    // std::terminate, so the check that the plot survives is the run() itself:
+    // this test aborts rather than failing if the clamp is taken back out.
+    probe low(5, clip);
+    low.set_projection_mode(Plot<double>::projection_mode::perspective);
+
+    low.set_target(0);
+    ok("a target of zero is clamped to two", low.get_target() == 2,
+       std::to_string(low.get_target()));
+
+    const vertex<double> f0 = low.run(shape[0]);
+
+    ok("and still reduces to two", f0.D == 2, std::to_string(f0.D));
+
+    // The same again at one, which is the value the loop was one step away
+    // from: it walks the 4-to-3 and then asks for the 3-to-2 it started with.
+    low.set_target(1);
+    ok("a target of one is clamped to two", low.get_target() == 2,
+       std::to_string(low.get_target()));
+
+    const vertex<double> f1 = low.run(shape[0]);
+
+    ok("and still reduces to two", f1.D == 2, std::to_string(f1.D));
+
+    // The clamp is not a one-way door: the setter still means what it says for
+    // a value the chain can honour.
+    low.set_target(3);
+    ok("and a target of three is kept", low.get_target() == 3,
+       std::to_string(low.get_target()));
+
+    // The other end of the same hole.  transform() used to narrow the target to
+    // int to compare against, and 2^32-1 does not narrow to a number that stops
+    // the walk -- it narrows to -1, which walks the loop past the last matrix.
+    // Nothing clamps that one, so what is checked is the comparison: the walk
+    // takes no step and the outermost divide is all that happens, which in
+    // perspective is the D-1 that a target of D or above has always given.
+    probe high(5, clip);
+    high.set_projection_mode(Plot<double>::projection_mode::perspective);
+    high.set_target(0xffffffffu);
+
+    const vertex<double> h = high.run(shape[0]);
+
+    ok("a target that is not an int does not narrow into a crash",
+       h.D == 4, std::to_string(h.D));
+
+    // And the loop holds the floor itself, for the writer that never reaches
+    // the setter: m_target is protected, so a subclass can assign it.
+    probe direct(5, clip);
+    direct.set_projection_mode(Plot<double>::projection_mode::perspective);
+    direct.force_target(1);
+
+    const vertex<double> d1 = direct.run(shape[0]);
+
+    ok("a subclass writing the member directly still stops at two",
+       d1.D == 2, std::to_string(d1.D));
+
+    ok("and the member is what it was set to, so the clamp is the setter's",
+       direct.get_target() == 1, std::to_string(direct.get_target()));
+}
+
 int main() {
     std::cout << std::unitbuf;
 
     the_reduction_does_not_allocate_per_step();
     the_answer_did_not_change();
+    the_target_is_a_parameter();
 
     // What a green run does not establish.
     //
@@ -183,6 +295,16 @@ int main() {
     //
     // Not jhardhyper, which overrides transform() with its own copy of this
     // loop (#28) and therefore gets none of this.
+    //
+    // Not that a plot reducing to three can be drawn.  draw_point() still
+    // takes a pixel pair and map() still reads the first two coordinates, so
+    // the backend half of this is #24 and nothing here reaches it.
+    //
+    // And not the re-measure in set_target().  The framing radius is a running
+    // maximum that cannot fall, so a plot asked for two after it has seen
+    // three is framed for a figure it is no longer drawing -- smaller, and
+    // staying smaller.  The reset is for that direction; the direction this
+    // test takes grows the radius and would settle either way.
     std::cout << "\n" << (failures ? "FAILED" : "PASSED") << ": " << failures
               << " failure(s)\n";
 
