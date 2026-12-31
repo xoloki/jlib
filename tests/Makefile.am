@@ -103,6 +103,7 @@ TESTS = \
 	tensor_test \
 \
 	net_address_test \
+	net_nesting_test \
 	net_email_received_test \
 	net_email_depth_test \
 	net_protocol_test \
@@ -287,6 +288,8 @@ media_live_test_LDADD         = $(JMEDIA_LA) $(JUTIL_LA) $(JSYS_LA)
 
 net_address_test_SOURCES        = net_address_test.cc
 net_address_test_LDADD          = $(JNET_LA) $(JUTIL_LA)
+net_nesting_test_SOURCES        = net_nesting_test.cc
+net_nesting_test_LDADD          = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 
 net_email_received_test_SOURCES = net_email_received_test.cc
 net_email_received_test_LDADD   = $(JNET_LA)
