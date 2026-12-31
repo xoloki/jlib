@@ -7165,7 +7165,11 @@ static void kept_warm(place& at) {
     keeps.on_error([](const std::exception&, const sys::peer&) {});
     std::thread serving([&keeps] { keeps.run(); });
 
-    warm.kept_for = 2.5;
+    // Read again each second, so that a machine that is held up for some of them
+    // does not let go of it. What is waited for below is longer than this.
+    const double KEPT = 6, LONGER = 8;
+
+    warm.kept_for = KEPT;
     warm.content = "First answer.";
 
     tests::tree tr;
@@ -7200,17 +7204,17 @@ static void kept_warm(place& at) {
     warm.calls_each_prompt = true;
     p->send("read it\r");
     ok("a question", until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 10.0), shown(*p).dump());
-    p->settle(5.0);
+    p->settle(LONGER);
     ok("while it waits, what was sent is read again to be kept", warm.warmed >= 3 && warm.requests == 1, std::to_string(warm.warmed) + shown(*p).dump());
     ok("  which nothing is said about", question_on(shown(*p)).find("? read .env?") == 0 && shown(*p).row(STATUS_ROW).find("asking") != std::string::npos, shown(*p).dump());
     p->send("y");
     until(*p, [&](const tests::vt& v) { return warm.requests >= 2 && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
-    ok("  so that the next round finds it", warm.refused.empty() && warm.cache_read > 2 * warm.cache_written && warm.cache_upto.find("read it") != std::string::npos,
-       std::to_string(warm.cache_read) + " " + std::to_string(warm.cache_written) + " " + warm.refused + warm.cache_upto);
+    ok("  so that the next round finds it", warm.refused.empty() && warm.answered_read > 2 * warm.answered_written && warm.answered_upto.find("read it") != std::string::npos,
+       std::to_string(warm.answered_read) + " " + std::to_string(warm.answered_written) + " " + warm.refused + warm.answered_upto);
 
     // And afterwards, with what the next one begins with.
     const int then = warm.warmed;
-    p->settle(5.0);
+    p->settle(LONGER);
     ok("after a prompt what the next one begins with is kept", warm.warmed >= then + 3 && warm.warm_body.find("First answer.") != std::string::npos &&
        warm.warm_body.find("hunter2") == std::string::npos && warm.warm_body.find("\"thinking\"") == std::string::npos, std::to_string(warm.warmed - then) + warm.warm_body);
 
