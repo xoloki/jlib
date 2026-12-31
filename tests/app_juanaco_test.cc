@@ -48,6 +48,7 @@
 // endpoint delays its chunks, and the assertions are about what is on screen
 // *before* the reply has finished.
 
+#include "sandboxed.hh"
 #include "pty.hh"
 #include "scripted.hh"
 #include "vt.hh"
@@ -990,6 +991,25 @@ static void sessions(place& at) {
         return std::string(sc.last_body);
     };
 
+    // Whether the session's file has a prompt in it that is over: one that is
+    // still on its way is there as well.
+    const auto saved = [&tr](const std::string& id, const std::string& prompt) {
+        for(int i = 0; i < 500; i++, ::usleep(20000)) {
+            std::string file, err;
+
+            sys::run({ "find", tr.path + "/data", "-name", id + ".json" }, file, err);
+
+            std::ifstream in(file.substr(0, file.find('\n')));
+            std::ostringstream all;
+
+            all << in.rdbuf();
+
+            if(all.str().find(prompt) != std::string::npos && all.str().find("\"unfinished\"") == std::string::npos) return true;
+        }
+
+        return false;
+    };
+
     const auto quit = [](tests::pty& p) {
         p.send("/quit\r");
 
@@ -1177,11 +1197,16 @@ static void sessions(place& at) {
         std::unique_ptr<tests::pty> b = start({ "--url", url, "--resume", id });
 
         ask(*a, "asked in one");
+
+        // ask() can be back before that: where the screen is late, the `idle` on
+        // it is the one from before the prompt. Then either could be second.
+        ok("two at once: the first saves", saved(id, "asked in one"));
+
         ask(*b, "asked in the other");
 
         until(*b, [](const tests::vt& v) { return v.shows("saved by another"); }, 10.0);
 
-        ok("two at once: the second to save says so, and goes on as another",
+        ok("  the second to save says so, and goes on as another",
            shown(*b).shows("session " + id + " has been saved by another juanaco since"),
            shown(*b).dump());
 
@@ -2734,11 +2759,9 @@ static void rest_of_the_session(place& at) {
 
     // **What was agreed to is a build that is confined** (#520). In a
     // sandbox itself juanaco has none to offer, which is how the other
-    // half is tried on macOS; elsewhere there is none to begin with.
+    // half is tried where there is one.
     {
-        const std::string confiner = "/usr/bin/sandbox-exec";
-        const bool sandbox = std::system((confiner + " -p '(version 1)(allow default)' /usr/bin/true "
-                                          "2>/dev/null").c_str()) == 0;
+        const bool sandbox = tests::can_sandbox();
 
         ::mkdir((tr.path + "/.git").c_str(), 0700);
         tr.put(".git/HEAD", "ref\n");
@@ -2790,9 +2813,7 @@ static void rest_of_the_session(place& at) {
 
             argv.insert(argv.begin(), { prog, "--url", url, "--root", tr.path, "--instructions", "" });
 
-            // One that denies nothing does not count as one.
-            if(sandbox) argv.insert(argv.begin(), { confiner, "-p", "(version 1)(allow default)"
-                                                                    "(deny file-read* (literal \"/none\"))" });
+            if(sandbox) { const std::vector<std::string> in = tests::in_a_sandbox(); argv.insert(argv.begin(), in.begin(), in.end()); }
 
             std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
 
@@ -2978,11 +2999,11 @@ static void rest_of_the_session(place& at) {
 
             const bool snapshots = q.empty() && sandbox;
 
-            if(!sandbox) {
+            if(!sandbox || !tests::SNAPSHOTS) {
                 // Once: a model that has the word again after its edit (#607)
                 // would ask for the same, and what is typed next answer it.
                 sc.calls.clear();
-                answer(*p, "n");
+                if(!q.empty()) answer(*p, "n");
 
 #if defined(__APPLE__)
                 // In a sandbox itself, where there are snapshots all the same.
@@ -3391,7 +3412,7 @@ static void rest_of_the_session(place& at) {
             p = start({ "--auto", "--monitor", "ci sh watch.sh news2", "--monitor", "env cat .env" });
             ok("in auto it waits for the first yes", until(*p, [&](const tests::vt& v) { return v.shows("whether a model may do things with nobody asked"); }, 10.0) ||
                !sandbox, shown(*p).dump());
-            if(sandbox) ok("  and a secret is closed to it", sc.requests == then && !shown(*p).shows("hunter2") && shown(*p).shows("-- env: cat: .env: Operation not permitted"), shown(*p).dump());
+            if(sandbox) ok("  and a secret is closed to it", sc.requests == then && !shown(*p).shows("hunter2") && shown(*p).shows(std::string("-- env: cat: .env: ") + tests::CLOSED), shown(*p).dump());
             quit(*p);
 
             // One event, and a model that is never done with it.
@@ -3449,8 +3470,7 @@ static void rest_of_the_session(place& at) {
             quit(*p);
 
             std::remove(there.c_str());
-            // Which macOS lets nobody do who is in a sandbox.
-            sc.calls = { { "c1", "run", "{\"command\":\"echo x > " + there + "; /usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo is-free\",\"writes\":true}" } };
+            sc.calls = { { "c1", "run", "{\"command\":\"echo x > " + there + "; " + tests::IS_FREE + "\",\"writes\":true}" } };
             sc.content = "Done.";
 
             p = start({ "--resume" });
@@ -5552,7 +5572,7 @@ static void skills(place& at) {
     ask(*p, "/review it", 1);
 
     // A script that came with one, where there is a sandbox to run it in.
-    if(std::system("/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>/dev/null") == 0) {
+    if(tests::can_sandbox()) {
         std::ofstream(own + "/review/count.sh") << "echo COUNTED-$((40 + 2))\n";
         const std::string at = std::filesystem::canonical(own + "/review").string();
         ok("a model knows where one is", has(sc.last_body, "\\/skills\\/review: instructions for one kind") && has(sc.last_body, "from \\/"), sc.last_body.substr(0, 600));
@@ -7145,7 +7165,11 @@ static void kept_warm(place& at) {
     keeps.on_error([](const std::exception&, const sys::peer&) {});
     std::thread serving([&keeps] { keeps.run(); });
 
-    warm.kept_for = 2.5;
+    // Read again each second, so that a machine that is held up for some of them
+    // does not let go of it. What is waited for below is longer than this.
+    const double KEPT = 6, LONGER = 8;
+
+    warm.kept_for = KEPT;
     warm.content = "First answer.";
 
     tests::tree tr;
@@ -7180,17 +7204,17 @@ static void kept_warm(place& at) {
     warm.calls_each_prompt = true;
     p->send("read it\r");
     ok("a question", until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 10.0), shown(*p).dump());
-    p->settle(5.0);
+    p->settle(LONGER);
     ok("while it waits, what was sent is read again to be kept", warm.warmed >= 3 && warm.requests == 1, std::to_string(warm.warmed) + shown(*p).dump());
     ok("  which nothing is said about", question_on(shown(*p)).find("? read .env?") == 0 && shown(*p).row(STATUS_ROW).find("asking") != std::string::npos, shown(*p).dump());
     p->send("y");
     until(*p, [&](const tests::vt& v) { return warm.requests >= 2 && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
-    ok("  so that the next round finds it", warm.refused.empty() && warm.cache_read > 2 * warm.cache_written && warm.cache_upto.find("read it") != std::string::npos,
-       std::to_string(warm.cache_read) + " " + std::to_string(warm.cache_written) + " " + warm.refused + warm.cache_upto);
+    ok("  so that the next round finds it", warm.refused.empty() && warm.answered_read > 2 * warm.answered_written && warm.answered_upto.find("read it") != std::string::npos,
+       std::to_string(warm.answered_read) + " " + std::to_string(warm.answered_written) + " " + warm.refused + warm.answered_upto);
 
     // And afterwards, with what the next one begins with.
     const int then = warm.warmed;
-    p->settle(5.0);
+    p->settle(LONGER);
     ok("after a prompt what the next one begins with is kept", warm.warmed >= then + 3 && warm.warm_body.find("First answer.") != std::string::npos &&
        warm.warm_body.find("hunter2") == std::string::npos && warm.warm_body.find("\"thinking\"") == std::string::npos, std::to_string(warm.warmed - then) + warm.warm_body);
 

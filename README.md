@@ -125,7 +125,7 @@ make check
 make install
 ```
 
-Each pull request is built and tested on Linux, on x86-64 and arm64, by `.github/workflows/linux.yml`. To have the same at home: `docker build -t jlib-ci . && docker run --rm --init jlib-ci sh tools/ci/suite.sh`.
+Each pull request is built and tested on Linux, on x86-64 and arm64, by `.github/workflows/linux.yml`. To have the same at home: `docker build -t jlib-ci . && docker run --rm --init --security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined jlib-ci sh tools/ci/suite.sh`. The options are for the sandboxes that juanaco makes, which Docker otherwise lets nobody make in a container; where the machine itself is an Ubuntu, see `tools/ci/container-profile.sh` for the last of them.
 
 `autogen.sh` is a one-line autoreconf and is only needed from a git checkout. It wants autoconf, automake, libtool, pkg-config and autoconf-archive — the last for `AX_CXX_COMPILE_STDCXX` and `AX_PTHREAD`.
 

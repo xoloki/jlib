@@ -34,6 +34,8 @@
 #include <jlib/sys/sys.hh>
 #include <jlib/util/json.hh>
 
+#include "sandboxed.hh"
+
 #include <algorithm>
 #include <climits>
 #include <cstdio>
@@ -3867,7 +3869,7 @@ static void rules_held() {
 
             if(sandbox) {
                 r = run("echo x > made; cat .env");
-                ok("one that says that it reads and does not", r.find("Operation not permitted") != std::string::npos &&
+                ok("one that says that it reads and does not", r.find(jlib::tests::NOT_WRITTEN) != std::string::npos &&
                    get("made").empty() && r.find("hunter2") == std::string::npos && asked.empty(), r);
             }
 
@@ -3896,18 +3898,17 @@ static void rules_held() {
                     ok("outside is asked about, in auto too, and no is no", asked.size() == 1 && lasting && !std::ifstream(there) &&
                        r.find("error: the user was asked, and said no to running \"echo x > " + there + "\" outside of the sandbox") == 0, r);
                     ok("  with what came of it inside, and then what the model says", asked[0].find("outside echo x > " + there + ": inside it ended with 1: ") == 0 &&
-                       asked[0].find("not permitted; it says: it needs Docker") != std::string::npos, asked[0]);
+                       asked[0].find(std::string(jlib::tests::NOT_WRITTEN) + "; it says: it needs Docker") != std::string::npos, asked[0]);
 
                     const std::string several = "echo x > " + there + "; echo and more; exit 4";
                     run(several);
                     run(several, O);
                     ok("  the line of it that says why, and not the last", asked.size() == 1 && asked[0].find("inside it ended with 4: ") != std::string::npos &&
-                       asked[0].find("not permitted; it says") != std::string::npos, asked.empty() ? "" : asked[0]);
+                       asked[0].find(std::string(jlib::tests::NOT_WRITTEN) + "; it says") != std::string::npos, asked.empty() ? "" : asked[0]);
 
                     yes = true;
-                    // Which macOS lets nobody do who is in one.
-                    r = run("/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo free", O);
-                    ok("  it is in no sandbox", r == "exit 0\nfree\n", r);
+                    r = run(jlib::tests::IS_FREE, O);
+                    ok("  it is in no sandbox", r == "exit 0\nis-free\n", r);
                     r = run("echo y > " + there + "; echo done", O);
                     ok("  and with a yes it is done", r.find("exit 0\ndone\n") == 0 && std::ifstream(there), r);
                     ok("  having said that it was not tried inside", asked.size() == 1 && asked[0].find("it was not tried inside; it says: ") != std::string::npos, asked[0]);
@@ -3916,8 +3917,8 @@ static void rules_held() {
                     ok("  one that fails there is not told of a sandbox", r == "exit 3\n", r);
 
                     ok("a yes that is no reason is not enough", run("true", ", \"outside\": true").find("error: outside is not a yes or no") == 0 && asked.empty());
-                    ok("  nor is a no one", run("echo z > " + there + "2", ", \"outside\": false").find("not permitted") != std::string::npos && asked.empty());
-                    ok("  nor is an empty one anything", run("echo z > " + there + "2", ", \"outside\": \"\"").find("not permitted") != std::string::npos && asked.empty());
+                    ok("  nor is a no one", run("echo z > " + there + "2", ", \"outside\": false").find(jlib::tests::NOT_WRITTEN) != std::string::npos && asked.empty());
+                    ok("  nor is an empty one anything", run("echo z > " + there + "2", ", \"outside\": \"\"").find(jlib::tests::NOT_WRITTEN) != std::string::npos && asked.empty());
                     ok("one that is too long to be seen is not run", run("echo " + std::string(5000, 'x'), O).find("error: nothing of it was run") == 0 && asked.empty());
 
                     rules::rule let, not_that;
@@ -3972,6 +3973,15 @@ static void rules_held() {
                 yes = false;
             }
 
+            // What git would run outside is not begun in there.
+            if(sandbox) {
+                for(const char* const c : { "git rebase main", "git status && git -c core.editor=true rebase -i HEAD~2", "git am x.patch" }) {
+                    r = run(c, W);
+                    ok(std::string("a rebase is refused before it is one, and nobody is asked: ") + c, r.find("error: nothing of it was run: a rebase") == 0 && asked.empty(), r);
+                }
+                ok("  and not what only has the word in it", run("git log --grep rebase; echo git rebase").find("error: ") != 0);
+            }
+
             // A secret that git ignores, by the name of what it is in (#636).
             if(sandbox && std::system(("git init -q " + root + "/repo 2>/dev/null").c_str()) == 0) {
                 put("repo/.gitignore", ".env\n");
@@ -4006,8 +4016,8 @@ static void rules_held() {
                 r = run("echo x > " + there + " && cat .env");
                 ok("with bypass a command is run, wherever it writes", asked.empty() && std::ifstream(there).good() && r.find("exit 0\nTOKEN=") == 0, r);
                 if(sandbox) {
-                    r = run("/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo free");
-                    ok("  in no sandbox", r == "exit 0\nfree\n", r);
+                    r = run(jlib::tests::IS_FREE);
+                    ok("  in no sandbox", r == "exit 0\nis-free\n", r);
                 }
                 r = run("exit 3");
                 ok("  and is told of none", r == "exit 3\n", r);

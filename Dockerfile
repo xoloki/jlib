@@ -47,6 +47,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         autoconf-archive \
         ca-certificates \
         libncurses-dev \
+        bubblewrap \
+        netcat-openbsd \
         libjson-c-dev \
         libgpgme-dev \
         libssl-dev \

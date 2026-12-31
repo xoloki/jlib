@@ -232,6 +232,12 @@ struct script {
     /** And how what was read ends, which says how far that goes. */
     std::string cache_upto;
 
+    /** The same three of the last that did want an answer: one that only has
+     *  something kept comes a moment after it, and is then the last. */
+    std::size_t answered_read = 0;
+    std::size_t answered_written = 0;
+    std::string answered_upto;
+
     /** Whether what is asked through `/messages` was, and with which key. */
     bool native = false;
     std::string last_key;
@@ -610,6 +616,12 @@ inline void serve(sys::socketstream& s, script& sc) {
             for(const std::string& m : theirs.marked) { sc.kept[m] = m.size(); sc.cache_written = std::max(sc.cache_written, m.size()); }
 
             sc.cache_written -= std::min(sc.cache_written, sc.cache_read);
+
+            if(theirs.max_tokens) {
+                sc.answered_read = sc.cache_read;
+                sc.answered_written = sc.cache_written;
+                sc.answered_upto = sc.cache_upto;
+            }
         }
 
         bool answered_a_call = false;

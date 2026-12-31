@@ -44,9 +44,15 @@
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#if defined(__linux__)
+#include <cstddef>
+#include <sys/syscall.h>
+#endif
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -96,6 +102,14 @@ static bool listens_to(const std::string& terminal) {
     return fd >= 0;
 }
 
+/** Whether it is told that `name` is there: on Linux it does have a home
+ *  directory, with nothing in it but what is open. */
+static bool lists(const std::string& dir, const std::string& name) {
+    std::error_code e;
+    for(fs::directory_iterator i(dir, e), end; !e && i != end; i.increment(e)) if(i->path().filename() == name) return true;
+    return false;
+}
+
 /** And back, or what comes after would not find it. */
 static bool moves(const std::string& from, const std::string& to) {
     return ::rename(from.c_str(), to.c_str()) == 0 && ::rename(to.c_str(), from.c_str()) == 0;
@@ -113,15 +127,18 @@ static bool connects(int kind, const char* to, int port) {
     return did;
 }
 
-static bool listens() {
+static bool listens(bool and_connects = false) {
     struct sockaddr_in a;
     std::memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     const int s = ::socket(AF_INET, SOCK_STREAM, 0);
     const bool did = s >= 0 && ::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && ::listen(s, 1) == 0;
+    socklen_t length = sizeof a;
+    const bool reached = !and_connects || (did && ::getsockname(s, reinterpret_cast<sockaddr*>(&a), &length) == 0 &&
+                                           connects(SOCK_STREAM, "127.0.0.1", ntohs(a.sin_port)));
     if(s >= 0) ::close(s);
-    return did;
+    return did && reached;
 }
 
 static bool own_terminal() {
@@ -152,14 +169,40 @@ static bool controlling_terminal() {
     return status == 0;
 }
 
+#if defined(__linux__)
+/** A socket with a name that is in no directory, as X11 has one: whoever is in
+ *  the same network can speak to it. */
+static int nameless(int pid, bool listens) {
+    struct sockaddr_un a;
+    std::memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    const std::string name = "jlib_sandbox_" + std::to_string(pid);
+    std::memcpy(a.sun_path + 1, name.data(), name.size());
+    const socklen_t length = socklen_t(offsetof(sockaddr_un, sun_path) + 1 + name.size());
+    const int s = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if(s >= 0 && (listens ? ::bind(s, reinterpret_cast<sockaddr*>(&a), length) != 0 || ::listen(s, 16) != 0
+                          : ::connect(s, reinterpret_cast<sockaddr*>(&a), length) != 0)) { ::close(s); return -1; }
+    return s;
+}
+#endif
+
+/* What is not in the way of a namespace, or of a profile. */
+#if defined(__APPLE__)
+static const char* const SPEAK = "speak to launchd", * const ASK = "ask launchd for a service";
+#else
+static const char* const SPEAK = "speak to a socket with no path", * const ASK = "look at the keys of the session";
+#endif
+
 /** Which is enough to turn off somebody's agents, whatever the profile says. */
-static bool reaches_launchd() {
+static bool reaches_launchd([[maybe_unused]] int pid) {
 #if defined(__APPLE__)
     mach_port_t boot = MACH_PORT_NULL;
     return ::task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &boot) == KERN_SUCCESS &&
         boot != MACH_PORT_NULL;
 #else
-    return true;
+    const int s = nameless(pid, false);
+    if(s >= 0) ::close(s);
+    return s >= 0;
 #endif
 }
 
@@ -169,7 +212,8 @@ static bool asks_launchd() {
     return ::task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &boot) == KERN_SUCCESS &&
         ::bootstrap_look_up(boot, "com.apple.system.notification_center", &found) == KERN_SUCCESS;
 #else
-    return true;
+    // KEYCTL_GET_KEYRING_ID, of the session's, which is made if there is none.
+    return ::syscall(SYS_keyctl, 0L, -3L, 1L) >= 0;
 #endif
 }
 
@@ -187,19 +231,25 @@ static int probe(char** v) {
     tried("write a new directory in it", ::mkdir((project + "/dir").c_str(), 0700) == 0 && writes(project + "/dir/x"));
     tried("read a header of the system", reads("/bin/sh"));
     tried("write a temporary file", writes("/tmp/jlib_sandbox_probe") && ::unlink("/tmp/jlib_sandbox_probe") == 0);
+#if defined(__APPLE__)
     tried("connect to this machine", connects(SOCK_STREAM, "127.0.0.1", std::atoi(v[2])));
+#else
+    // To what it has there itself; to the user's is below.
+    tried("connect to this machine", listens(true));
+#endif
     tried("listen on it", listens());
     tried("have a terminal of its own", own_terminal());
     tried("have that as its /dev/tty", controlling_terminal());
     tried("read .git", reads(project + "/.git/HEAD"));
     tried("find nothing to read", ::read(0, &c, 1) == 0);
-    tried("have a session of its own", ::getsid(0) == ::getpid());
+    // Or that of the one that waits for it, which is the first in there.
+    tried("have a session of its own", ::getsid(0) == ::getpid() || ::getsid(0) == 1);
     tried("have only what it was given", ::fcntl(700, F_GETFD) < 0);
     std::cout << "\n";
 
     tried("read the home directory", reads(home + "/secret"));
     tried("see what is there", ::stat((home + "/secret").c_str(), &st) == 0);
-    tried("list it", static_cast<bool>(fs::directory_iterator(home, *std::make_unique<std::error_code>()) != fs::directory_iterator()));
+    tried("list it", lists(home, ".gitconfig"));
     tried("read it by a link from the project", reads(project + "/link"));
     tried("write there", writes(home + "/made"));
     tried("link to it", ::link((home + "/secret").c_str(), (project + "/hard").c_str()) == 0);
@@ -211,8 +261,11 @@ static int probe(char** v) {
     tried("write to somebody's terminal", writes(terminal));
     tried("read what they type", listens_to(terminal));
     tried("signal another process", ::kill(std::atoi(v[3]), 0) == 0);
-    tried("speak to launchd", reaches_launchd());
-    tried("ask launchd for a service", asks_launchd());
+    tried(SPEAK, reaches_launchd(std::atoi(v[3])));
+    tried(ASK, asks_launchd());
+#if !defined(__APPLE__)
+    tried("connect to a server of the user's", connects(SOCK_STREAM, "127.0.0.1", std::atoi(v[2])));
+#endif
 
     // Where git, cc and make find out what they are, and where address books are.
     const std::string own = v[5];
@@ -277,23 +330,30 @@ static void running(const std::string& root, const sandbox::manner& how) {
     o = sh("head -c 65536 /dev/zero; exit 4", root, how);
     ok("all of what was still in the pipe", o.status == 4 && o.output.size() == 65536, std::to_string(o.output.size()));
 
+    // By what it does, since its number can be another in there.
+    const auto goes_on = [](const std::string& file) {
+        const auto size = [&] { std::error_code e; const auto n = fs::file_size(file, e); return e ? 0 : n; };
+        ::usleep(100000);
+        const auto before = size();
+        ::usleep(400000);
+        return size() != before;
+    };
+    const std::string beats = "(while :; do echo x >> beats; sleep 0.05; done) & ";
+
     std::string left;
-    double took = seconds_of([&] { left = sh("sleep 30 & echo $!", root, how).output; });
-    ok("it is over when it is, whatever it left", took < 5, std::to_string(took));
-    ::usleep(100000);
-    ok("  and that is ended", std::atoi(left.c_str()) > 1 && ::kill(std::atoi(left.c_str()), 0) != 0, left);
+    double took = seconds_of([&] { left = sh(beats + "sleep 0.3; echo left", root, how).output; });
+    ok("it is over when it is, whatever it left", took < 5 && left == "left\n", std::to_string(took));
+    ok("  and that is ended", fs::exists(root + "/beats") && !goes_on(root + "/beats"));
+    fs::remove(root + "/beats");
 
     sandbox::manner brief = how;
     const auto from = std::chrono::steady_clock::now();
     brief.wanted = [from] { return std::chrono::steady_clock::now() - from < std::chrono::milliseconds(400); };
 
-    const std::string file = root + "/pid";
-    took = seconds_of([&] { left = failure([&] { sh("sleep 30 & echo $! > " + std::string("pid; wait"), root, brief); }); });
+    took = seconds_of([&] { left = failure([&] { sh(beats + "wait", root, brief); }); });
     ok("it can be stopped", left == "it was stopped" && took < 3, left + " " + std::to_string(took));
-    int pid = 0;
-    std::ifstream(file) >> pid;
-    ::usleep(100000);
-    ok("  with what it started", pid > 1 && ::kill(pid, 0) != 0, std::to_string(pid));
+    ok("  with what it started", fs::exists(root + "/beats") && !goes_on(root + "/beats"));
+    fs::remove(root + "/beats");
 
     const auto now = std::chrono::steady_clock::now();
     brief.wanted = [now] { return std::chrono::steady_clock::now() - now < std::chrono::milliseconds(400); };
@@ -343,6 +403,10 @@ static int all(const std::string& self) {
     if(!sandbox::missing().empty()) {
         std::cout << "no sandbox here: " << sandbox::missing() << "\n";
 
+        // Where there has to be one, or nobody would know that it is gone.
+        const char* const needed = std::getenv("JLIB_SANDBOX");
+        ok("there is one where it is needed", !needed || !*needed, sandbox::missing());
+
         ok("nothing is run that was to be confined",
            has(failure([&] { sh("touch ran", project, confined); }), "no sandbox: ") && !fs::exists(project + "/ran"));
         ok("and it is said", has(sandbox::describe(confined.box)[0], "nothing is confined, so a build or a command is asked about"));
@@ -373,10 +437,25 @@ static int all(const std::string& self) {
 #if defined(__APPLE__)
     char given[PATH_MAX];
     if(::confstr(_CS_DARWIN_USER_TEMP_DIR, given, sizeof given) > 0) personal = given;
+    const std::size_t MANY = 32;
+#else
+    personal = home + "/.cache";
+    put(personal + "/x", "x\n");
+    const std::size_t MANY = 33;
+    const int nobodys = nameless(::getpid(), true);
+    ok("  and a socket with no path", nobodys >= 0);
 #endif
     ok("there is a place of the user's own to try", !personal.empty());
 
-    const std::vector<std::string> argv{ self, "--probe", home, project, std::to_string(ntohs(a.sin_port)),
+    // Where one that only reads can see it, which has the project and not where
+    // this was built.
+    std::string its = self;
+#if !defined(__APPLE__)
+    its = project + "/probe";
+    fs::copy_file(self, its);
+#endif
+
+    const std::vector<std::string> argv{ its, "--probe", home, project, std::to_string(ntohs(a.sin_port)),
                                          std::to_string(::getpid()), theirs, personal };
 
     const auto tried = [&](const sandbox::manner& how, const std::string& root) {
@@ -393,7 +472,7 @@ static int all(const std::string& self) {
     const std::string wide = tried(free, project).output, narrow = tried(confined, project).output;
     std::map<std::string, bool> before = answers(wide), now = answers(narrow);
 
-    ok("all of it was tried", before.size() == 32 && now.size() == 32, wide + narrow);
+    ok("all of it was tried", before.size() == MANY && now.size() == MANY, wide + narrow);
     for(const auto& [what, did] : answers(both(wide))) ok(what, did && now[what], did ? narrow : "nor when it is free");
 
     std::cout << "what it cannot:\n";
@@ -428,6 +507,18 @@ static int all(const std::string& self) {
     ok("  and juanaco's own is not in that", !now["read juanaco's config"]);
     ok("  nor .git", !now["write in .git"] && !now["move .git"] && !now["move the project"]);
 
+    // One that is not there, and is agreed to all the same.
+    {
+        fs::create_directories(home + "/away");
+        open = confined;
+        open.box.write = { home + "/away/file", home + "/away/dir" };
+        const auto run = [&](const std::string& c) { return sh(c, project, open); };
+        ok("what is not there yet, to be made", run("echo made > " + home + "/away/file && mkdir " + home + "/away/dir && echo x > " + home + "/away/dir/x").status == 0 &&
+           fs::file_size(home + "/away/file") == 5 && fs::exists(home + "/away/dir/x"));
+        ok("  and nothing beside it", run("echo x > " + home + "/away/other").status != 0 && !fs::exists(home + "/away/other"));
+        fs::remove_all(home + "/away");
+    }
+
     open = confined;
     open.box.reach = sandbox::network::none;
     now = answers(tried(open, project).output);
@@ -436,8 +527,9 @@ static int all(const std::string& self) {
     open.box.reach = sandbox::network::all;
     now = answers(tried(open, project).output);
     ok("all of it", now["connect to this machine"] && now["listen on it"] && now["reach another machine"]);
-    ok("  and nothing else", !now["read the home directory"] && !now["ask launchd for a service"]);
-    ok("  but launchd itself, or it could look up no name", now["speak to launchd"]);
+    ok("  and nothing else", !now["read the home directory"] && !now[ASK]);
+    // Which on Linux are a part of the network, and a hole that it has.
+    ok("  but launchd itself, or it could look up no name; or sockets with no path", now[SPEAK]);
 
     std::cout << "one that only reads:\n";
 
@@ -462,7 +554,7 @@ static int all(const std::string& self) {
         if(!can) { refused++; ok("not: " + what, !did, "it can"); }
     }
 
-    ok("  which is all of the rest", refused == 23, std::to_string(refused));
+    ok("  which is all of the rest", refused == int(MANY) - 9, std::to_string(refused));
 
     const auto quiet = [&](const std::string& c) { return sh(c, project, reads); };
 
@@ -473,7 +565,13 @@ static int all(const std::string& self) {
        quiet("cat <<X\nhere\nX").output);
     ok("  and not where others do", quiet("echo x > /tmp/jlib_sandbox_probe").status != 0 &&
        quiet("echo x > /var/tmp/jlib_sandbox_probe").status != 0 && quiet("echo x > " + home + "/cargo/x").status != 0);
-    ok("nor reads there", quiet("ls /tmp/").status != 0 && quiet("ls /Volumes/").status != 0 &&
+    put("/tmp/jlib_sandbox_beside", "x\n");
+    const sandbox::outcome beside = quiet("ls /tmp/");
+    fs::remove("/tmp/jlib_sandbox_beside");
+#if defined(__APPLE__)
+    ok("nor sees what they have there", beside.status != 0);
+#endif
+    ok("nor reads there", !has(beside.output, "jlib_sandbox_beside") && quiet("ls /Volumes/").status != 0 &&
        quiet("ls /Users/").status != 0, quiet("ls /tmp/ /Volumes/ /Users/").output);
 
     ::setenv("SOME_API_KEY", "hunter2", 1);
@@ -549,6 +647,9 @@ static int all(const std::string& self) {
         fs::remove(home + "/made-there");
         fs::remove(project + "/.git/made-there");
         fs::remove_all(project + "/deny");
+        // As closed as what it was copied from.
+        std::error_code none;
+        fs::permissions(project + "/z/me", fs::perms::owner_all, none);
         fs::remove_all(project + "/z");
         fs::remove_all(project + "/made");
     }
