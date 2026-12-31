@@ -140,6 +140,10 @@ text literal_text(std::string s);
  * theirs.  Everything else a chat template needs -- booleans for
  * add_generation_prompt, integers for loop.index0, lists of messages, maps of
  * role and content -- has no provenance to carry.
+ *
+ * A copy is cheap, whatever is in it: what a string, a list or a map holds is
+ * shared, and does not change once it is made. A template names its messages
+ * at every turn of its loop, and each name is a copy.
  */
 class value {
 public:
@@ -188,9 +192,10 @@ private:
     kind m_kind;
     bool m_bool;
     long m_number;
-    text m_text;
-    std::vector<value> m_items;
-    std::map<std::string, value> m_fields;
+    // The one that m_kind says, and never null then.
+    std::shared_ptr<const text> m_text;
+    std::shared_ptr<const std::vector<value>> m_items;
+    std::shared_ptr<const std::map<std::string, value>> m_fields;
 };
 
 /**
@@ -200,6 +205,11 @@ private:
  * a construct outside the subset, throws there rather than at the first
  * render.  See the note in this file on why that is the behaviour worth
  * having.
+ *
+ * A template may be somebody else's: it is refused if it nests too deep, and
+ * its rendering ends with an exception if it takes too long or writes too
+ * much.  A stack of 512 KiB, as a second thread of macOS has, is enough for
+ * both.
  */
 class tmpl {
 public:
