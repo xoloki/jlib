@@ -3,6 +3,7 @@ Section: libs
 Priority: optional
 Maintainer: Joey Yandle <xoloki@gmail.com>
 Build-Depends: debhelper-compat (= 13),
+               dh-apparmor,
                autoconf,
                automake,
                autoconf-archive,
@@ -88,7 +89,7 @@ Package: juanaco
 Section: devel
 Architecture: any
 Depends: jlib (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
-Recommends: ca-certificates, git
+Recommends: bubblewrap (>= 0.8), ca-certificates, git
 Suggests: jicuna
 Description: coding agent for a terminal, built on jlib
  juanaco, which works on the code in a directory together with a language

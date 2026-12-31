@@ -35,7 +35,7 @@ libraries and installing them changes what the machine does:
   live tests    dovecot-imapd tinyproxy nginx-light
                 (the *_live_test targets skip cleanly without them)
 
-  .deb building debhelper dh-autoreconf fakeroot
+  .deb building debhelper dh-apparmor dh-autoreconf fakeroot
 USAGE
 }
 

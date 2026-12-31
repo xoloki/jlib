@@ -501,7 +501,7 @@ It is made with `bwrap`, from the package `bubblewrap`, 0.8 or later, at `/usr/b
 - **A rebase is refused before it begins**, on macOS too, since it could not go on. The model can ask for it outside.
 - **`network = all` opens sockets that have no path as well**, since those belong to the network: X11 has one on some machines, and whoever can speak to it can type for you.
 
-**Ubuntu, since 24.04, lets a program make a sandbox only if AppArmor has a profile for it.** The one for `/usr/bin/juanaco` and `/usr/bin/jcode` is [`jlib/apps/juanaco.apparmor`](../jlib/apps/juanaco.apparmor), which their package is to install. It allows their own `bwrap` that, and nothing else that they start. One that you have built yourself is somewhere else and has none: put its path in a copy of that file, in `/etc/apparmor.d/`, and load it with `sudo apparmor_parser -r`. Without, juanaco says so at the start and asks each time. Later versions of Ubuntu have a profile for `bwrap` itself, and need none of ours.
+**Ubuntu, since 24.04, lets a program make a sandbox only if AppArmor has a profile for it.** The one for `/usr/bin/juanaco` and `/usr/bin/jcode` is [`jlib/apps/juanaco.apparmor`](../jlib/apps/juanaco.apparmor), which their package installs as `/etc/apparmor.d/juanaco` and loads. It allows their own `bwrap` that, and nothing else that they start. One that you have built yourself is somewhere else and has none: put its path in a copy of that file, in `/etc/apparmor.d/`, and load it with `sudo apparmor_parser -r`. Without, juanaco says so at the start and asks each time. Later versions of Ubuntu have a profile for `bwrap` itself, and need none of ours.
 
 ### Running commands
 
