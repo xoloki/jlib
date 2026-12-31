@@ -55,6 +55,7 @@
 #include <jlib/sys/sys.hh>
 #include <jlib/util/conf.hh>
 
+#include <algorithm>
 #include <csignal>
 #include <list>
 #include <unistd.h>
@@ -94,7 +95,7 @@ void usage(std::ostream& o, const char* argv0) {
       << "  --root DIR        what to serve (default .)\n"
       << "  --prefix PATH     the URL prefix it is served under (default /)\n"
       << "  --port N          (default 8080; replaces any listen in the config)\n"
-      << "  --host ADDR       (default 127.0.0.1; \"\" for every interface)\n"
+      << "  --host ADDR       (default 127.0.0.1; \"*\" for every interface)\n"
       << "  --threads N       workers, 0 to serve inline (default 4)\n"
       << "  --async           one coroutine per connection instead of a pool\n"
       << "  --cache-control V sent with every file, e.g. \"max-age=3600\"\n"
@@ -102,7 +103,7 @@ void usage(std::ostream& o, const char* argv0) {
       << "  --error-log F     - is stderr, \"\" discards\n"
       << "\n"
       << "  TLS:\n"
-      << "  --cert FILE       certificate chain, PEM\n"
+      << "  --cert FILE       certificate chain, PEM; the port speaks TLS with it\n"
       << "  --key FILE        private key, PEM\n"
       << "\n"
       << "  What one client may have:\n"
@@ -148,6 +149,10 @@ void usage(std::ostream& o, const char* argv0) {
 }
 
 bool parse(int argc, char** argv, options& o) {
+    // Whether the one port is of these flags' making, and not in the file, and
+    // whether its number and the certificate are.
+    bool made = o.listens.empty(), ported = false, given = false;
+
     for(int i = 1; i < argc; i++) {
         const std::string a = argv[i];
 
@@ -176,6 +181,14 @@ bool parse(int argc, char** argv, options& o) {
                 "--max-requests", "--io-timeout", "--initial-idle", "--idle-timeout"
             };
 
+            // Of a script whose variable was not set, and in the place of one
+            // that the file has it would take the TLS away.
+            if(v.empty() && (a == "--cert" || a == "--key")) {
+                std::cerr << "jhttpd: " << a << " wants a file, got \"\"\n";
+
+                return false;
+            }
+
             double n = 0;
 
             if(NUMBERS.count(a)) {
@@ -197,20 +210,27 @@ bool parse(int argc, char** argv, options& o) {
             // mean one port, or the flag would be adding a third.  Both flags
             // land on the same single entry, so --host and --port compose.
             else if(a == "--port") {
-                if(o.listens.size() != 1) o.listens.assign(1, jhttpd::listen_spec());
+                if(o.listens.size() != 1) { o.listens.assign(1, jhttpd::listen_spec()); made = true; }
 
                 o.listens[0].port = (unsigned short)n;
+                ported = true;
             }
             else if(a == "--host") {
-                if(o.listens.size() != 1) o.listens.assign(1, jhttpd::listen_spec());
+                if(o.listens.size() != 1) { o.listens.assign(1, jhttpd::listen_spec()); made = true; }
 
                 o.listens[0].host = v;
+
+                if(!jhttpd::address_of(o.listens[0].host)) {
+                    std::cerr << "jhttpd: --host wants an address, got \"" << v << "\"\n";
+
+                    return false;
+                }
             }
             else if(a == "--threads") o.threads = unsigned(n);
             else if(a == "--cache-control") o.cache_control = v;
             else if(a == "--access-log") o.access_log = v;
             else if(a == "--error-log") o.error_log = v;
-            else if(a == "--cert") o.cert = v;
+            else if(a == "--cert") { o.cert = v; given = true; }
             else if(a == "--key") o.key = v;
             else if(a == "--rate") o.rate = n;
             else if(a == "--burst") o.burst = n;
@@ -277,6 +297,21 @@ bool parse(int argc, char** argv, options& o) {
     // files() and protect() both make about registration.
     if(o.cert.empty() != o.key.empty()) {
         std::cerr << "jhttpd: --cert and --key go together\n";
+
+        return false;
+    }
+
+    // Whoever gives a certificate wants TLS (#682).  A port that is in the file
+    // is as the file has it, and if none of them speaks TLS there is nothing
+    // that the certificate is for, which was a server in the clear.
+    if(!o.cert.empty() && (made || (given && ported))) {
+        if(o.listens.empty()) o.listens.push_back(jhttpd::listen_spec());
+
+        o.listens[0].ssl = true;
+    }
+
+    if(given && std::none_of(o.listens.begin(), o.listens.end(), [](const jhttpd::listen_spec& l) { return l.ssl; })) {
+        std::cerr << "jhttpd: --cert is for no port: no \"listen\" in the config says \"ssl\"\n";
 
         return false;
     }
@@ -589,8 +624,7 @@ int main(int argc, char** argv) {
 
         for(std::size_t i = 0; i < o.listens.size(); i++) {
             std::cout << "  ..    would bind "
-                      << (o.listens[i].host.empty() ? "*" : o.listens[i].host)
-                      << ":" << o.listens[i].port
+                      << jhttpd::at(o.listens[i].host, o.listens[i].port)
                       << (o.listens[i].ssl ? " (tls)" : "")
                       << (o.listens[i].redirect ? " (redirect)" : "") << "\n";
         }
@@ -1027,8 +1061,7 @@ int main(int argc, char** argv) {
             const jhttpd::listen_spec& b = o.listens[i];
 
             std::cerr << "jhttpd: " << (b.ssl ? "https://" : "http://")
-                      << (b.host.empty() ? "*" : b.host) << ":"
-                      << s->ports()[i]
+                      << jhttpd::at(b.host, s->ports()[i])
                       << (b.redirect
                               ? " -> redirects to https"
                               : " -> " + o.root)
@@ -1080,8 +1113,7 @@ int main(int argc, char** argv) {
 
                 errors.write(jhttpd::level::notice, "core", "",
                              std::string("listening on ") +
-                                 (b.host.empty() ? "*" : b.host) + ":" +
-                                 std::to_string(s->ports()[i]) +
+                                 jhttpd::at(b.host, s->ports()[i]) +
                                  (b.ssl ? " (ssl)" : "") +
                                  (b.redirect ? " (redirect)" : ""));
             }

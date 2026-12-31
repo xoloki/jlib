@@ -896,9 +896,9 @@ static void what_a_config_sets() {
 
     jhttpd::options v6;
 
-    ok("  an IPv6 address keeps its colons",
+    ok("  an IPv6 address keeps its colons, and not its brackets",
        refusal("http { listen [::1]:8082; }", v6).empty() &&
-           v6.listens.size() == 1 && v6.listens[0].host == "[::1]" &&
+           v6.listens.size() == 1 && v6.listens[0].host == "::1" &&
            v6.listens[0].port == 8082,
        v6.listens.empty() ? "none"
                           : v6.listens[0].host + " " +
@@ -1081,6 +1081,14 @@ static void what_a_config_refuses() {
           "a number that is not one" },
         { "http { request_rate -1; }", "wants a number",
           "and a negative one" },
+        { "http { listen ::1; }", "wants an address", "an IPv6 address without its brackets" },
+        { "http { listen ::1:80; }", "wants an address", "and one with a port" },
+        { "http { listen [::1:80; }", "wants a", "one bracket" },
+        { "http { listen [::1]x:80; }", "wants an address", "something after the brackets" },
+        { "http { listen [*]:80; }", "wants an address", "a star in brackets" },
+        { "http { listen [192.0.2.1]:80; }", "wants an address", "IPv4 in brackets" },
+        { "http { listen []:80; }", "wants an address", "brackets with nothing in them" },
+        { "http { listen *:80; listen :80; }", "twice", "every interface, written two ways" },
         { "http { listen http; }", "wants a port",
           "a port that is not one" },
         { "http { listen 8080 quic; }", "does not know",

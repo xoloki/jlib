@@ -95,7 +95,9 @@ error_log   -;
 
 http {
     # listen PORT, or ADDR:PORT -- and repeatable, which is what lets one
-    # process serve http and https the way Apache and nginx do.
+    # process serve http and https the way Apache and nginx do.  A PORT alone
+    # is on 127.0.0.1 only, and *:PORT is on every interface.  An IPv6 address
+    # is in brackets, [::1]:8080.
     #
     #   ssl       this port presents the certificate below
     #   redirect  this port answers 301 and points at the ssl one
@@ -105,8 +107,8 @@ http {
     # redirect covers every site on the listener without being told what they
     # are, and the port is omitted when it is 443.
     #
-    #   listen  80 redirect;
-    #   listen  443 ssl;
+    #   listen  *:80 redirect;
+    #   listen  *:443 ssl;
     #
     # A redirect is decided before the guards below, so a password is never
     # asked for over cleartext.

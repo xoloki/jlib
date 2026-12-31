@@ -38,6 +38,7 @@
 #endif
 
 #include <sys/stat.h>
+#include <arpa/inet.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <fcntl.h>
@@ -1228,10 +1229,38 @@ inline bool as_flag(const jlib::util::conf::directive& d) {
 }
 
 /**
+ * An address as the system takes it, from how it is written: `[::1]` without
+ * its brackets, and `*`, which is every interface, as nothing. False if it is
+ * neither that nor a name or an address.
+ */
+inline bool address_of(std::string& s) {
+    if(s == "*") { s.clear(); return true; }
+
+    const bool brackets = !s.empty() && s.front() == '[';
+
+    if(brackets) {
+        if(s.back() != ']') return false;
+        s = s.substr(1, s.size() - 2);
+    }
+
+    // What has a colon is IPv6, and not a port that got in here.  A "%" is for
+    // which interface, and the system's to read.
+    in6_addr six;
+    if(brackets || s.find(':') != std::string::npos) return ::inet_pton(AF_INET6, s.substr(0, s.find('%')).c_str(), &six) == 1;
+
+    return s.find(']') == std::string::npos;
+}
+
+/** And as it is written, with its port. */
+inline std::string at(const std::string& host, unsigned int port) {
+    return (host.empty() ? "*" : host.find(':') == std::string::npos ? host : "[" + host + "]") + ":" + std::to_string(port);
+}
+
+/**
  * `PORT`, or `ADDR:PORT`.
  *
- * The last colon that is not inside brackets separates them, so `[::1]:8080`
- * works and a bare `::1` is not mistaken for a port.
+ * The last colon that is not inside brackets separates them, so an IPv6 address
+ * has to have brackets: `::1` could be port 1 of `:`.
  */
 inline void as_listen(const jlib::util::conf::directive& d, options& o) {
     const std::string& s = d.arg(0);
@@ -1252,7 +1281,12 @@ inline void as_listen(const jlib::util::conf::directive& d, options& o) {
     // `o.host`, so `listen 1.2.3.4:443;` followed by `listen 8080;` left the
     // second listening on 1.2.3.4 -- the assignment was conditional and the
     // field was not per-listener.  A struct per directive is what fixes it.
-    if(colon != std::string::npos) bind.host = s.substr(0, colon);
+    if(colon != std::string::npos) {
+        bind.host = s.substr(0, colon);
+
+        if((bind.host.find(':') != std::string::npos && bind.host.front() != '[') || !address_of(bind.host))
+            wrong(d, "wants an address like 192.0.2.1, [2001:db8::1] or *, got \"" + s + "\"");
+    }
 
     for(std::size_t i = 0; i < port.size(); i++) {
         if(port[i] < '0' || port[i] > '9') wrong(d, "wants a port, got \"" + s + "\"");

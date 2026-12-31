@@ -25,6 +25,7 @@
 
 #include "certificate.hh"
 
+#include <jlib/sys/listener.hh>
 #include <jlib/sys/socketstream.hh>
 #include <jlib/sys/sslstream.hh>
 #include <jlib/sys/sys.hh>
@@ -84,6 +85,14 @@ static bool until(const std::function<bool()>& is, double seconds = 10) {
     return is();
 }
 
+/** What it says and what it ends with, where it is not to serve. */
+static std::string run(std::vector<std::string> all) {
+    all.insert(all.begin(), jhttpd);
+    std::string out, err;
+    const int status = sys::run(all, out, err);
+    return std::to_string(status) + " " + out + err;
+}
+
 /** One of them, in a directory of its own, which is where it is started. */
 class running {
 public:
@@ -141,9 +150,10 @@ public:
 
     /** As the log has it, there being no way to know one that is free. */
     unsigned int port() const {
-        const std::string s = log(), what = "listening on 127.0.0.1:";
-        const std::size_t at = s.find(what);
-        return at == std::string::npos ? 0 : unsigned(std::atoi(s.c_str() + at + what.size()));
+        const std::string s = log(), what = "listening on ";
+        const std::size_t from = s.find(what), end = s.find_first_of(" \n", from + what.size());
+        const std::size_t at = from == std::string::npos || end == std::string::npos ? std::string::npos : s.rfind(':', end);
+        return at == std::string::npos ? 0 : unsigned(std::atoi(s.c_str() + at + 1));
     }
 
     /** Send the signal, and wait for the log to say that it is done with it. */
@@ -305,6 +315,91 @@ static void the_certificate() {
     ok("one that has expired is an error from the start", old.log().find("certificate EXPIRED 10 day(s) ago") != std::string::npos, old.log());
 }
 
+/** Whoever gives a certificate wants TLS, #682. */
+static void a_certificate_by_a_flag() {
+    std::cout << "a certificate on the command line:\n";
+
+    const auto keys = [](const fs::path& d) { make_cert(d / "cert.pem", d / "key.pem", "localhost", "DNS:localhost"); };
+    const std::string none = "async;\nerror_log error.log;\nhttp {\n  access_log access.log;\n  root www;\n";
+    const std::vector<std::string> flags = { "--cert", "cert.pem", "--key", "key.pem" };
+
+    const auto with = [&](std::vector<std::string> more) { more.insert(more.end(), flags.begin(), flags.end()); return more; };
+
+    {
+        running r(none + "}\n", with({ "--port", "0" }), keys);
+        ok("its port speaks TLS", r.up && serves(r, r.dir / "cert.pem"), r.said() + r.log());
+        ok("and nothing else", r.up && !r.ask(1).count("HTTP/1.1 200"), shown(r.ask(1)));
+        ok("and a reload does not change that", r.up && r.reload() && serves(r, r.dir / "cert.pem") && r.log().find("needs a restart") == std::string::npos, r.log());
+    }
+    {
+        // Two in the file, and one in their place.
+        running r(none + "  listen 127.0.0.1:1 redirect;\n  listen 127.0.0.1:2 ssl;\n  ssl_certificate cert.pem;\n  ssl_certificate_key key.pem;\n}\n", { "--port", "0" }, keys);
+        ok("so does the one that takes the place of those in the file", r.up && serves(r, r.dir / "cert.pem"), r.said() + r.log());
+    }
+
+    {
+        running r(none + "  listen 127.0.0.1:1;\n}\n", with({ "--port", "0" }), keys);
+        ok("and one whose number and certificate are both from there", r.up && serves(r, r.dir / "cert.pem"), r.said() + r.log());
+    }
+
+    char name[] = "/tmp/jhttpd-run-XXXXXX";
+    const fs::path dir = ::mkdtemp(name);
+    keys(dir);
+    spill(dir / "conf", "http {\n listen 0;\n root " + dir.string() + ";\n}\n");
+
+    const std::string said = run({ "--config", (dir / "conf").string(), "--cert", (dir / "cert.pem").string(), "--key", (dir / "key.pem").string(), "--test" });
+    ok("where the file has ports, and none with TLS, it is refused", said.find("2 jhttpd: --cert is for no port") == 0, said);
+
+    // "$CERT" and "$KEY" of a script where they are not set.
+    spill(dir / "conf", "http {\n listen 0 ssl;\n root " + dir.string() + ";\n ssl_certificate " + (dir / "cert.pem").string() + ";\n ssl_certificate_key " + (dir / "key.pem").string() + ";\n}\n");
+    for(const std::vector<std::string>& empty : std::vector<std::vector<std::string>>{ { "--cert", "", "--key", "" }, { "--key", "", "--cert", "" } }) {
+        std::vector<std::string> all = { "--config", (dir / "conf").string(), "--test" };
+        all.insert(all.end(), empty.begin(), empty.end());
+        ok("an empty " + empty[0] + " takes no TLS away", run(all).find("2 jhttpd: " + empty[0] + " wants a file") == 0, run(all));
+    }
+
+    for(const char* const host : { "0.0.0.0:80", "[::1", "[::1]:80", "[*]" })
+        ok(std::string("--host ") + host, run({ "--host", host, "--test" }).find("2 jhttpd: --host wants an address") == 0, run({ "--host", host, "--test" }));
+
+    std::error_code e;
+    fs::remove_all(dir, e);
+}
+
+/** Bound, and not only read, #683. */
+static void where_it_listens() {
+    std::cout << "where it listens:\n";
+
+    const auto on = [](const std::string& listen, const std::vector<std::string>& flags, const std::string& says, const std::string& ask) {
+        running r("async;\nerror_log error.log;\nhttp {\n  access_log access.log;\n  root www;\n" + (listen.empty() ? "" : "  listen " + listen + ";\n") + "}\n", flags);
+
+        std::string line;
+
+        try {
+            sys::socketstream s(ask, r.port());
+            s << "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" << std::flush;
+            std::getline(s, line);
+        }
+        catch(std::exception& e) { line = e.what(); }
+
+        ok((listen.empty() ? flags[0] + " " + flags[1] : listen) + ", from " + ask,
+           r.log().find("listening on " + says + ":" + std::to_string(r.port())) != std::string::npos && line.find("200") != std::string::npos, line + "\n" + r.said() + r.log());
+    };
+
+    on("0", {}, "127.0.0.1", "127.0.0.1");
+    on("*:0", {}, "*", "127.0.0.1");
+    on(":0", {}, "*", "127.0.0.1");
+    on("", { "--host", "*", "--port", "0" }, "*", "127.0.0.1");
+
+    // A container may have no IPv6 at all.
+    try { sys::listener try_it(0, "::1"); }
+    catch(std::exception&) { std::cout << "  there is no IPv6 here\n"; return; }
+
+    on("[::1]:0", {}, "[::1]", "::1");
+    on("[::]:0", {}, "[::]", "::1");
+    on("", { "--host", "[::1]", "--port", "0" }, "[::1]", "::1");
+    on("", { "--host", "::1", "--port", "0" }, "[::1]", "::1");
+}
+
 /** It says that it listens some time before it is all there. */
 static void a_signal_at_once() {
     std::cout << "a signal as soon as it listens:\n";
@@ -363,13 +458,6 @@ static void somewhere_else() {
 static void what_is_said() {
     std::cout << "what is not a number, and what is no certificate:\n";
 
-    const auto run = [](std::vector<std::string> all) {
-        all.insert(all.begin(), jhttpd);
-        std::string out, err;
-        const int status = sys::run(all, out, err);
-        return std::to_string(status) + " " + out + err;
-    };
-
     for(const std::vector<std::string>& bad : std::vector<std::vector<std::string>>{
             { "--rate", "fifty" }, { "--rate", "" }, { "--rate", "nan" }, { "--burst", "-1" }, { "--port", "70000" }, { "--threads", "2x" }, { "--max-connections", "inf" } })
         ok(bad[0] + " " + bad[1], run({ bad[0], bad[1], "--test" }).find("2 jhttpd: " + bad[0] + " wants a number") == 0, run({ bad[0], bad[1], "--test" }));
@@ -408,6 +496,8 @@ int main() {
     packs("", true);
     packs("  gzip off;\n", false);
     the_certificate();
+    a_certificate_by_a_flag();
+    where_it_listens();
     a_signal_at_once();
     somewhere_else();
 
