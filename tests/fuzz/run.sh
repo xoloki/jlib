@@ -30,6 +30,9 @@ set -eu
 seconds=${1:-600}
 only=${2:-}
 here=$(cd "$(dirname "$0")/../.." && pwd)
+
+# A release's archive has the targets, and not what they are run in.
+[ -f "$here/Dockerfile" ] || { echo "there is no Dockerfile here: make fuzz is for a clone of the repository" >&2; exit 2; }
 corpus=${CORPUS:-$HOME/.cache/jlib-fuzz}
 # Beside the corpus, never inside it: everything under $corpus is shipped
 # into the container and fed to libFuzzer, and a crashing input in the corpus

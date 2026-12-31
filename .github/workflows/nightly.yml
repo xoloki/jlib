@@ -3,7 +3,10 @@
 # The fuzz targets for a good part of the night, going on from where the night
 # before left off. linux.yml has them for a minute each, from the seeds, which is
 # for what a change has just broken; this is to find what nobody has. And the
-# suite again and again, for the tests that fail now and then.
+# suite again and again, for the tests that fail now and then. And the archive
+# that a release would be, which can be had from the run:
+#
+#     gh run download RUN -n archive
 #
 # It says so by failing, and GitHub writes to whoever last changed the schedule.
 # What was found is in the log, and by itself among the run's artifacts:
@@ -29,6 +32,7 @@ on:
     paths:
       - .github/workflows/nightly.yml
       - tools/ci/again.sh
+      - tools/ci/archive.sh
       - tools/ci/fuzz.sh
       - tests/fuzz/inner.sh
 
@@ -69,6 +73,31 @@ jobs:
           docker run --rm --init --memory 14g --memory-swap 14g
           --security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=jlib-ci
           -e JLIB_SANDBOX=needed jlib-ci sh tools/ci/again.sh "$MINUTES"
+
+  # It breaks without a word: a new file that no makefile names is in the clone
+  # of everybody here, and in no archive.
+  archive:
+    name: release archive
+    if: github.repository == 'xoloki/jlib'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Make it, and see whether it is all there
+        run: |
+          mkdir -p ~/archive
+          docker run --rm --init --memory 12g --memory-swap 12g \
+            -v "$PWD:/src:ro" -v ~/archive:/out ubuntu:24.04 sh /src/tools/ci/archive.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive
+          path: ~/archive
+          retention-days: 7
 
   fuzz:
     name: long fuzz

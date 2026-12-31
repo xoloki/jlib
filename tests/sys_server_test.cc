@@ -692,6 +692,9 @@ static void a_context_knows_when_its_certificate_ends() {
 
     ok("  and an empty context says it has none, rather than a date",
        none.expires() == 0);
+
+    std::remove(cert.c_str());
+    std::remove(key.c_str());
 }
 
 static void out_of_descriptors_does_not_stall_the_reactor() {
