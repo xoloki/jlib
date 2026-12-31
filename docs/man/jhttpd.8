@@ -87,9 +87,16 @@ Replaces every
 in the configuration.
 .It Fl \-host Ar ADDR
 The address, 127.0.0.1 by default.
-An empty one is every interface.
+.Sq *
+is every interface.
 .It Fl \-cert Ar FILE
 The certificate chain, in PEM.
+The port speaks TLS with it, unless the configuration has a
+.Ic listen
+for it.
+At least one of those has to say
+.Ic ssl
+then.
 .It Fl \-key Ar FILE
 Its private key, in PEM.
 .El
@@ -216,9 +223,9 @@ In
 Can be given more than once.
 A port alone is at 127.0.0.1, and not at every interface as with nginx.
 For that, write
-.Li :80
-or
-.Li 0.0.0.0:80 .
+.Li *:80 .
+An IPv6 address is in brackets, as in
+.Li [::1]:8080 .
 With
 .Ic ssl
 the port speaks TLS, and with
@@ -318,8 +325,8 @@ pid     /run/jhttpd.pid;
 error_log  /var/log/jhttpd/error.log;
 
 http {
-    listen  :80 redirect;
-    listen  :443 ssl;
+    listen  *:80 redirect;
+    listen  *:443 ssl;
     ssl_certificate      /etc/ssl/certs/site.pem;
     ssl_certificate_key  /etc/ssl/private/site.key;
     access_log  /var/log/jhttpd/access.log;
