@@ -67,7 +67,7 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
 EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/outside.hh browser/pictures.hh browser/reader.hh \
              browser/screen.hh browser/typing.hh Hyper.hh color.hh neural_input.hh jicuna.hh jhttpd.hh \
              harness/bwrap.hh harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh harness/lend.hh harness/monitor.hh \
-             harness/listing.hh \
+             harness/listing.hh harness/outbox.hh \
              harness/markup.hh harness/model.hh harness/rules.hh harness/sandbox.hh harness/screen.hh \
              harness/session.hh harness/settings.hh harness/skill.hh harness/terminal.hh harness/undo.hh \
              harness/warm.hh harness/worker.hh \

@@ -37,7 +37,7 @@
 //
 // **A server that never answers** is the one that needed a feature added to
 // the harness to write at all. It is how the status line's state, the
-// refusal of a second request, and leaving without waiting out a ten-minute
+// waiting of a second prompt, and leaving without waiting out a ten-minute
 // timeout are checked -- none of which can be observed against an endpoint
 // that replies in a millisecond.
 //
@@ -194,6 +194,24 @@ static std::string question_on(const tests::vt& v, int row = PROMPT_ROW) {
     for(int up = row - 1; r.find("? ") != 0 && up > row - 5; up--) r = v.row(up) + " " + r;
 
     return r;
+}
+
+/**
+ * Type a prompt and send it, and come back when the screen is one from after
+ * that.
+ *
+ * **Or the `idle` on it is the one from before**: the endpoint has the request
+ * before a machine with much to do has drawn it, and whoever waits for both has
+ * them at once, with none of the reply there yet.
+ */
+static void enter(tests::pty& p, const std::string& text) {
+    const auto waits = [](const tests::vt& v) { return v.row(PROMPT_ROW) == ">"; };
+
+    p.send(text);
+    until(p, [&](const tests::vt& v) { return !waits(v); }, 10.0);
+
+    p.send("\r");
+    until(p, [&](const tests::vt& v) { return waits(v) || !question_on(v).empty(); }, 10.0);
 }
 
 /**
@@ -822,7 +840,7 @@ static void styles(place& at) {
     const auto ask = [&](tests::pty& p, const std::string& prompt, int rounds) {
         const int n = sc.requests + rounds;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n &&
@@ -981,7 +999,7 @@ static void sessions(place& at) {
     const auto ask = [&](tests::pty& p, const std::string& prompt) {
         const int n = sc.requests + 1;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n &&
@@ -1686,7 +1704,7 @@ static void history(place& at) {
     const auto ask = [&](tests::pty& p, const std::string& keys) {
         const int n = sc.requests + 1;
 
-        p.send(keys + "\r");
+        enter(p, keys);
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n &&
@@ -1789,22 +1807,15 @@ static void history(place& at) {
 
         p->send("\x15");
 
-        // A line refused is not one sent.
-        sc.first_delay = 1.0;
+        // One that waits is the first that Up brings (#679), and then is one
+        // that was sent, whether or not it is sent again.
+        sc.first_delay = 1.5;
 
-        p->send("a slow one\r");
+        enter(*p, "a slow one");
+        enter(*p, "too soon");
 
-        until(*p, [](const tests::vt& v) { return v.shows("> a slow one"); }, 5.0);
-
-        p->send("too soon\r");
-
-        until(*p, [](const tests::vt& v) { return v.shows("still working"); }, 5.0);
-
-        ok("a prompt refused while a reply is coming is kept, and says how to stop it",
-           shown(*p).row(PROMPT_ROW) == "> too soon" && shown(*p).shows("Escape stops the reply"),
-           now(*p));
-
-        ok("  and is not one that was sent", reads(*p, UP, "> a slow one") &&
+        ok("a prompt that waits comes back with Up, and then the ones before it",
+           reads(*p, UP, "> too soon") && !shown(*p).shows("waits: ") && reads(*p, UP, "> a slow one") &&
            reads(*p, UP, "> second thoughts") && reads(*p, DOWN + DOWN, "> too soon"), now(*p));
 
         until(*p, [](const tests::vt& v) {
@@ -2082,7 +2093,7 @@ static void bright_colours(place& at) {
 
         const int n = sc.requests + 1;
 
-        p->send("a second\r");
+        enter(*p, "a second");
 
         until(*p, [&sc, n](const tests::vt& x) {
             return sc.requests >= n && x.row(STATUS_ROW).find("idle") != std::string::npos;
@@ -2100,7 +2111,7 @@ static void bright_colours(place& at) {
 
         const int n = sc.requests + 1;
 
-        p->send("anything\r");
+        enter(*p, "anything");
 
         for(int i = 0; i < 100 && (sc.requests < n ||
             narrow(*p, 72).row(STATUS_ROW).find("idle") == std::string::npos); i++) p->settle(0.1);
@@ -2338,7 +2349,7 @@ static void word_keys(place& at) {
     // Sent as it reads.
     const int n = sc.requests + 1;
 
-    p.send(CLEAR + "fix this bug please" + W_LEFT + RUBOUT + "test " + END + "\r");
+    enter(p, CLEAR + "fix this bug please" + W_LEFT + RUBOUT + "test " + END);
 
     until(p, [&sc, n](const tests::vt& v) {
         return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos;
@@ -2409,7 +2420,7 @@ static void the_rules(place& at) {
     const auto asks = [&](tests::pty& p, const std::string& prompt) {
         const int n = sc.requests + 1;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         std::string q;
 
@@ -2676,7 +2687,7 @@ static void rest_of_the_session(place& at) {
         const int n = sc.requests + 1;
 
         // The last prompt's place is empty before this one is typed.
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         std::string q;
 
@@ -3898,7 +3909,7 @@ static void what_was_read(place& at) {
     const auto ask = [&](tests::pty& p, const std::string& prompt) {
         const int n = sc.requests + 1;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos;
@@ -4008,7 +4019,7 @@ static void rounds_and_room(place& at) {
     const auto ask = [&](tests::pty& p, const std::string& prompt) {
         const int before = sc.requests;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         until(p, [&sc, before](const tests::vt& v) {
             return sc.requests > before && v.row(STATUS_ROW).find("idle") != std::string::npos;
@@ -4169,7 +4180,7 @@ static void rounds_and_room(place& at) {
         sc.content = "one two three four five six";
         sc.chunk_delay = 0.4;
         const int at_once = sc.requests;
-        p->send("slowly\r");
+        enter(*p, "slowly");
         until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("streaming") != std::string::npos; }, 10.0);
         ok("/compact waits for a reply to end", says(*p, "/compact", "-- a reply is still coming -- wait for it, or Escape it, and then /compact"), shown(*p).dump());
         until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
@@ -4187,7 +4198,7 @@ static void rounds_and_room(place& at) {
         for(int i = 0; i < 3; i++) ask(*p, "none " + std::to_string(i) + ".");
         sc.content = "";
         const int none = sc.requests;
-        p->send("and this\r");
+        enter(*p, "and this");
         ok("with no note it is as it was, and is tried once", until(*p, [&](const tests::vt& v) { return v.shows("-- the conversation is as it was") && sc.requests >= none + 2 && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 15.0) &&
            sc.last_body.find("and this") != std::string::npos, shown(*p).dump());
         p->settle(1.0);
@@ -4242,7 +4253,7 @@ static void rounds_and_room(place& at) {
         const int then = sc.requests;
 
         sc.content = "THE NOTE.";
-        p->send("and now this\r");
+        enter(*p, "and now this");
         ok("a long one is put together by itself, and then goes on", until(*p, [&](const tests::vt& v) { return sc.requests == then + 2 && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 15.0) &&
            sc.last_body.find("THE NOTE.") != std::string::npos && sc.last_body.find("and now this") != std::string::npos && sc.last_body.find("long 0.") == std::string::npos &&
            shown(*p).shows("-- putting the conversation together in a note, to go on from:") && shown(*p).shows("> and now this"), shown(*p).dump() + std::to_string(sc.requests - then));
@@ -4348,7 +4359,7 @@ static void limits_and_headers(place& at) {
     const auto ask = [&](tests::pty& p, const std::string& prompt) {
         const int n = sc.requests + 1;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos;
@@ -4480,7 +4491,7 @@ static void tables_and_headings(place& at) {
     const auto ask = [&](tests::pty& p, const std::string& prompt) {
         const int n = sc.requests + 1;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos;
@@ -5006,13 +5017,13 @@ static void follow_up(place& at) {
         };
     };
 
-    p.send("make it return zero\r");
+    enter(p, "make it return zero");
 
     until(p, idle_after(before + 1), 20.0);
 
     sc.content = "It already returns zero, so there is nothing more to do.";
 
-    p.send("now make sure it compiles\r");
+    enter(p, "now make sure it compiles");
 
     until(p, idle_after(before + 2), 20.0);
 
@@ -5061,7 +5072,7 @@ static void follow_up(place& at) {
     ok("/new starts a fresh one",
        shown(p).shows("the 2 earlier prompt(s) will not be sent"), shown(p).dump());
 
-    p.send("one more question\r");
+    enter(p, "one more question");
 
     until(p, idle_after(before + 3), 20.0);
 
@@ -5108,7 +5119,7 @@ static void tool_calls(place& at) {
 
         const int n = sc.requests + 2;
 
-        p.send("read hello.cc and other.cc\r");
+        enter(p, "read hello.cc and other.cc");
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n &&
@@ -5154,7 +5165,7 @@ static void tool_calls(place& at) {
 
         const int n = sc.requests + 2;
 
-        p.send("read hello.cc and other.cc\r");
+        enter(p, "read hello.cc and other.cc");
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n &&
@@ -5224,7 +5235,7 @@ static void a_key(place& at) {
 
         const int n = sc.requests + 1;
 
-        p.send("anything\r");
+        enter(p, "anything");
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n &&
@@ -5263,7 +5274,7 @@ static void a_key(place& at) {
 
         const int n = sc.requests + 1;
 
-        p.send("anything\r");
+        enter(p, "anything");
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n &&
@@ -5389,7 +5400,7 @@ static void add_and_drop(place& at) {
     const auto ask = [&](const std::string& prompt) {
         const int n = sc.requests + 1;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n &&
@@ -5459,7 +5470,7 @@ static void add_and_drop(place& at) {
 
     const int n = sc.requests + 1;
 
-    p.send("a slow one\r");
+    enter(p, "a slow one");
 
     until(p, [&sc, n](const tests::vt& v) {
         return sc.requests >= n &&
@@ -5525,7 +5536,7 @@ static void skills(place& at) {
 
     const auto ask = [&](tests::pty& p, const std::string& prompt, int rounds) {
         const int n = sc.requests + rounds;
-        p.send(prompt + "\r");
+        enter(p, prompt);
         until(p, [&sc, n](const tests::vt& v) { return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
 
         return std::string(sc.last_body);
@@ -5595,7 +5606,7 @@ static void skills(place& at) {
     sc.content = "one two three four five six";
     sc.chunk_delay = 0.4;
     const int before = sc.requests;
-    p->send("slowly\r");
+    enter(*p, "slowly");
     until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("streaming") != std::string::npos; }, 10.0);
     ok("one waits for a reply to end", says(*p, "/build", "-- a reply is still coming -- wait for it, or Escape it, and then /build"), shown(*p).dump());
     until(*p, [](const tests::vt& v) { return v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
@@ -5669,7 +5680,7 @@ static void instructions(place& at) {
     const auto ask = [&](tests::pty& p, const std::string& prompt) {
         const int n = sc.requests + 1;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         until(p, [&sc, n](const tests::vt& v) {
             return sc.requests >= n &&
@@ -7043,7 +7054,7 @@ static void anthropic(place& at) {
     const auto asks = [&](tests::pty& p, const std::string& prompt, int rounds) {
         const int n = sc.requests + rounds;
 
-        p.send(prompt + "\r");
+        enter(p, prompt);
 
         return until(p, [&](const tests::vt& v) { return sc.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
     };
@@ -7287,6 +7298,260 @@ static void kept_warm(place& at) {
     serving.join();
 }
 
+static void sent_meanwhile(place& at) {
+    const std::string& prog = at.prog;
+    tests::script& sc = at.sc;
+    const std::string& url = at.url;
+
+    std::cout << "\na prompt that is sent while the model is at work (#679):\n";
+
+    tests::tree tr;
+
+    for(int i = 0; i < 9; i++) tr.put("f" + std::to_string(i), "FILE" + std::to_string(i) + "\n");
+
+    tests::tree home;
+
+    ::setenv("XDG_DATA_HOME", (home.path + "/data").c_str(), 1);
+
+    const auto start = [&](const std::vector<std::string>& extra) {
+        std::vector<std::string> argv = { prog, "--url", url, "--root", tr.path, "--yes", "--instructions", "" };
+
+        argv.insert(argv.end(), extra.begin(), extra.end());
+
+        std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS));
+
+        until(*p, [](const tests::vt& v) { return v.shows("offered: "); }, 10.0);
+
+        return p;
+    };
+
+    const auto idle = [&](tests::pty& p, int requests) {
+        return until(p, [&](const tests::vt& v) { return sc.requests >= requests && v.row(STATUS_ROW).find("idle") != std::string::npos && !v.shows("waits: "); }, 20.0);
+    };
+
+    const auto quit = [](tests::pty& p) {
+        p.send("\x15/quit\r");
+
+        ok("  /quit leaves", p.wait_for_exit(10.0) == 0);
+    };
+
+    const auto waits = [](tests::pty& p, const std::string& line) {
+        enter(p, line);
+
+        return until(p, [&](const tests::vt& v) { return v.shows("waits: " + line) || v.shows("before it): " + line); }, 5.0);
+    };
+
+    // What the last request ends with, from the last result on.
+    const auto end = [&]() { const std::string b = sc.last_body; const std::size_t at = b.rfind("\"role\": \"tool\""); return b.substr(at == std::string::npos ? 0 : at); };
+
+    // So many files, each a round, and then the answer.
+    int files = 2, had = 0;
+
+    sc.asks = [&](int, const std::string&) {
+        if(had >= files) return std::vector<jlib::ai::openai::call>();
+
+        return std::vector<jlib::ai::openai::call>{ { "", "read_file", "{\"path\":\"f" + std::to_string(had++) + "\"}" } };
+    };
+
+    sc.content = "Read.";
+
+    std::string id;
+
+    {
+        std::unique_ptr<tests::pty> p = start({});
+
+        sc.first_delay = 2;
+
+        const int before = sc.requests;
+
+        enter(*p, "read two");
+
+        ok("it waits, above the prompt, which is free again", waits(*p, "leave f1 alone") && shown(*p).row(PROMPT_ROW - 1).find("waits: leave f1 alone   (Up takes it back)") == 0 &&
+           shown(*p).row(PROMPT_ROW) == ">", shown(*p).dump());
+
+        until(*p, [&](const tests::vt&) { return sc.requests >= before + 2; }, 10.0);
+
+        const std::string second = end();
+
+        ok("  and goes with the next round, after the results and as the user's", second.find("FILE0") != std::string::npos &&
+           second.find("\"user\"") > second.find("FILE0") && second.find("leave f1 alone") > second.find("at work on the request above") &&
+           second.find("at work on the request above") != std::string::npos, second);
+
+        ok("  where it is in the transcript then", until(*p, [](const tests::vt& v) { return in_transcript(v, "> leave f1 alone") && !v.shows("waits: "); }, 5.0) &&
+           shown(*p).find("> leave f1 alone") > shown(*p).find("f0"), shown(*p).dump());
+
+        sc.first_delay = 0.2;
+        idle(*p, before + 3);
+
+        ok("  in the same prompt, and once", sc.requests == before + 3 && sc.last_body.find("leave f1 alone") == sc.last_body.rfind("leave f1 alone"), std::to_string(sc.requests - before));
+
+        // With no further round.
+        files = had = 0;
+        sc.first_delay = 1.5;
+
+        enter(*p, "say something");
+        waits(*p, "and then this");
+        waits(*p, "//that as well");
+
+        ok("two of them are both seen", shown(*p).row(PROMPT_ROW - 2) == "waits: and then this" && shown(*p).row(PROMPT_ROW - 1).find("waits: //that as well") == 0, shown(*p).dump());
+
+        idle(*p, before + 5);
+
+        ok("  and with no further round are the next prompt, in their order", sc.requests == before + 5 && sc.last_body.find("and then this\\n\\n\\/that as well") != std::string::npos &&
+           sc.last_body.rfind("at work on the request above") < sc.last_body.find("say something"), sc.last_body);
+
+        // Taken back, and Escape.
+        enter(*p, "a third");
+        waits(*p, "one");
+        waits(*p, "two");
+        p->send("\x1bOA");
+
+        ok("Up takes the last one back", until(*p, [](const tests::vt& v) { return v.row(PROMPT_ROW) == "> two" && v.row(PROMPT_ROW - 1).find("waits: one") == 0; }, 5.0), shown(*p).dump());
+
+        p->send("\x1b");
+
+        ok("Escape gives back what waits, before what is being typed", until(*p, [](const tests::vt& v) { return v.row(PROMPT_ROW - 1) == "> one" && v.row(PROMPT_ROW) == "  two" && !v.shows("waits: "); }, 5.0), shown(*p).dump());
+
+        idle(*p, before + 6);
+        p->settle(1.0);
+
+        ok("  and nothing is sent by itself", sc.requests == before + 6, std::to_string(sc.requests - before));
+
+        // After an Escape it is meant.
+        p->send("\x15");
+        enter(*p, "a fourth");
+        p->send("\x1b");
+        enter(*p, "this instead");
+        idle(*p, before + 8);
+
+        ok("what is sent after an Escape goes", sc.requests == before + 8 && sc.last_body.find("this instead") != std::string::npos, std::to_string(sc.requests - before) + shown(*p).dump());
+
+        // Left with one that waits.
+        sc.first_delay = 5;
+        enter(*p, "a fifth");
+        waits(*p, "for later");
+        p->send("/quit\r");
+        ok("  /quit leaves", p->wait_for_exit(10.0) == 0);
+        sc.first_delay = 0;
+    }
+
+    {
+        std::unique_ptr<tests::pty> p = start({ "--resume" });
+        const int before = sc.requests;
+
+        ok("one that waited when juanaco was left is in the prompt again, and is not sent", until(*p, [](const tests::vt& v) { return v.row(PROMPT_ROW) == "> for later"; }, 5.0) &&
+           sc.requests == before, shown(*p).dump());
+
+        for(int i = 0; i < 4; i++) p->send("\x02");
+
+        ok("  and what went with a round is shown as what was said", until(*p, [](const tests::vt& v) { return in_transcript(v, "> leave f1 alone"); }, 5.0) && !shown(*p).shows("while you were at work"), shown(*p).dump());
+
+        quit(*p);
+    }
+
+    // **A question keeps the keyboard.** What waits does not answer it, and goes
+    // when it has been answered.
+    {
+        std::unique_ptr<tests::pty> p = start({ "--ask" });
+
+        tr.put(".env", "KEY=1\n");
+
+        const int before = sc.requests;
+
+        sc.first_delay = 1.5;
+        sc.asks = [&](int, const std::string&) {
+            if(sc.requests > before + 1) return std::vector<jlib::ai::openai::call>();
+
+            return std::vector<jlib::ai::openai::call>{ { "", "read_file", "{\"path\":\".env\"}" } };
+        };
+
+        enter(*p, "read it");
+        waits(*p, "yes and also");
+
+        ok("one that waits is no answer to a question", until(*p, [](const tests::vt& v) { return question_on(v).find("? read .env?") == 0; }, 10.0) && sc.requests == before + 1 &&
+           shown(*p).row(PROMPT_ROW - 1).find("waits: yes and also") == 0, shown(*p).dump());
+
+        p->send("n");
+        idle(*p, before + 2);
+
+        ok("  and goes with the answer to it", sc.requests == before + 2 && end().find("yes and also") != std::string::npos, end());
+
+        sc.asks = [&](int, const std::string&) { return std::vector<jlib::ai::openai::call>{ { "", "read_file", "{\"path\":\".env\"}" } }; };
+        enter(*p, "again");
+        waits(*p, "or not");
+        until(*p, [](const tests::vt& v) { return !question_on(v).empty(); }, 10.0);
+        p->send("\x1b");
+
+        ok("Escape at a question gives it back too", until(*p, [](const tests::vt& v) { return v.row(PROMPT_ROW) == "> or not"; }, 10.0), shown(*p).dump());
+
+        idle(*p, before + 3);
+        quit(*p);
+    }
+
+    // **By the other protocol, which has what was thought in it**, and the cache.
+    {
+        tests::script one;
+        one.content = "Yes.";
+        one.first_delay = 1.0;
+        one.asks = [&](int, const std::string&) {
+            if(one.requests > 2) return std::vector<jlib::ai::openai::call>();
+
+            return std::vector<jlib::ai::openai::call>{ { "toolu_" + std::to_string(int(one.requests)), "read_file", "{\"path\":\"f" + std::to_string(int(one.requests)) + "\"}" } };
+        };
+
+        sys::server server(0, [&one](sys::socketstream& s, const sys::peer&) { tests::serve(s, one); }, "127.0.0.1");
+        server.on_error([](const std::exception&, const sys::peer&) {});
+        std::thread serving([&server] { server.run(); });
+
+        std::unique_ptr<tests::pty> p = start({ "--url", "http://127.0.0.1:" + std::to_string(server.port()) + "/v1", "--protocol", "anthropic", "--model", "m", "--tokens", "1000" });
+
+        enter(*p, "read two");
+        waits(*p, "only f1");
+        until(*p, [&](const tests::vt& v) { return one.requests >= 3 && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+
+        ok("by Anthropic's protocol it is taken too, and what was kept is found", one.requests == 3 && one.refused.empty() && one.last_body.find("only f1") != std::string::npos &&
+           one.answered_read > one.answered_written, one.refused + " " + std::to_string(one.answered_read) + " " + std::to_string(one.answered_written) + shown(*p).dump());
+
+        quit(*p);
+
+        one.closing = true;
+        server.stop();
+        serving.join();
+    }
+
+    // **A server that does not answer is not asked again with it.**
+    {
+        tests::script one;
+        one.content = "Yes.";
+        one.first_delay = 1.5;
+
+        std::unique_ptr<sys::server> server(new sys::server(0, [&one](sys::socketstream& s, const sys::peer&) { tests::serve(s, one); }, "127.0.0.1"));
+        server->on_error([](const std::exception&, const sys::peer&) {});
+        std::thread serving([&server] { server->run(); });
+
+        std::unique_ptr<tests::pty> p = start({ "--url", "http://127.0.0.1:" + std::to_string(server->port()) + "/v1" });
+
+        one.fails = true;
+
+        enter(*p, "hello");
+        waits(*p, "still there");
+
+        ok("where the server fails it is given back", until(*p, [](const tests::vt& v) { return v.row(PROMPT_ROW) == "> still there" && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 10.0) &&
+           one.requests == 1, std::to_string(one.requests) + shown(*p).dump());
+
+        quit(*p);
+
+        one.closing = true;
+        server->stop();
+        serving.join();
+    }
+
+    sc.asks = nullptr;
+    sc.first_delay = 0;
+
+    ::setenv("XDG_DATA_HOME", (at.home.path + "/data").c_str(), 1);
+}
+
 static void never_answers(place& at) {
     const std::string& prog = at.prog;
     tests::script& sc = at.sc;
@@ -7304,6 +7569,8 @@ static void never_answers(place& at) {
                    "hello.cc" }, ROWS, COLS);
 
     until(p, [](const tests::vt& v) { return v.shows("juanaco"); }, 10.0);
+
+    const int asked = sc.requests;
 
     p.send("this will not come back\r");
 
@@ -7339,41 +7606,17 @@ static void never_answers(place& at) {
 
     p.send("and so is this\r");
 
-    until(p, [](const tests::vt& v) { return v.shows("still working"); },
-          10.0);
+    until(p, [](const tests::vt& v) { return v.shows("waits: and so is this"); }, 10.0);
 
     {
         const tests::vt v = shown(p);
 
-        ok("  a second request is refused", v.shows("still working"),
+        ok("  a second prompt waits, and is seen to", v.row(PROMPT_ROW - 1).find("waits: and so is this") == 0 && v.row(PROMPT_ROW) == ">" && sc.requests == asked + 1,
            v.dump());
 
-        ok("  and the line stays in the prompt rather than being eaten",
-           v.row(PROMPT_ROW).find("> and so is this") != std::string::npos,
-           "[" + v.row(PROMPT_ROW) + "]");
-
-        ok("  so it did not reach the transcript",
-           !in_transcript(v, "> and so is this"),
+        ok("  so it is not in the transcript", !in_transcript(v, "> and so is this"),
            "found on row " + std::to_string(v.find("> and so is this")));
     }
-
-    // **Ctrl-U, and it is not a flourish.** The refused line is still
-    // in the prompt, so anything typed next is appended to it -- the
-    // first version of this test sent "/quit" into "and so is this" and
-    // got "and so is this/quit", which is not a command, so it was
-    // refused in turn and the program could only be left with Ctrl-C.
-    // That is how the clear came to exist; see the key handler.
-    p.send("\x15");
-
-    until(p, [](const tests::vt& v) {
-        return v.row(PROMPT_ROW).find("and so is this") ==
-               std::string::npos;
-    }, 10.0);
-
-    ok("  Ctrl-U clears it, so the refusal is not a trap",
-       shown(p).row(PROMPT_ROW).find("and so is this") ==
-           std::string::npos,
-       "[" + shown(p).row(PROMPT_ROW) + "]");
 
     // The list of models is waited for no more than a reply is. It does not
     // come: this server is with the one above.
@@ -7525,6 +7768,7 @@ int main(int argc, char** argv) {
         { "stats", stats },
         { "anthropic", anthropic },
         { "kept-warm", kept_warm },
+        { "sent-meanwhile", sent_meanwhile },
         { "never-answers", never_answers },
     };
 

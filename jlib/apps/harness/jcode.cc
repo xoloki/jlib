@@ -2667,6 +2667,18 @@ conversation converse(std::vector<ai::message> turns,
         if(!out.cut.empty())
             turns.back().content += NO_MORE + out.cut +
                                     ". Answer now with what you have, and say what you did not get to.]";
+        else if(within.heard) {
+            const std::string said = within.heard(within.context ? left() : std::string::npos);
+
+            if(!said.empty()) {
+                turns.push_back({ "user", said });
+                used += cost_of(turns.back());
+
+                // The same call can have another reason now.
+                before.clear();
+                starved = 0;
+            }
+        }
     }
 }
 
@@ -3349,6 +3361,22 @@ std::string ask_for_note() {
            "Only what is so by this conversation. Where you are not sure, say so and do not guess. Leave out what "
            "is over and done with, and what can be read in the files. At most about 1,500 words. Answer with the "
            "note alone: send no files and call no tools.";
+}
+
+namespace {
+
+const std::string SAID_MEANWHILE = "[The user sent this while you were at work on the request above, which still stands unless this says otherwise:]\n\n";
+
+}
+
+std::string meanwhile(const std::string& typed) { return SAID_MEANWHILE + typed; }
+
+bool is_meanwhile(const std::string& text, std::string& typed) {
+    if(text.compare(0, SAID_MEANWHILE.size(), SAID_MEANWHILE) != 0) return false;
+
+    typed = text.substr(SAID_MEANWHILE.size());
+
+    return true;
 }
 
 std::vector<ai::message> noted(const std::string& note) {

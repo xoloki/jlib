@@ -154,6 +154,7 @@ struct job {
     bool commands = true;   ///< whether the model may run commands (#543)
     bool bypass = false;    ///< no sandbox and no questions (#635); see state::bypass
     std::shared_ptr<undo::history> undo;   ///< to take a snapshot in (#577)
+    std::shared_ptr<outbox> queued;        ///< what is sent while it runs (#679)
     bool resumed = false;   ///< whether the session was opened again (#573)
 
     std::string instructions;       ///< see options::instructions
@@ -243,7 +244,9 @@ std::vector<std::string> first_lines(const std::string& text, std::size_t most);
  *
  * ## What crosses the boundary, and the one thing that runs the other way
  *
- * Items one way, a stop flag the other. **The confirm is the exception**:
+ * Items one way, a stop flag the other. What was sent meanwhile is taken from an
+ * `outbox` between two rounds, with nobody waiting (#679). **The confirm is the
+ * exception**:
  * asking before a write means the worker blocking on a keystroke the UI
  * thread owns, which is the one direction `relay` has no answer for. That is
  * `confirmer`, a single slot rather than a second relay, and its own header

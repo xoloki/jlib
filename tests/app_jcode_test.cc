@@ -4910,6 +4910,62 @@ static void where_it_stops() {
            c.detail);
     }
 
+    // What the user has said meanwhile (#679).
+    {
+        std::vector<std::size_t> rooms;
+        std::string says;
+        int asked = 0, at = 1;
+
+        const auto heard = [&](jcode::bounds b) {
+            asked = 0;
+            rooms.clear();
+            b.heard = [&](std::size_t room) { rooms.push_back(room); return ++asked == at ? says : std::string(); };
+
+            return b;
+        };
+
+        says = jcode::meanwhile("leave the tests alone");
+
+        std::string typed;
+
+        ok("what is said meanwhile says so, and can be told from the rest", jcode::is_meanwhile(says, typed) && typed == "leave the tests alone" &&
+           !jcode::is_meanwhile("leave the tests alone", typed) && says.find("still stands") != std::string::npos, says);
+
+        model m{ { "1", "2" } };
+
+        const jcode::conversation c = run(m, heard(jcode::bounds(0)));
+
+        ok("  it goes after the results of a round, as the user's", c.turns.size() == 8 && c.turns[3].role == "tool" && c.turns[4].role == "user" &&
+           c.turns[4].content == says && c.turns[5].role == "assistant" && c.why == jcode::ending::answered, std::to_string(c.turns.size()));
+
+        ok("  asked for after each round, and not when it has answered", asked == 2 && rooms[0] == std::string::npos, std::to_string(asked));
+
+        const std::vector<ai::message> kept = jcode::remember(c.turns, "go", {}, {});
+
+        ok("  and the next prompt has it, word for word", kept.size() == 7 && kept[0].content == "go" && kept[3].content == says, std::to_string(kept.size()));
+
+        model two{ { "1", "2", "3" } };
+
+        const jcode::conversation cut = run(two, heard(jcode::bounds(1)));
+
+        ok("  not where it is to answer now", asked == 0 && !cut.cut.empty(), std::to_string(asked));
+
+        model same{ { "7", "7", "7", "7", "8" } };
+
+        at = 2;
+
+        const jcode::conversation on = run(same, heard(jcode::bounds(0)));
+
+        ok("  the same call has another reason after it", ran == 5 && on.cut.empty(), std::to_string(ran) + on.cut);
+
+        model large{ { "9000", "100" } };
+
+        at = 9;
+        run(large, heard(jcode::bounds(0, 8192)));
+
+        ok("  and it is said how much room there is", rooms.size() == 2 && rooms[0] > 3000 && rooms[0] < 4500 && rooms[1] < rooms[0], rooms.empty() ? "" : std::to_string(rooms[0]));
+    }
+
     // The room there is. A token is 2.8 bytes, and an eighth is for the answer.
     {
         model m{ { "12000", "9000", "2000" } };

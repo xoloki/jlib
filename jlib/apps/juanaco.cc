@@ -188,6 +188,11 @@ void absorb(const event& e, state& s, transcript& t) {
 
         return;
 
+    case news::heard:
+        t.add(kind::you, e.text);
+
+        return;
+
     case news::remember:
         s.conversation.push_back(e.turns);
 
@@ -198,6 +203,7 @@ void absorb(const event& e, state& s, transcript& t) {
         s.drift = e.text;
         if(e.density) s.density = e.density;
         s.attempts_used = e.attempts;
+        s.failed = e.failed;
 
         return;
 
@@ -355,9 +361,10 @@ void usage(std::ostream& o, const char* me) {
       << "                  as /compact has it do\n"
       << "  --no-commands   the model may not run commands. Otherwise it can,\n"
       << "                  and is asked about those that write; --commands\n"
-      << "  --no-sandbox    let the build do anything that you can; without it\n"
-      << "                  it runs confined, or is asked about each time where\n"
-      << "                  there is no sandbox; --sandbox confines it\n"
+      << "  --no-sandbox    let builds and commands do anything that you can;\n"
+      << "                  without it they run confined, or are asked about\n"
+      << "                  each time where there is no sandbox; --sandbox\n"
+      << "                  confines them\n"
       << "  --bypass        no sandbox, and nothing is asked about: what you\n"
       << "                  type is done as you would do it yourself, and only\n"
       << "                  a `deny` of yours holds. For a virtual machine or\n"
@@ -367,7 +374,8 @@ void usage(std::ostream& o, const char* me) {
       << "                  open this to it as well; as often as there are\n"
       << "                  paths. It has the project and the temporary\n"
       << "                  directories, and of your home directory no more\n"
-      << "  --network N     none, loopback (default) or all, for the build\n"
+      << "  --network N     none, loopback (default) or all, for builds and\n"
+      << "                  commands that write; one that only reads has none\n"
       << "  --format F      whole or hunks (default hunks)\n"
       << "  --rounds N      tool-call rounds a prompt may use, or none, which\n"
       << "                  is the default\n"
@@ -903,6 +911,7 @@ int main(int argc, char** argv) {
         began = std::chrono::steady_clock::now();
 
         s.working = true;
+        s.failed = false;
         s.streaming = false;
         s.cancelling = false;
         s.elapsed = 0;
@@ -928,6 +937,39 @@ int main(int argc, char** argv) {
         s.tried = true;
 
         go(jcode::ask_for_note(), woken, true);
+    };
+
+    // In front of what is being typed, which is no part of it yet.
+    const auto put_back = [](const std::string& text, std::string& prompt, std::size_t& caret) {
+        prompt = text + (prompt.empty() ? "" : "\n" + prompt);
+        caret = prompt.size();
+    };
+
+    // **What waits is given back and not sent** (#679) where the reply that it
+    // was about has been stopped, or came to nothing.
+    const auto give_back = [&](std::string& prompt, std::size_t& caret) {
+        std::string all;
+
+        for(const std::string& l : s.queued->take()) all += (all.empty() ? "" : "\n") + l;
+
+        if(!all.empty()) put_back(all, prompt, caret);
+    };
+
+    // What somebody typed, once nothing is in the way of it.
+    const auto submit = [&](const std::string& text) {
+        // **A model that may write and may build can write a program and run
+        // it**, which is more than either says, so the two together are asked
+        // about, once, before the first prompt that has them both (#519).
+        if(s.unattended || o.unattended || !can_run_its_own(o, s)) { send(text); return; }
+
+        s.held = text;
+        s.lasting = false;
+        s.question = *o.leave == jlib::apps::rules::leave::automatic
+            ? "with auto a model can write code and run it, in the sandbox, without asking you. Go on?"
+            : "with --yes and the build on, a model can write code and run it "
+              "without asking you. Go on?";
+
+        ui::flush();
     };
 
     // What came of that: the conversation is the note and the last of it.
@@ -974,7 +1016,7 @@ int main(int argc, char** argv) {
         if(stopped) {
             s.tried = false;
 
-            if(!woken && prompt.empty()) { prompt = text; caret = prompt.size(); }
+            if(!woken) put_back(text, prompt, caret);
 
             return;
         }
@@ -997,8 +1039,21 @@ int main(int argc, char** argv) {
     // A resumed session's prompts are what was sent in it.
     input_history history;
 
-    for(const std::vector<ai::message>& asked : s.conversation)
+    for(const std::vector<ai::message>& asked : s.conversation) {
         if(std::vector<std::string> none; !asked.empty() && !jcode::is_noted(asked[0].content) && !jlib::apps::monitor::made(asked[0].content, none)) history.sent(jlib::apps::skill::title(asked[0].content));
+
+        for(const ai::message& m : asked)
+            if(std::string typed; m.role == "user" && jcode::is_meanwhile(m.content, typed)) history.sent(typed);
+    }
+
+    // What waited when that one ended is not sent by itself: it was about a reply
+    // that nobody has seen the end of.
+    if(!s.session.waiting.empty()) {
+        for(const std::string& l : s.session.waiting) s.queued->put(l);
+
+        give_back(prompt, caret);
+        t.add(kind::note, "what you had sent and the model had not been told is in the prompt again");
+    }
 
     sc.draw(t, s, prompt, caret);
 
@@ -1170,6 +1225,10 @@ int main(int argc, char** argv) {
                 }
                 else s.full_said = false;
 
+                // Stopped is another matter: what waited then was given back at
+                // once, and what waits now was sent after it.
+                if((s.failed || !why.empty()) && !s.cancelling) give_back(prompt, caret);
+
                 if(s.compacting) {
                     compacted(prompt, caret);
                     keep(store.get(), o, s, t);
@@ -1182,6 +1241,14 @@ int main(int argc, char** argv) {
 
             if(moved) sc.draw(t, s, prompt, caret);
         }
+
+        // **What was sent meanwhile, and there was no further round for** (#679):
+        // the next prompt, all of it. Before what a monitor says.
+        if(!worker && s.question.empty() && s.held.empty())
+            if(const std::string text = together(s.queued->take()); !text.empty()) {
+                submit(text);
+                sc.draw(t, s, prompt, caret);
+            }
 
         // **What the monitors say** (#591): shown when no reply is coming, and a
         // model is woken when nothing at all is going on. That somebody has
@@ -1352,10 +1419,7 @@ int main(int argc, char** argv) {
                 s.held.clear();
 
                 // Not sent, and back where it was typed.
-                if(said == jcode::consent::stop) {
-                    prompt = text;
-                    caret = prompt.size();
-                }
+                if(said == jcode::consent::stop) put_back(text, prompt, caret);
                 else {
                     s.unattended = true;
 
@@ -1385,6 +1449,7 @@ int main(int argc, char** argv) {
                 if(worker) stop();
 
                 s.cancelling = true;
+                give_back(prompt, caret);
             }
             else confirm->answer(said);
 
@@ -1442,22 +1507,6 @@ int main(int argc, char** argv) {
             // Whatever this is, what comes of it is at the end.
             sc.follow();
 
-            // **A request in flight blocks the next one, and the line stays
-            // where it was typed.** Clearing it to say "not sent" would make
-            // somebody retype a paragraph, and queueing it would open a
-            // second conversation against a cache that has not finished the
-            // first. Slash commands still work: they are local, and the job
-            // was copied when it went out, so a `/mode` now takes effect on
-            // the next request rather than halfway through this one.
-            if(worker && !is_command(prompt)) {
-                t.add(kind::note, "still working -- your line is kept; "
-                                  "Escape stops the reply");
-
-                sc.draw(t, s, prompt, caret);
-
-                continue;
-            }
-
             const std::string line = prompt;
 
             // Somebody is there.
@@ -1469,6 +1518,21 @@ int main(int argc, char** argv) {
             prompt.clear();
             caret = 0;
 
+            // **While a request is in flight it waits** (#679), for the model's
+            // next round, or for the end if there is none. Sent at once, it would
+            // be a second conversation beside one that has not finished. Slash
+            // commands still work: they are local, and the job was copied when it
+            // went out, so a `/mode` now takes effect on the next request rather
+            // than halfway through this one.
+            if(worker && !is_command(line)) {
+                s.queued->put(line);
+
+                keep(store.get(), o, s, t);
+                sc.draw(t, s, prompt, caret);
+
+                continue;
+            }
+
             if(is_command(line)) {
                 if(!command(line, s, t, o, store.get())) break;
             }
@@ -1476,27 +1540,11 @@ int main(int argc, char** argv) {
             // What a skill was loaded with is a prompt like any other.
             if(!is_command(line) || !s.sending.empty()) {
                 // `//x` was a prompt whose first character is a slash.
-                const std::string text = !s.sending.empty() ? s.sending :
-                    line.size() > 1 && line[0] == '/' && line[1] == '/'
-                        ? line.substr(1) : line;
+                const std::string text = !s.sending.empty() ? s.sending : together({ line });
 
                 s.sending.clear();
 
-                // **A model that may write and may build can write a program
-                // and run it**, which is more than either says, so the two
-                // together are asked about, once, before the first prompt that
-                // has them both (#519).
-                if(!s.unattended && !o.unattended && can_run_its_own(o, s)) {
-                    s.held = text;
-                    s.lasting = false;
-                    s.question = *o.leave == jlib::apps::rules::leave::automatic
-                        ? "with auto a model can write code and run it, in the sandbox, without asking you. Go on?"
-                        : "with --yes and the build on, a model can write code and run it "
-                          "without asking you. Go on?";
-
-                    ui::flush();
-                }
-                else send(text);
+                submit(text);
             }
 
             if(s.compact) {
@@ -1519,14 +1567,10 @@ int main(int argc, char** argv) {
         }
 
         // **Ctrl-U clears the prompt, and here that is load-bearing rather
-        // than a convenience.** A line refused because a request is in
-        // flight stays in the prompt, which is the kind thing to do with a
-        // paragraph -- and with no way to clear it the next thing typed is
-        // appended to it. `/quit` after a refusal became
-        // "and so is this/quit", which is not a command, so it was refused
-        // in turn and Ctrl-C was the only way out of the program. The pty
-        // test found that, and it is why the refusal and the clear had to
-        // arrive together.
+        // than a convenience.** A prompt can have something in it that nobody
+        // has just typed: what Escape gives back, or what Up brought. With no way
+        // to clear it `/quit` is appended to it, which is not a command, and
+        // Ctrl-C was the only way out of the program.
         const auto take = [&](std::size_t from, std::size_t to) {
             const std::string piece = prompt.substr(from, to - from);
 
@@ -1618,6 +1662,19 @@ int main(int argc, char** argv) {
         if(c == ui::UP || c == ui::DOWN) {
             const bool up = c == ui::UP;
 
+            // The last that waits, to be changed or not sent (#679). It is the
+            // last of what was sent too, and the next Up is for the one before.
+            if(std::string line; up && prompt.empty() && s.queued->take_back(line)) {
+                if(!history.back(prompt) || prompt != line) prompt = line;
+
+                caret = prompt.size();
+
+                keep(store.get(), o, s, t);
+                sc.draw(t, s, prompt, caret);
+
+                continue;
+            }
+
             if(!sc.move_row(prompt, caret, up) &&
                (up ? history.back(prompt) : history.forward(prompt)))
                 caret = prompt.size();
@@ -1646,6 +1703,9 @@ int main(int argc, char** argv) {
                 // **No note here**: a reply may be in the middle of a line, and one
                 // would cut it in two. The status line says `cancelling`, and the
                 // worker says `cancelled` when it has stopped, which is at once.
+
+                // What was sent to be told to it may not be meant any more.
+                give_back(prompt, caret);
 
                 sc.draw(t, s, prompt, caret);
             }

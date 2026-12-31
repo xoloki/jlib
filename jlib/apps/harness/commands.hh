@@ -41,6 +41,10 @@ namespace juanaco {
  *  word, and not a path or several lines. */
 bool is_command(const std::string& line);
 
+/** Lines that were sent one after another, as one prompt (#679): a paragraph
+ *  each, and `//x` as the `/x` that it stands for. */
+std::string together(const std::vector<std::string>& lines);
+
 /**
  * Whether `offered` and `typed` name one file: as written, or after both are
  * taken to their path under the root. As written first, so that a file gone

@@ -199,6 +199,10 @@ private:
      *  one if it fits, and otherwise wrapped over as many as five (#519). */
     std::vector<std::string> question_rows(const std::string& q, bool lasting) const;
 
+    /** What was sent and waits (#679), the newest last: a row each, and three of
+     *  them or `most`. */
+    std::vector<std::string> waiting_rows(const std::vector<std::string>& lines, int most) const;
+
     /**
      * Draws the prompt, and puts the row and column the caret belongs at in
      * `y` and `x`.

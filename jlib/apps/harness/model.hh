@@ -29,6 +29,7 @@
 #include <jlib/apps/harness/fetch.hh>
 #include <jlib/apps/harness/jcode.hh>
 #include <jlib/apps/harness/monitor.hh>
+#include <jlib/apps/harness/outbox.hh>
 #include <jlib/apps/harness/warm.hh>
 #include <algorithm>
 #include <jlib/apps/harness/rules.hh>
@@ -416,6 +417,14 @@ struct state {
     /** The snapshots of this project (#577), or none where nothing is saved. */
     std::shared_ptr<undo::history> undo;
 
+    /** What was sent while the model was at work, and waits (#679). The worker has
+     *  the same one. */
+    std::shared_ptr<outbox> queued = std::make_shared<outbox>();
+
+    /** Whether the last request came to nothing: the server refused it, or could
+     *  not be reached. */
+    bool failed = false;
+
     /** What is watched while this runs (#591), or none. */
     std::shared_ptr<monitor::watchers> monitors;
 
@@ -640,6 +649,7 @@ enum class news {
     models,    ///< what the server lists, or why it would not
     compacted, ///< the note that a conversation was put together in (#600)
     so_far,    ///< the same after each round, and not the last word (#566)
+    heard,     ///< what was sent meanwhile goes with the next round (#679)
     remember,  ///< this prompt's turns, for the next one (#461)
     reading    ///< how far the server says prefill has got (#451)
 };
@@ -688,6 +698,7 @@ struct event {
     std::size_t total = 0;
 
     // news::tally
+    bool failed = false;
     unsigned int rounds = 0;
     unsigned int attempts = 0;
 

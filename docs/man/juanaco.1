@@ -216,6 +216,8 @@ Say which version it is, and exit.
 .Bl -tag -width "Ctrl-B, Ctrl-F"
 .It Ic Enter
 Send the prompt.
+While the model is at work it waits, above the prompt, and goes with the next
+round of what the model does, or after the reply.
 .It Ic Shift-Enter , Ic Ctrl-J
 Begin a new line in it.
 .It Ic Tab
@@ -224,9 +226,9 @@ Finish a command, or a name after one.
 Change what is asked about: everything, no edits, or as with
 .Fl \-auto .
 .It Ic Escape
-Stop the reply.
+Stop the reply, and give back what waits.
 .It Ic Up , Ic Down
-Bring back what was sent before.
+Bring back what was sent before, and first of all what still waits.
 .It Ic Ctrl-B , Ic Ctrl-F
 Read back a page, or forward.
 .It Ic Ctrl-U

@@ -145,6 +145,9 @@ struct script {
      */
     std::atomic<bool> hang{false};
 
+    /** After `first_delay`, an error of its own and no answer. */
+    std::atomic<bool> fails{false};
+
     std::atomic<int> requests{0};
     std::string last_body;
 
@@ -258,7 +261,7 @@ struct script {
         prefill.clear();
         models = std::vector<ai::openai::listing>(1, ai::openai::listing{ "m", 4096 });
         counted = 0;
-        hang = false;
+        hang = fails = false;
         models_need.clear();
         calls.clear();
         calls_as_text = calls_each_prompt = false;
@@ -676,6 +679,8 @@ inline void serve(sys::socketstream& s, script& sc) {
 
             continue;
         }
+
+        if(sc.fails) { nap(sc, sc.first_delay); sc.refused = "overloaded"; }
 
         if(!sc.refused.empty()) {
             const std::string err = "{\"error\": {\"type\": \"invalid_request_error\", "
