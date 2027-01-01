@@ -140,6 +140,10 @@ For a list of options, `../configure --help`. Three worth knowing:
 
 Tests are plain `main()` programs registered in `TESTS` — no framework. Exit 77 means SKIP, which is how a test needing a display, an audio device, or a GGUF model file reports a machine without one. See [DOCKER](DOCKER) for building and testing on Linux.
 
+## Security
+
+If you have found a way to do harm with it, please report it in private: [SECURITY.md](SECURITY.md) says how, which versions get fixes, and what counts.
+
 ## License
 
 Apache License, Version 2.0. See the file [LICENSE](LICENSE) for the full text, and [NOTICE](NOTICE) for the attribution notice it requires.
