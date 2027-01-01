@@ -33,6 +33,9 @@
 #include <jlib/util/URL.hh>
 #include <jlib/util/util.hh>
 
+#include <unistd.h>
+
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <iostream>
@@ -351,6 +354,128 @@ static void cut_off() {
     }
 }
 
+/** Takes whoever comes, and says nothing, or what it is told to and then nothing. */
+class silent_server {
+public:
+    explicit silent_server(const std::string& first = "", bool leaves = false) : m_listener(0, "127.0.0.1") {
+        m_thread = std::thread([this, first, leaves] {
+            std::vector<int> all;
+
+            while(!m_end) {
+                const int fd = m_listener.accept(0.05);
+                if(fd < 0) continue;
+                if(!first.empty() && ::write(fd, first.data(), first.size()) < 0) {}
+                if(leaves) ::close(fd);
+                else all.push_back(fd);
+            }
+
+            for(const int fd : all) ::close(fd);
+        });
+    }
+
+    ~silent_server() { m_end = true; m_thread.join(); }
+
+    std::string port() const { return std::to_string(m_listener.port()); }
+
+private:
+    jlib::sys::listener m_listener;
+    std::atomic<bool> m_end{false};
+    std::thread m_thread;
+};
+
+/** What comes of it: what kind of error, and what it says. */
+static std::string comes_to(const std::function<void()>& f) {
+    try { f(); }
+    catch(jlib::net::Imap4::lost& e) { return std::string("lost: ") + e.what(); }
+    catch(jlib::net::Imap4::exception& e) { return std::string("refused: ") + e.what(); }
+    catch(std::exception& e) { return std::string("other: ") + e.what(); }
+
+    return "connected";
+}
+
+static void a_server_that_says_nothing() {
+    std::cout << "\na server that says nothing (#166):\n";
+
+    silent_server s;
+    const std::string at = "127.0.0.1:" + s.port();
+
+    ok("it is not waited for forever, unless somebody asks for that", jlib::net::Imap4(util::URL("imap://joe@" + at + "/")).get_timeout() > 0);
+
+    // Each of the ways to connect. Those by a proxy took no limit at all.
+    const std::pair<std::string, std::string> each[] = {
+        { "imap://joe@" + at + "/", "lost: the server has said nothing for 0.3 seconds" },
+        { "imap://joe@" + at + "/?tls=starttls", "lost: the server has said nothing for 0.3 seconds" },
+        { "imaps://joe@" + at + "/", "other: socket exception: SSL_connect failed: the other end has said nothing for 0.3 seconds" },
+        { "imap://joe@mail.example:143/?proxy=" + at, "other: socket exception: the proxy" },
+        { "imap://joe@mail.example:143/?tls=starttls&proxy=" + at, "other: socket exception: the proxy" },
+        { "imaps://joe@mail.example:993/?proxy=" + at, "other: socket exception: the proxy" },
+    };
+
+    for(const auto& [url, says] : each) {
+        const auto from = std::chrono::steady_clock::now();
+        const std::string got = comes_to([&url = url] {
+            jlib::net::Imap4 imap((util::URL(url)));
+            imap.set_timeout(0.3);
+            std::unique_ptr<jlib::sys::socketstream> sock(imap.connect());
+        });
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+
+        ok(url, got.find(says) == 0 && took >= 0.25 && took < 20, got + ", after " + std::to_string(took));
+    }
+
+    // And by another thread, through a proxy as well.
+    for(const std::string url : { "imap://joe@" + at + "/", "imap://joe@mail.example:143/?proxy=" + at }) {
+        const auto cut = std::make_shared<jlib::sys::cutoff>();
+        std::thread t([&] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); cut->cut(); });
+        const auto from = std::chrono::steady_clock::now();
+        const std::string got = comes_to([&] {
+            jlib::net::Imap4 imap((util::URL(url)));
+            imap.set_cutoff(cut);
+            std::unique_ptr<jlib::sys::socketstream> sock(imap.connect());
+        });
+        t.join();
+        ok("cut off: " + url, got != "connected" && std::chrono::steady_clock::now() - from < std::chrono::seconds(60), got);
+    }
+}
+
+static void a_server_that_goes() {
+    std::cout << "\na server that goes, or falls silent, later:\n";
+
+    // No refusal, which is how jicama tells a wrong password.
+    for(const bool leaves : { true, false }) {
+        silent_server s("* OK ready\r\n", leaves);
+
+        const std::string got = comes_to([&] {
+            jlib::net::Imap4 imap(util::URL("imap://joe@127.0.0.1:" + s.port() + "/"));
+            imap.set_timeout(0.3);
+            std::unique_ptr<jlib::sys::socketstream> sock(imap.connect());
+            imap.login(*sock, "joe", "secret");
+        });
+
+        ok(leaves ? "one that hangs up has not refused the password" : "nor has one that says nothing to it",
+           got == (leaves ? "lost: the server hung up" : "lost: the server has said nothing for 0.3 seconds"), got);
+    }
+
+    // The limit is for silence, and not for how long all of it takes.
+    jlib::sys::listener l(0, "127.0.0.1");
+    std::thread slow([&l] {
+        const int fd = l.accept(10);
+        for(const char c : std::string("* OK I am slow today\r\n")) {
+            if(::write(fd, &c, 1) != 1) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(110));
+        }
+        ::close(fd);
+    });
+
+    const std::string got = comes_to([&] {
+        jlib::net::Imap4 imap(util::URL("imap://joe@127.0.0.1:" + std::to_string(l.port()) + "/"));
+        imap.set_timeout(2);
+        std::unique_ptr<jlib::sys::socketstream> sock(imap.connect());
+    });
+    slow.join();
+    ok("one that takes longer than that, and says something all the while, is heard", got == "connected", got);
+}
+
 int main() {
     refusals();
     a_plus_elsewhere();
@@ -359,6 +484,9 @@ int main() {
     no_words();
     greetings();
     cut_off();
+
+    a_server_that_says_nothing();
+    a_server_that_goes();
 
     std::cout << (failures ? "\nFAILED\n" : "\nPASSED\n");
 

@@ -642,9 +642,8 @@ private:
  * Cancel the token in d, unless the timer is cancelled first.
  *
  * The shape a deadline actually takes: not a parameter threaded through every
- * call, but a timer that cancels what is in flight.  #166 is this --
- * Imap4 waits forever by default, and a wedged server hangs the caller -- and
- * the answer is one of these armed around the exchange.
+ * call, but a timer that cancels what is in flight.  It is armed around a whole
+ * exchange, where the limit of a blocking socket is for each read.
  *
  * @return the timer, so a caller that finishes early can cancel it and stop
  *         the deadline firing into the *next* operation on the same token

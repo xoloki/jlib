@@ -157,9 +157,9 @@ namespace jlib {
          *
          * Zero -- the default, and deliberately so -- means forever.  A read
          * timeout cannot be turned on library-wide without breaking the callers
-         * that are *supposed* to sit on a quiet socket: Imap4::idle() waits on
-         * an IMAP IDLE for as long as the server keeps it open, which is up to
-         * 29 minutes by RFC 2177, and there is no value here that is both long
+         * that are *supposed* to sit on a quiet socket: whoever has called
+         * Imap4::idle_send() waits for news for as long as the server keeps
+         * that open, which is up to 29 minutes by RFC 2177, and there is no value here that is both long
          * enough for that and short enough to be useful anywhere else.
          *
          * So it is off by default and the caller that knows its own protocol

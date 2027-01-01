@@ -445,8 +445,19 @@ namespace jlib {
             }
 
             void throw_if(const std::string& ctx, int err) {
-                if(err <= 0) 
-                    throw typename Base::exception(this->print(ctx, err));
+                if(err > 0) return;
+
+                // It waits here, so to be told to try again means that the time
+                // is up. OpenSSL's words for that are of no use to anybody.
+                const int why = SSL_get_error(m_ssl, err);
+
+                if(this->get_timeout() > 0 && (why == SSL_ERROR_WANT_READ || why == SSL_ERROR_WANT_WRITE)) {
+                    std::ostringstream o;
+                    o << ctx << " failed: the other end has said nothing for " << this->get_timeout() << " seconds";
+                    throw typename Base::exception(o.str());
+                }
+
+                throw typename Base::exception(this->print(ctx, err));
             }
 
             void open_ssl() {
