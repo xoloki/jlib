@@ -4,7 +4,7 @@ AM_CPPFLAGS = -I$(top_srcdir) \
 	$(GPGME_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
 
 EXTRA_DIST = audio_test.hh certificate.hh confined.hh mailserver.hh unstuff.hh httpserver.hh keychain.hh packed.hh pty.hh vt.hh \
-             scripted.hh html5lib wpt css-parsing-tests css-browser image
+             scripted.hh jinja_templates.py html5lib wpt css-parsing-tests css-browser image
 
 JSYS_LA   = $(top_builddir)/jlib/sys/libjsys.la
 JUTIL_LA  = $(top_builddir)/jlib/util/libjutil.la

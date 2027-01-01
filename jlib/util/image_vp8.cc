@@ -904,7 +904,8 @@ private:
         }
     }
 
-    // -- Pixels, of which the RFC says nothing. What follows is libwebp's.
+    // -- Pixels, of which the RFC says nothing. What follows is libwebp's way:
+    // Copyright (c) 2010, Google Inc. All rights reserved. See NOTICE.
 
     /** A row of colours made as wide as the picture, out of the nearer row of them and the further. */
     void wider(const u8* near, const u8* far, std::vector<u8>& to) const {

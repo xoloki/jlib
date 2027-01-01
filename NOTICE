@@ -5,3 +5,161 @@ This product includes software developed by Joey Yandle.
 
 Licensed under the Apache License, Version 2.0.  See LICENSE for the
 full text.
+
+Some of what is in it was made by others.  This is what, whose, and under
+which licence.
+
+In the library:
+
+  jlib/util/html_entities.hh, jlib/util/encoding_labels.hh, and the
+  stylesheet in jlib/util/css_style.cc
+      from the HTML Standard and the Encoding Standard
+      Copyright (c) WHATWG (Apple, Google, Mozilla, Microsoft).
+      BSD 3-Clause License, below
+
+  jlib/ai/unicode.hh, jlib/util/utf8_width.hh
+      made from the Unicode Character Database
+      Copyright (c) 1991-2026 Unicode, Inc.
+      Unicode License V3, below
+
+  jlib/util/image_vp8.cc
+      how the colours of a picture are made follows libwebp
+      Copyright (c) 2010, Google Inc. All rights reserved.
+      BSD 3-Clause License, below
+
+  jlib/ai/quant.hh, and the same in jlib/metal/tensor.mm
+      how q4_K and q6_K are unpacked follows ggml
+      Copyright (c) 2023-2026 The ggml authors
+      MIT License, below
+
+  jlib/apps/harness/jcode.cc
+      the format that a whole file is asked for in, how its name is read, and
+      the prompt that says so follow aider, https://github.com/Aider-AI/aider
+      Apache License 2.0
+
+  the grammars in jlib/util/rfc*.hh and jlib/net/rfc*.hh, and the tables of
+  RFC 6386 in jlib/util/image_vp8.cc
+      from the RFCs that they name
+      Copyright (c) IETF Trust and the persons identified as authors of
+      the code. All rights reserved.
+      BSD 3-Clause License, below, for those since November 2008
+
+In the tests, none of which is in what is built or installed:
+
+  tests/html5lib              MIT License, tests/html5lib/LICENSE
+      Copyright (c) 2006-2013 James Graham, Geoffrey Sneddon, and other
+      contributors
+
+  tests/wpt                   BSD 3-Clause License, tests/wpt/LICENSE.md
+      Copyright (c) web-platform-tests contributors
+
+  tests/css-parsing-tests     CC0 1.0, tests/css-parsing-tests/LICENSE
+      by Simon Sapin
+
+  tests/image/png             PngSuite, tests/image/png/PngSuite.LICENSE
+      (c) Willem van Schaik, 1996, 2011
+
+  tests/jinja_templates.hh    Apache License 2.0
+      the chat templates of TinyLlama-1.1B-Chat-v1.0, by the TinyLlama
+      project, and of Qwen2.5-0.5B-Instruct, by the Qwen team
+
+  tests/kquant_values.hh      Apache License 2.0
+      a few of the weights of Qwen2.5-Coder-7B-Instruct, by the Qwen team
+
+In what configures it:
+
+  m4/ax_pthread.m4            GPL 3 or later, with an exception for the
+                              configure script that is made with it
+  m4/ax_check_compile_flag.m4 as its notice says
+      from the Autoconf Archive, by those named in them
+
+
+----------------------------------------------------------------------
+BSD 3-Clause License, for each of the copyright holders above
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+----------------------------------------------------------------------
+MIT License, for ggml
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----------------------------------------------------------------------
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.

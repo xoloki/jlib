@@ -124,7 +124,9 @@ inline float half_at(const char* p)
  * four of each sit in their own byte's low six bits; the last four are split,
  * four bits in one byte and the top two bits borrowed from the high end of an
  * earlier one.  This is ggml's `get_scale_min_k4` and the bit positions are
- * its, not a re-derivation.
+ * its, not a re-derivation.  The loops of dequantise_q4_k() and
+ * dequantise_q6_k() are after ggml's as well:
+ * Copyright (c) 2023-2026 The ggml authors.  MIT License, see NOTICE.
  */
 inline void scale_min_k4(int j, const unsigned char* q,
                          unsigned char& d, unsigned char& m)

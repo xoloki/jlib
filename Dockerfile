@@ -72,7 +72,8 @@ FROM toolchain AS source
 
 WORKDIR /src/jlib
 
-COPY autogen.sh configure.ac Makefile.am AUTHORS ChangeLog NEWS README.md ./
+# NOTICE is installed with the documentation, and so `make` wants it; see docs/.
+COPY autogen.sh configure.ac Makefile.am AUTHORS ChangeLog NEWS NOTICE README.md ./
 COPY m4/ ./m4/
 COPY jlib/ ./jlib/
 COPY tests/ ./tests/

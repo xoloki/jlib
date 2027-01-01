@@ -23,6 +23,79 @@ Files: tests/wpt/*
 Copyright: web-platform-tests contributors
 License: BSD-3-Clause
 
+Files: jlib/util/html_entities.hh jlib/util/encoding_labels.hh jlib/util/css_style.cc
+Copyright: 2026 Joey Yandle <xoloki@gmail.com>
+           WHATWG (Apple, Google, Mozilla, Microsoft)
+License: Apache-2.0 and BSD-3-Clause
+Comment: The names, the labels and the stylesheet are those of the HTML
+ Standard and the Encoding Standard, under BSD-3-Clause.
+
+Files: jlib/ai/unicode.hh jlib/util/utf8_width.hh
+Copyright: 2026 Joey Yandle <xoloki@gmail.com>
+           1991-2026 Unicode, Inc.
+License: Apache-2.0 and Unicode-3.0
+Comment: The tables are made from the Unicode Character Database.
+
+Files: jlib/ai/quant.hh jlib/metal/tensor.mm
+Copyright: 2026 Joey Yandle <xoloki@gmail.com>
+           2023-2026 The ggml authors
+License: Apache-2.0 and Expat
+Comment: How q4_K and q6_K are unpacked follows ggml, under Expat.
+
+Files: jlib/apps/harness/jcode.cc jlib/apps/harness/jcode.hh
+Copyright: 2026 Joey Yandle <xoloki@gmail.com>
+           the authors of aider
+License: Apache-2.0
+Comment: One of the formats, and the prompt for it, follow aider,
+ https://github.com/Aider-AI/aider, under the same licence.
+
+Files: tests/jinja_templates.hh tests/kquant_values.hh
+Copyright: 2026 Joey Yandle <xoloki@gmail.com>
+           the TinyLlama project
+           the Qwen team
+License: Apache-2.0
+
+Files: jlib/util/image_vp8.cc
+Copyright: 2026 Joey Yandle <xoloki@gmail.com>
+           2010 Google Inc.
+           IETF Trust and the persons identified as authors of the code
+License: Apache-2.0 and BSD-3-Clause
+Comment: The tables are those of RFC 6386, and how the colours are made
+ follows libwebp.
+
+Files: jlib/util/rfc*.hh jlib/net/rfc*.hh
+Copyright: 2026 Joey Yandle <xoloki@gmail.com>
+           IETF Trust and the persons identified as authors of the code
+License: Apache-2.0 and BSD-3-Clause
+Comment: The grammars are those of the RFCs that they are named for, of which
+ those since November 2008 are under BSD-3-Clause.
+
+Files: tests/image/png/*
+Copyright: 1996, 2011 Willem van Schaik
+License: PngSuite
+ Permission to use, copy, modify and distribute these images for any
+ purpose and without fee is hereby granted.
+
+Files: m4/ax_pthread.m4
+Copyright: 2008 Steven G. Johnson <stevenj@alum.mit.edu>
+           2011 Daniel Richard G. <skunk@iSKUNK.ORG>
+           2019 Marc Stevens <marc.stevens@cwi.nl>
+License: GPL-3+ with Autoconf-Macro exception
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in "/usr/share/common-licenses/GPL-3".
+ .
+ As a special exception, the respective Autoconf Macro's copyright owner
+ gives unlimited permission to copy, distribute and modify the configure
+ scripts that are the output of Autoconf when processing the Macro.
+
+Files: m4/ax_check_compile_flag.m4
+Copyright: 2008 Guido U. Draheim <guidod@gmx.de>
+           2011 Maarten Bosmans <mkbosmans@gmail.com>
+License: FSFAP
+ Copying and distribution of this file, with or without modification, are
+ permitted in any medium without royalty provided the copyright notice and
+ this notice are preserved. This file is offered as-is, without any warranty.
+
 Files: debian/*
 Copyright: 2009-2026 Joey Yandle <xoloki@gmail.com>
 License: Apache-2.0
@@ -55,6 +128,43 @@ License: BSD-3-Clause
  3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
  .
  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+License: Unicode-3.0
+ Copyright © 1991-2026 Unicode, Inc.
+ .
+ NOTICE TO USER: Carefully read the following legal agreement. BY
+ DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+ SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+ TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+ DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+ .
+ Permission is hereby granted, free of charge, to any person obtaining a
+ copy of data files and any associated documentation (the "Data Files") or
+ software and any associated documentation (the "Software") to deal in the
+ Data Files or Software without restriction, including without limitation
+ the rights to use, copy, modify, merge, publish, distribute, and/or sell
+ copies of the Data Files or Software, and to permit persons to whom the
+ Data Files or Software are furnished to do so, provided that either (a)
+ this copyright and permission notice appear with all copies of the Data
+ Files or Software, or (b) this copyright and permission notice appear in
+ associated Documentation.
+ .
+ THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+ KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+ THIRD PARTY RIGHTS.
+ .
+ IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+ BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+ OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+ WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+ FILES OR SOFTWARE.
+ .
+ Except as contained in this notice, the name of a copyright holder shall
+ not be used in advertising or otherwise to promote the sale, use or other
+ dealings in these Data Files or Software without prior written
+ authorization of the copyright holder.
 
 License: Apache-2.0
  Licensed under the Apache License, Version 2.0 (the "License");
