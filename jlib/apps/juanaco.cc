@@ -803,7 +803,7 @@ int main(int argc, char** argv) {
         ~parting() { if(!text.empty()) std::cout << text << std::flush; }
     } bye;
 
-    ui sc(o.color, o.mouse);
+    ui sc(s.colours, o.color, o.mouse);
 
     // **One at a time, and held by the UI thread.** The relay is created when
     // a request goes out and destroyed when it has been drained; `worker`

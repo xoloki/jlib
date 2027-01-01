@@ -34,56 +34,34 @@ namespace jlib {
 namespace apps {
 namespace juanaco {
 
-ui::ui(bool colour, bool mouse) : terminal(mouse, false, true) {
+ui::ui(const colours::choice& chosen, bool colour, bool mouse) : terminal(mouse, false, true) {
     if(colour && has_colors()) {
         start_color();
         use_default_colors();
 
-        // -1 is the terminal's own colour, so the transcript reads as
-        // whatever the user chose rather than as this program's opinion.
-        // The bright half of the terminal's own palette where there is one
-        // (#517): the dim half is where yellow is brown. A theme still
-        // decides what each looks like. A terminal of eight has only the
-        // dim, and asking it for bold instead would be the bold that is
-        // Markdown's.
-        const int bright = COLORS >= 16 ? 8 : 0;
-
-        // A prompt is the same red where it was asked and on the top line, so
-        // that one scrolling up to it is seen to be about to take its place.
-        init_pair(you_tone, short(COLOR_RED + bright), -1);
-        init_pair(tool_tone, short(COLOR_MAGENTA + bright), -1);
-        init_pair(build_tone, short(COLOR_GREEN + bright), -1);
-
-        // Yellow only where it is the bright one: with eight colours it is
-        // what notes are.
-        init_pair(code_tone, short(bright ? COLOR_YELLOW + bright : COLOR_CYAN), -1);
-
-        init_pair(ask_tone, short(COLOR_YELLOW + bright), -1);
-
-        // Orange is only among the 256, where a theme has no say in it.
-        m_orange = COLORS >= 256;
-
-        if(m_orange) init_pair(title_tone, 208, -1);
-
-        // How much is asked about (#660): a block each, and none of them red,
-        // which is --bypass. In black and not in the terminal's background,
-        // or on white it would be white on yellow. That of the 256 where there
-        // is one, since bold makes grey of the palette's in some terminals.
-        const short black = COLORS >= 256 ? 16 : COLOR_BLACK;
-
-        init_pair(asks_tone, black, short(COLOR_GREEN + bright));
-        init_pair(edits_tone, black, short(COLOR_YELLOW + bright));
-        init_pair(auto_tone, black, short(COLOR_MAGENTA + bright));
-
-        // Notes are most of the screen and say the least, so grey: one
-        // that reads on black and on white, or the palette's own, or
-        // yellow where there is no grey at all.
-        init_pair(note_tone, COLORS >= 256 ? 245 : bright ? 8 : COLOR_YELLOW, -1);
-
         m_colour = true;
+
+        paint(chosen);
     }
 
     layout();
+}
+
+void ui::paint(const colours::choice& c) {
+    m_chosen = c;
+
+    if(!m_colour) return;
+
+    const colours::palette p = colours::on(c, COLORS);
+
+    // A pair that is made again is drawn again by curses, wherever it is.
+    for(std::size_t i = 0; i < colours::PARTS; i++) init_pair(short(tone_of(colours::part(i))), short(p[i].fg), short(p[i].bg));
+
+    // Nobody's to choose, and told apart from all that is.
+    init_pair(bypass_tone, short(COLOR_RED + (COLORS >= 16 ? 8 : 0)), -1);
+
+    // One that is as the text around it is underlined.
+    m_title = !(p[std::size_t(colours::part::heading)] == colours::ink());
 }
 
 void ui::page(const transcript& t, int pages) {
@@ -142,6 +120,8 @@ void ui::layout() {
 void ui::draw(const transcript& t, const state& s, const std::string& prompt,
               std::size_t caret)
 {
+    if(s.colours != m_chosen) paint(s.colours);
+
     const int prompt_rows = int(std::min(
         s.question.empty() ? rows_of(prompt).size()
                            : question_rows(s.question, s.lasting).size(),
@@ -308,6 +288,7 @@ std::vector<ui::line> ui::lines(const transcript& t) const {
         case kind::build: tag = "|  "; break;
         case kind::edit:  tag = "** "; break;
         case kind::note:  tag = "-- "; break;
+        case kind::sample: tag = "   "; break;
         }
 
         markup::styled all;
@@ -325,6 +306,7 @@ std::vector<ui::line> ui::lines(const transcript& t) const {
 
         for(line& l : wrap(all, std::strlen(tag))) {
             l.k = e.k;
+            l.as = e.as;
             l.entry = std::size_t(&e - &t.entries()[0]);
             l.at = all.source(l.at);
 
@@ -346,8 +328,9 @@ void ui::show(int row, const line& l) const {
     case kind::model: all = plain;      break;
     case kind::tool:  all = tool_tone;  break;
     case kind::build: all = build_tone; break;
-    case kind::edit:  all = build_tone; break;
+    case kind::edit:  all = edit_tone;  break;
     case kind::note:  all = note_tone;  break;
+    case kind::sample: all = tone_of(l.as); break;
     }
 
     move(row, 0);
@@ -364,17 +347,18 @@ void ui::show(int row, const line& l) const {
         const char look = looks[at];
 
         attr_t how = (look & (markup::BOLD | markup::HEADING)) ||
-                             l.k == kind::edit || l.k == kind::you
+                             l.k == kind::edit || l.k == kind::you ||
+                             (l.k == kind::sample && is_bold(l.as))
                          ? A_BOLD : A_NORMAL;
 
         // Bold is what `**bold**` is too, so a heading has something of its
-        // own: a colour, and where there is no orange, a line.
-        if((look & markup::HEADING) && !(m_colour && m_orange)) how |= A_UNDERLINE;
+        // own: a colour, and where it has none, a line.
+        if((look & markup::HEADING) && !(m_colour && m_title)) how |= A_UNDERLINE;
 
         if(m_colour)
             how |= COLOR_PAIR(look & markup::CODE                  ? code_tone
                               : look & markup::FAINT               ? note_tone
-                              : (look & markup::HEADING) && m_orange ? title_tone : all);
+                              : (look & markup::HEADING) && m_title ? title_tone : all);
 
         attrset(how);
         addnstr(l.what.text.c_str() + at, int(end - at));
@@ -745,7 +729,7 @@ void ui::status(const state& s) {
     line = head(line, width - warning.size() - mode.size());
 
     if(!warning.empty()) {
-        attrset(A_BOLD | A_REVERSE | (m_colour ? COLOR_PAIR(you_tone) : 0));
+        attrset(A_BOLD | A_REVERSE | (m_colour ? COLOR_PAIR(bypass_tone) : 0));
         mvaddstr(m_rows - 1, 0, warning.c_str());
         attrset(A_NORMAL);
     }

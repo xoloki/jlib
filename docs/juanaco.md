@@ -70,6 +70,36 @@ The colours are the bright half of the terminal's own palette where it has sixte
 
 Only the drawing changes. The entry keeps the reply as it came, which is what the model is sent back and what the edits are parsed from. Nothing but a reply is read this way, so a prompt with stars in it shows them.
 
+### Colours
+
+**There are four sets, each for a dark background and for a light one** (#531):
+
+| `colors =` | |
+| --- | --- |
+| `classic` | what is described here, in the terminal's own palette where it can be |
+| `warm` | red to yellow |
+| `cool` | violet to green |
+| `pro` | greys, and a colour for what matters: a file that was written, a question that waits, and what is done without one |
+
+`colors = warm light` is one of them, and what is left out is `classic` and `dark`. juanaco cannot tell what the background is. **All of them can be read**: in each but `classic dark`, whose colours are the terminal's to choose, every text is at 4.5 to 1 or more, on black and on a dark grey, or on white and on cream, and a test holds them to that.
+
+**One thing by itself goes over the set**, in whatever order they are written:
+
+```
+colors = cool
+color-heading = 208
+color-note = bright-blue
+color-mode-auto = black on orange
+```
+
+There are `prompt`, `heading`, `code`, `tool`, `build`, `edit`, `note`, which is the bottom line as well, `question`, and `mode-ask`, `mode-edits` and `mode-auto`. A colour is `red` or `bright-red` and the like, `grey`, `orange`, a number from 0 to 255, or `default`, which is the terminal's own. `black on 208` says what is behind it too, and one colour for a mode is that of its block. `preset` is what the set has.
+
+**`/colors` shows all of them, each in its own**, and tries others at once: `/colors warm light`, `/colors heading 208`. That lasts until you leave, and it says which line keeps it. juanaco does not write to your config.
+
+- **A colour that the terminal does not have is the nearest that it has**, a grey for a grey, since one config is used in several terminals. With fewer than 256, the three modes are as in `classic`, or two of them would be alike.
+- **BYPASS is red whatever is chosen.**
+- **There are no flags for these**, which would be a dozen more in `--help`.
+
 There is no colour where the terminal has none, or when `NO_COLOR` is set, or with `color = off`; the setting overrules the variable. Inline code then keeps its backticks, which would otherwise be all that said it was code. Bold is not a colour, and stays.
 
 **The transcript is a list of typed entries rendered on demand**, as designed — and that turned out to be load-bearing for a reason the design did not foresee. The first version drew it into a curses pad, blitted with `prefresh`; the `refresh()` that followed pushed `stdscr` over the top, whose copy of those rows was blank, so the transcript was painted and wiped on every draw and **nothing but the header, the prompt and the status line was ever visible**. Keeping the text is what made the fix simple rather than a refresh-ordering puzzle: the visible slice goes straight into the one window everything else is in.
@@ -262,6 +292,7 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | `/sessions` | this project's saved sessions, newest first |
 | `/add NAME...` | offers these files too, from the next request, each with about what it costs |
 | `/drop NAME...` | stops offering these |
+| `/colors [SET]`, `/colors NAME COLOUR` | what each thing is drawn in, and others to try; see [above](#colours) |
 | `/mode` | edit format (`whole` or `hunks`), build on or off, rounds, attempts |
 | `/help`, `/quit` | |
 
@@ -327,6 +358,8 @@ loop = on
 | `unattended` | none | off; only in a project's section, see [below](#writing-and-building-with-nobody-asked) |
 | `stream` | `--stream`, `--no-stream` | on |
 | `color` | `--color`, `--no-color` | on, unless `NO_COLOR` is set |
+| `colors` | none | `classic dark`; a [set of colours](#colours) |
+| `color-heading` and ten more | none | what the set has; [one colour](#colours) |
 | `mouse` | `--mouse`, `--no-mouse` | on: the wheel scrolls the transcript |
 | `instructions` | `--instructions` | `AGENTS.md`, else `CLAUDE.md`; empty for none |
 | `key-command` | `--key-command` | none: no `Authorization` is sent |

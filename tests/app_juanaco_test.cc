@@ -2151,6 +2151,113 @@ static void bright_colours(place& at) {
 }
 
 /** How much is asked about, a colour for each (#660). */
+static void chosen_colours(place& at) {
+    tests::script& sc = at.sc;
+
+    std::cout << "\ncolours that somebody has chosen (#531):\n";
+
+    tests::tree tr;
+
+    sc.content = "## Heading\n\nSome `snippet`.\n";
+
+    const auto start = [&](const std::string& config, const std::vector<std::string>& extra = {}) {
+        std::ofstream(at.config) << config;
+
+        std::vector<std::string> argv = { at.prog, "--url", at.url, "--root", tr.path, "--instructions", "", "--model", "coder" };
+        argv.insert(argv.end(), extra.begin(), extra.end());
+
+        std::unique_ptr<tests::pty> p(new tests::pty(argv, ROWS, COLS, "xterm-256color"));
+        until(*p, [](const tests::vt& v) { return v.shows("offered: ") || v.shows("config:"); }, 10.0);
+
+        return p;
+    };
+
+    const auto looks = [](tests::pty& p, const std::string& text, const std::string& want) {
+        return until(p, [&](const tests::vt& v) { return v.style(text) == want; }, 5.0);
+    };
+
+    const auto quit = [](tests::pty& p) { p.send("\x15/quit\r"); ok("  /quit leaves", p.wait_for_exit(10.0) == 0); };
+
+    {
+        std::unique_ptr<tests::pty> p = start("colors = cool light\ncolor-heading = 99\ncolor-note = bright-blue on 230\n");
+
+        enter(*p, "look");
+        until(*p, [](const tests::vt& v) { return v.shows("snippet") && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+
+        const tests::vt v = shown(*p);
+
+        ok("a set from the config, for a light background", v.style("> look") == "bold 38;5;92" && v.style("snippet") == "38;5;23", v.style("> look") + ", " + v.style("snippet"));
+        ok("  and over it what is chosen by itself", v.style("Heading") == "bold 38;5;99" && v.style("-- asking http") == "94", v.style("Heading") + ", " + v.style("-- asking http"));
+        ok("  with what is behind it", v.behind(v.find("-- asking http"), "-- asking http") == "48;5;230", v.behind(v.find("-- asking http"), "-- asking http"));
+        ok("  and the mode has its block", v.behind(STATUS_ROW, " ask") == "48;5;78", v.behind(STATUS_ROW, " ask"));
+
+        enter(*p, "/colors warm dark");
+
+        ok("/colors has another set at once, for what was there as well", looks(*p, "> look", "bold 38;5;203") && looks(*p, "snippet", "38;5;221"), shown(*p).style("> look") + ", " + shown(*p).style("snippet"));
+        ok("  and keeps what was chosen by itself", shown(*p).style("Heading") == "bold 38;5;99", shown(*p).style("Heading"));
+        ok("  each is shown in its own", looks(*p, "what you have typed", "bold 38;5;203") && shown(*p).style("a tool call") == "38;5;173" &&
+           shown(*p).style("a file that was written") == "bold 38;5;214" && shown(*p).style("a question that waits") == "bold 38;5;227", shown(*p).dump());
+        ok("  and how to keep it is said", shown(*p).shows("To keep it, in the config: colors = warm dark"), shown(*p).dump());
+
+        enter(*p, "/colors heading preset");
+        ok("  one is given back to the set", looks(*p, "a heading in a reply", "bold 38;5;208"), shown(*p).style("a heading in a reply"));
+
+        enter(*p, "/colors mode-ask 51");
+        ok("  a mode is the colour of its block", until(*p, [](const tests::vt& w) { return w.behind(STATUS_ROW, " ask") == "48;5;51"; }, 5.0), shown(*p).behind(STATUS_ROW, " ask"));
+
+        enter(*p, "/colors heading puce");
+        ok("  what is no colour is refused, and changes nothing", until(*p, [](const tests::vt& w) { return w.shows("color-heading is a colour such as red"); }, 5.0) &&
+           shown(*p).style("a heading in a reply") == "bold 38;5;208", shown(*p).dump());
+
+        p->send("/colors he\t");
+        ok("  Tab finishes a name", until(*p, [](const tests::vt& w) { return w.row(PROMPT_ROW) == "> /colors heading"; }, 5.0), shown(*p).row(PROMPT_ROW));
+
+        quit(*p);
+
+        std::ifstream in(at.config);
+        std::ostringstream all;
+        all << in.rdbuf();
+        ok("  and nothing of it is in the config", all.str() == "colors = cool light\ncolor-heading = 99\ncolor-note = bright-blue on 230\n", all.str());
+    }
+
+    {
+        // What has happened to a file is not as what a build says.
+        std::unique_ptr<tests::pty> p = start("colors = pro\n", { "--yes" });
+
+        sc.content = tests::listing("new.txt", "hello\n");
+        enter(*p, "write it");
+        ok("in pro a file that was written has a colour, and a note has none", looks(*p, "** created new.txt", "bold 38;5;114") && shown(*p).style("-- asking http") == "38;5;245",
+           shown(*p).style("** created new.txt") + shown(*p).dump());
+        quit(*p);
+    }
+
+    {
+        std::unique_ptr<tests::pty> p = start("colors = cool\ncolor-prompt = blue\n", { "--bypass" });
+
+        ok("BYPASS is red whatever is chosen", looks(*p, "BYPASS: no sandbox,", "bold 91"), shown(*p).style("BYPASS: no sandbox,"));
+        quit(*p);
+    }
+
+    {
+        std::unique_ptr<tests::pty> p = start("colors = warm\n", { "--no-color" });
+
+        enter(*p, "/colors");
+        ok("with no colours it says so", until(*p, [](const tests::vt& v) { return v.shows("colors = warm dark, and there are none now"); }, 5.0) &&
+           shown(*p).style("what you have typed") == "bold", shown(*p).dump());
+        quit(*p);
+    }
+
+    for(const std::string bad : { "colors = hot", "color-heading = puce", "color-headings = red" }) {
+        std::unique_ptr<tests::pty> p = start(bad + "\n");
+
+        const int status = p->wait_for_exit(10.0);
+
+        ok(bad + " is refused, with its line", WIFEXITED(status) && WEXITSTATUS(status) == 1 && p->seen().find("config:1: " + bad.substr(0, bad.find(' ')) + " is ") != std::string::npos, p->seen());
+    }
+
+    std::remove(at.config.c_str());
+}
+
 static void the_mode(place& at) {
     std::cout << "\nask, edits and auto are told apart by colour (#660):\n";
 
@@ -7733,6 +7840,7 @@ int main(int argc, char** argv) {
         { "history", history },
         { "wide-prompt", wide_prompt },
         { "bright-colours", bright_colours },
+        { "chosen-colours", chosen_colours },
         { "the-mode", the_mode },
         { "word-keys", word_keys },
         { "the-rules", the_rules },

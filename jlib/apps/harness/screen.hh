@@ -48,14 +48,19 @@ namespace juanaco {
  */
 class ui : public terminal {
 public:
-    enum tone { plain = 0, you_tone, note_tone, tool_tone, build_tone, code_tone, ask_tone,
-                title_tone, asks_tone, edits_tone, auto_tone };
+    /** A pair for each thing that has a colour, in the order that
+     *  colours::part has them in, and one more. */
+    enum tone { plain = 0, you_tone, title_tone, code_tone, tool_tone, build_tone, edit_tone, note_tone, ask_tone,
+                asks_tone, edits_tone, auto_tone, bypass_tone };
+
+    static tone tone_of(colours::part p) { return tone(int(p) + 1); }
 
     /**
+     * @param chosen what to draw in
      * @param colour whether to use any, where the terminal has it
      * @param mouse  whether to ask for the wheel; see terminal::key()
      */
-    ui(bool colour, bool mouse);
+    ui(const colours::choice& chosen, bool colour, bool mouse);
 
     /**
      * Turn a page of the transcript, back when `pages` is negative (#512).
@@ -95,6 +100,16 @@ public:
               std::size_t caret);
 
 private:
+    /** Take these colours from here on (#531), for what is on the screen too. */
+    void paint(const colours::choice& c);
+
+    /** Whether a thing is in bold where it is, and so in a sample of it. */
+    static bool is_bold(colours::part p) {
+        using colours::part;
+
+        return p != part::code && p != part::tool && p != part::build && p != part::note;
+    }
+
     void header(const std::string& says);
 
     /**
@@ -108,6 +123,7 @@ private:
     struct line {
         markup::styled what;
         kind k = kind::note;
+        colours::part as = colours::part::note;
         std::size_t entry = 0;
         std::size_t at = 0;
         std::size_t nth = 0;
@@ -216,8 +232,11 @@ private:
     int m_cols = 0;
     bool m_colour = false;
 
-    // Whether there is an orange.
-    bool m_orange = false;
+    // Whether a heading has a colour of its own.
+    bool m_title = false;
+
+    // What it is drawn in.
+    colours::choice m_chosen;
 
     // How many rows of transcript the last draw had room for.
     std::size_t m_view = 1;
