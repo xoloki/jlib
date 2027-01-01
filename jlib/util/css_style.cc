@@ -1924,6 +1924,9 @@ private:
  * it that sets one of our properties, as it is there and in its order.
  *
  * Departures are marked "jlib:".
+ *
+ * The rules are the Standard's:
+ * Copyright (c) WHATWG (Apple, Google, Mozilla, Microsoft). See NOTICE.
  */
 const char* const HTML_SHEET = R"css(
 @namespace "http://www.w3.org/1999/xhtml";

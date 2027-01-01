@@ -421,7 +421,7 @@ int main(int argc, char** argv) {
     {
         // Its own file: the K-quants are a mixture and the model the rest of
         // this test uses is q8_0 throughout, so there is nothing to read.
-        const std::string kq = find_named("gemma-2-2b-it-Q4_K_M.gguf");
+        const std::string kq = find_named("Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf");
 
         if(kq.empty())
             std::cout << "\n(no K-quantised file; q4_K and q6_K unchecked)\n";

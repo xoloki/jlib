@@ -45,6 +45,8 @@ namespace ai {
  *
  *     python3 jlib/ai/unicode.py > /tmp/tables
  *
+ * What is in them is Copyright (c) 1991-2026 Unicode, Inc.  See NOTICE.
+ *
  * It writes the three tables and nothing else, and it is in the tree because
  * a generated table with no generator is a table nobody can re-derive: the
  * Unicode version this came from is a comment, and without the script the

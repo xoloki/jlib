@@ -584,19 +584,20 @@ static void it_yields_operands_and_not_just_truth() {
 }
 
 /**
- * The real templates, against real Jinja's output.
+ * Whole templates, against real Jinja's output.
  *
  * Everything else here is written by hand -- the family shapes, the expected
- * strings, the constructs.  This section is not: the sources are verbatim from
- * four GGUFs and the expectations come from python-jinja2 under transformers'
- * settings.  It is the only part of this file that can say the evaluator is
- * *correct* rather than merely self-consistent.
+ * strings, the constructs.  This section is not: two of the sources are verbatim
+ * from GGUFs, two are ours and use what the others in the wild do, and the
+ * expectations come from python-jinja2 under transformers' settings.  It is the
+ * only part of this file that can say the evaluator is *correct* rather than
+ * merely self-consistent.
  *
  * It is also what showed the hand-written shapes were too easy.  All six of
  * them parsed against a grammar that could not read a single real file.
  */
-static void it_matches_real_jinja_on_real_templates() {
-    std::cout << "\nit matches real Jinja on real templates:\n";
+static void it_matches_real_jinja_on_whole_templates() {
+    std::cout << "\nit matches real Jinja on whole templates:\n";
 
     typedef std::pair<std::string, std::string> turn;
 
@@ -623,6 +624,33 @@ static void it_matches_real_jinja_on_real_templates() {
         renders(std::string("  ") + f.name + ", an exchange",
                 f.source, context(two, true), f.exchange);
     }
+
+    // And tools, of each kind, with a call and what came back. As TOOLS has it
+    // in jinja_templates.py.
+    typedef std::map<std::string, value> object;
+
+    const auto text = [](const char* s) { return value(std::string(s), false); };
+    const auto of = [](const object& m) { return value::of(m); };
+    const auto list = [](const std::vector<value>& v) { return value::of(v); };
+
+    const value ctx = of({
+        { "bos_token", value(std::string(""), true) },
+        { "add_generation_prompt", value(true) },
+        { "opened", text("09:30") },
+        { "tools", list({
+            of({ { "name", text("saw") }, { "parameters", of({ { "length", value(40L) }, { "wood", of({ { "kind", text("oak") }, { "wet", value(false) } }) } }) } }),
+            of({ { "function", of({ { "name", text("glue") } }) } }) }) },
+        { "messages", list({
+            of({ { "role", text("system") }, { "content", text("  Wear gloves.\n") } }),
+            of({ { "role", text("user") }, { "content", text(" A shelf, \"40\" long ") } }),
+            of({ { "role", text("assistant") }, { "tool_calls", list({ of({ { "function", of({ { "arguments", of({ { "length", value(40L) }, { "why", value() } }) }, { "name", text("saw") } }) } }) }) } }),
+            of({ { "role", text("tool") }, { "content", of({ { "done", value(true) }, { "left", list({ value(3L), text("splinters") }) } }) } }),
+            of({ { "role", text("result") }, { "content", value(7L) } }),
+            of({ { "role", text("assistant") }, { "content", text("It is done.") } }) }) } });
+
+    const jinja_fixtures::family& last = jinja_fixtures::FAMILIES[jinja_fixtures::FAMILY_COUNT - 1];
+
+    renders(std::string("  ") + last.name + ", with tools that are used", last.source, ctx, jinja_fixtures::WITH_TOOLS);
 }
 
 /**
@@ -786,7 +814,7 @@ int main() {
     it_keeps_the_templates_text_apart_from_the_users();
     it_refuses_early();
     it_yields_operands_and_not_just_truth();
-    it_matches_real_jinja_on_real_templates();
+    it_matches_real_jinja_on_whole_templates();
     it_matches_real_jinja_on_expressions();
     a_template_cannot_take_the_program_with_it();
 

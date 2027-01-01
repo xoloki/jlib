@@ -2,7 +2,7 @@ ACLOCAL_AMFLAGS = -I m4
 
 SUBDIRS = jlib tests tools/perf
 
-EXTRA_DIST = autogen.sh install-ubuntu-deps.sh install-mac-deps.sh LICENSE NOTICE
+EXTRA_DIST = autogen.sh install-ubuntu-deps.sh install-mac-deps.sh LICENSE
 
 # The architecture documents, which are the map the headers cannot be: each
 # one spans files, and none of it belongs at any single declaration.
@@ -12,7 +12,8 @@ doc_DATA = docs/async.md docs/jhttpd.md docs/net.md docs/abnf.md \
            docs/math.md docs/graphics.md docs/util.md \
            docs/jicuna.md docs/jchat.md docs/jalpaca.md docs/jcode.md \
            docs/juanaco.md docs/jynx.md docs/jicama.md docs/jmail.md \
-           docs/crypt.md
+           docs/crypt.md \
+           NOTICE
 EXTRA_DIST += $(doc_DATA)
 
 # One for each program that has a package of its own, and those that come with

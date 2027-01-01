@@ -26,7 +26,7 @@
  *
  * What a model said, turned into files on disk (#265).
  *
- * The format is aider's `whole`: a filename on its own line, a fence, the
+ * The format is aider's (Apache License 2.0, see NOTICE), its `whole`: a filename on its own line, a fence, the
  * entire file, a closing fence. It needs no tool calling, which is why #242
  * starts here.
  *

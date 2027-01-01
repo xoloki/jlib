@@ -22,14 +22,15 @@
 #define JLIB_TESTS_JINJA_TEMPLATES_HH
 
 /**
- * Real chat templates, and what real Jinja does with them.
+ * Chat templates, and what real Jinja does with them.
  *
- * Every `source` below is verbatim `tokenizer.chat_template` from the named
- * GGUF -- read out of the file, not written from the family's published
- * shape.  That distinction cost something to learn: templates written from
- * the shape all parsed, and every real one failed, because the real files use
- * `is defined`, `%`, `| tojson(indent=4)`, `| length` and slicing while the
- * shapes use none of them.
+ * Those of TinyLlama and Qwen 2.5 are verbatim `tokenizer.chat_template` from
+ * the named GGUF, and under the Apache License 2.0, as their models are.  Read
+ * out of the file, that is, and not written from the family's published shape.
+ * That distinction cost something to learn: templates written from the shape all
+ * parsed, and every real one failed, because the real files use `is defined`,
+ * `%`, `| tojson(indent=4)`, `| length` and slicing while the shapes use none of
+ * them.
  *
  * Every `expected` is the output of **Jinja2 itself** -- python-jinja2 3.1.6
  * with `trim_blocks=True, lstrip_blocks=True`, which is how transformers
@@ -38,9 +39,16 @@
  * its own past output only catches drift; comparing it against the reference
  * implementation is what says it is right.
  *
- * Regenerating: fetch the first 16MB of the GGUF (the metadata is at the
- * front, so the whole file is not needed), read the chat_template key, and
- * render it with jinja2 under those two settings.
+ * "ledger" and "workshop" are ours, and no model has them.  Those of Gemma 2 and
+ * Llama 3.2 were here, whose licences are not ones to pass on with this. What
+ * they use of the language is in ours: a turn that is checked by its number, a
+ * line end within a string, a slice, a name that is set within a condition, what
+ * may not be defined, and tools with their calls and results.
+ *
+ * jinja_templates.py renders all of them with Jinja again and compares, and says
+ * what is to be written here.  To add one of a model: fetch the first 16MB of the
+ * GGUF (the metadata is at the front, so the whole file is not needed), read the
+ * chat_template key, and look at the licence.
  */
 namespace jinja_fixtures {
 
@@ -94,26 +102,18 @@ B</s>
 )OUT",
     },
     {
-        "gemma2",
-        "google/gemma-2-2b-it",
-        "bartowski/gemma-2-2b-it-GGUF, gemma-2-2b-it-Q4_K_M.gguf",
-        R"SRC({{ bos_token }}{% if messages[0]['role'] == 'system' %}{{ raise_exception('System role not supported') }}{% endif %}{% for message in messages %}{% if (message['role'] == 'user') != (loop.index0 % 2 == 0) %}{{ raise_exception('Conversation roles must alternate user/assistant/user/assistant/...') }}{% endif %}{% if (message['role'] == 'assistant') %}{% set role = 'model' %}{% else %}{% set role = message['role'] %}{% endif %}{{ '<start_of_turn>' + role + '
-' + message['content'] | trim + '<end_of_turn>
-' }}{% endfor %}{% if add_generation_prompt %}{{'<start_of_turn>model
-'}}{% endif %})SRC",
-        R"OUT(<start_of_turn>user
-Hi<end_of_turn>
-<start_of_turn>model
+        "ledger",
+        "none: it is ours",
+        "tests/jinja_templates.hh",
+        R"SRC({{ bos_token }}{% for m in messages %}{% if loop.first and m['role'] != 'user' %}{{ raise_exception('a user has the first line') }}{% endif %}{% set right = loop.index0 % 2 == 1 %}{% if right != (m['role'] == 'assistant') %}{{ raise_exception('two lines on one side') }}{% endif %}{% if right %}{% set edge = '    | ' %}{% else %}{% set edge = '| ' %}{% endif %}{{ edge + m.content | trim + '
+' }}{% endfor %}{% if add_generation_prompt %}{{ '    | ' }}{% endif %})SRC",
+        R"OUT(| Hi
+    | )OUT",
+        R"OUT(| Hi
 )OUT",
-        R"OUT(<start_of_turn>user
-Hi<end_of_turn>
-)OUT",
-        R"OUT(<start_of_turn>user
-A<end_of_turn>
-<start_of_turn>model
-B<end_of_turn>
-<start_of_turn>model
-)OUT",
+        R"OUT(| A
+    | B
+    | )OUT",
     },
     {
         "qwen2.5",
@@ -195,137 +195,111 @@ B<|im_end|>
 )OUT",
     },
     {
-        "llama3.2",
-        "meta-llama/Llama-3.2-1B-Instruct",
-        "bartowski/Llama-3.2-1B-Instruct-GGUF, Llama-3.2-1B-Instruct-Q8_0.gguf",
-        R"SRC({{- bos_token }}
-{%- if custom_tools is defined %}
-    {%- set tools = custom_tools %}
-{%- endif %}
-{%- if not tools_in_user_message is defined %}
-    {%- set tools_in_user_message = true %}
-{%- endif %}
-{%- if not date_string is defined %}
-    {%- if strftime_now is defined %}
-        {%- set date_string = strftime_now("%d %b %Y") %}
-    {%- else %}
-        {%- set date_string = "26 Jul 2024" %}
-    {%- endif %}
-{%- endif %}
-{%- if not tools is defined %}
-    {%- set tools = none %}
-{%- endif %}
-
-{#- This block extracts the system message, so we can slot it into the right place. #}
-{%- if messages[0]['role'] == 'system' %}
-    {%- set system_message = messages[0]['content']|trim %}
-    {%- set messages = messages[1:] %}
+        "workshop",
+        "none: it is ours",
+        "tests/jinja_templates.hh",
+        R"SRC({#- What is on the bench, what was done with it, and what is asked for. -#}
+{{- bos_token -}}
+{%- if tools is defined and tools is not none and tools | length != 0 %}
+    {%- set bench = tools %}
 {%- else %}
-    {%- set system_message = "" %}
+    {%- set bench = none %}
 {%- endif %}
-
-{#- System message #}
-{{- "<|start_header_id|>system<|end_header_id|>\n\n" }}
-{%- if tools is not none %}
-    {{- "Environment: ipython\n" }}
+{%- if not (opened is defined) and strftime_now is defined %}
+    {%- set opened = strftime_now("%H:%M") %}
 {%- endif %}
-{{- "Cutting Knowledge Date: December 2023\n" }}
-{{- "Today Date: " + date_string + "\n\n" }}
-{%- if tools is not none and not tools_in_user_message %}
-    {{- "You have access to the following functions. To call a function, please respond with JSON for a function call." }}
-    {{- 'Respond in the format {"name": function name, "parameters": dictionary of argument name and its value}.' }}
-    {{- "Do not use variables.\n\n" }}
-    {%- for t in tools %}
-        {{- t | tojson(indent=4) }}
-        {{- "\n\n" }}
-    {%- endfor %}
+{%- if opened is defined %}
+    {{- "Open since " + opened + "\n" }}
 {%- endif %}
-{{- system_message }}
-{{- "<|eot_id|>" }}
-
-{#- Custom tools are passed in a user message with some extra guidance #}
-{%- if tools_in_user_message and not tools is none %}
-    {#- Extract the first user message so we can plug it in here #}
-    {%- if messages | length != 0 %}
-        {%- set first_user_message = messages[0]['content']|trim %}
-        {%- set messages = messages[1:] %}
-    {%- else %}
-        {{- raise_exception("Cannot put tools in the first user message when there's no first user message!") }}
+{%- if messages | length == 0 %}
+    {{- raise_exception("nobody is in the workshop") }}
 {%- endif %}
-    {{- '<|start_header_id|>user<|end_header_id|>\n\n' -}}
-    {{- "Given the following functions, please respond with a JSON for a function call " }}
-    {{- "with its proper arguments that best answers the given prompt.\n\n" }}
-    {{- 'Respond in the format {"name": function name, "parameters": dictionary of argument name and its value}.' }}
-    {{- "Do not use variables.\n\n" }}
-    {%- for t in tools %}
-        {{- t | tojson(indent=4) }}
-        {{- "\n\n" }}
-    {%- endfor %}
-    {{- first_user_message + "<|eot_id|>"}}
-{%- endif %}
-
-{%- for message in messages %}
-    {%- if not (message.role == 'ipython' or message.role == 'tool' or 'tool_calls' in message) %}
-        {{- '<|start_header_id|>' + message['role'] + '<|end_header_id|>\n\n'+ message['content'] | trim + '<|eot_id|>' }}
-    {%- elif 'tool_calls' in message %}
-        {%- if not message.tool_calls|length == 1 %}
-            {{- raise_exception("This model only supports single tool-calls at once!") }}
+{%- if bench is not none %}
+    {%- for tool in bench %}
+        {%- if 'function' in tool %}
+            {%- set tool = tool.function %}
         {%- endif %}
-        {%- set tool_call = message.tool_calls[0].function %}
-        {{- '<|start_header_id|>assistant<|end_header_id|>\n\n' -}}
-        {{- '{"name": "' + tool_call.name + '", ' }}
-        {{- '"parameters": ' }}
-        {{- tool_call.arguments | tojson }}
-        {{- "}" }}
-        {{- "<|eot_id|>" }}
-    {%- elif message.role == "tool" or message.role == "ipython" %}
-        {{- "<|start_header_id|>ipython<|end_header_id|>\n\n" }}
-        {%- if message.content is mapping or message.content is iterable %}
-            {{- message.content | tojson }}
-        {%- else %}
-            {{- message.content }}
+        {{- "On the bench: " + tool.name }}
+        {%- if tool.parameters is mapping %}
+            {{- "\n" + tool.parameters | tojson(indent=4) }}
         {%- endif %}
-        {{- "<|eot_id|>" }}
+        {{- "\n" }}
+    {%- endfor %}
+{%- else %}
+    {{- "The bench is empty\n" }}
+{%- endif %}
+{%- set orders = messages %}
+{%- if messages[0].role == 'system' %}
+    {{- "On the wall: " + messages[0]['content'] | trim + "\n" }}
+    {%- set orders = messages[1:] %}
+{%- endif %}
+{%- for order in orders %}
+    {%- if not loop.first %}
+        {{- "--\n" }}
     {%- endif %}
+    {%- if order.role == 'tool' or order.role == 'result' %}
+        {%- if order.content is mapping or order.content is iterable %}
+            {{- "Came back: " + order.content | tojson }}
+        {%- else %}
+            {{- "Came back: " }}{{- order.content }}
+        {%- endif %}
+    {%- elif 'tool_calls' in order %}
+        {%- if order.tool_calls | length > 1 %}
+            {{- raise_exception("one pair of hands") }}
+        {%- endif %}
+        {%- set use = order.tool_calls[0].function %}
+        {{- "Picked up: " + use.name + ' {"with": ' }}
+        {{- use.arguments | tojson }}
+        {{- "}" }}
+    {%- elif not (order.role == 'user' or order.role == 'assistant') %}
+        {{- raise_exception("who is " + order.role + "?") }}
+    {%- else %}
+        {{- order['role'] + ': ' + order['content'] | trim }}
+    {%- endif %}
+    {{- "\n" -}}
 {%- endfor %}
 {%- if add_generation_prompt %}
-    {{- '<|start_header_id|>assistant<|end_header_id|>\n\n' }}
+    {{- 'assistant: ' }}
 {%- endif %}
 )SRC",
-        R"OUT(<|start_header_id|>system<|end_header_id|>
-
-Cutting Knowledge Date: December 2023
-Today Date: 26 Jul 2024
-
-<|eot_id|><|start_header_id|>user<|end_header_id|>
-
-Hi<|eot_id|><|start_header_id|>assistant<|end_header_id|>
-
+        R"OUT(The bench is empty
+user: Hi
+assistant: )OUT",
+        R"OUT(The bench is empty
+user: Hi
 )OUT",
-        R"OUT(<|start_header_id|>system<|end_header_id|>
-
-Cutting Knowledge Date: December 2023
-Today Date: 26 Jul 2024
-
-<|eot_id|><|start_header_id|>user<|end_header_id|>
-
-Hi<|eot_id|>)OUT",
-        R"OUT(<|start_header_id|>system<|end_header_id|>
-
-Cutting Knowledge Date: December 2023
-Today Date: 26 Jul 2024
-
-<|eot_id|><|start_header_id|>user<|end_header_id|>
-
-A<|eot_id|><|start_header_id|>assistant<|end_header_id|>
-
-B<|eot_id|><|start_header_id|>assistant<|end_header_id|>
-
-)OUT",
+        R"OUT(The bench is empty
+user: A
+--
+assistant: B
+assistant: )OUT",
     },
 };
 
 static const std::size_t FAMILY_COUNT = sizeof(FAMILIES) / sizeof(FAMILIES[0]);
+
+/** What "workshop", the last of them, makes of a bench with tools that are used. */
+static const char* const WITH_TOOLS = R"OUT(Open since 09:30
+On the bench: saw
+{
+    "length": 40,
+    "wood": {
+        "kind": "oak",
+        "wet": false
+    }
+}
+On the bench: glue
+On the wall: Wear gloves.
+user: A shelf, "40" long
+--
+Picked up: saw {"with": {"length": 40, "why": null}}
+--
+Came back: {"done": true, "left": [3, "splinters"]}
+--
+Came back: 7
+--
+assistant: It is done.
+assistant: )OUT";
 
 /**
  * Single expressions, and what Jinja renders for each.
@@ -334,7 +308,7 @@ static const std::size_t FAMILY_COUNT = sizeof(FAMILIES) / sizeof(FAMILIES[0]);
  * whole files -- a review pointed out that the slice code conflated "omitted"
  * with "negative", so "[:-1]" kept the last element instead of dropping it,
  * and that unary minus did not parse at all.  Neither was reachable from the
- * four vendor templates, which is exactly why they needed asking directly.
+ * templates above, which is exactly why they needed asking directly.
  *
  * Rendered against: items = ["x","y","z"], s = "abcdef", n = 7, zero = 0,
  * bound = "B", d = {"b": 2, "a": 1}, nothing = None.
@@ -378,6 +352,11 @@ static const expression EXPRESSIONS[] = {
     { "{{ s | length }}", "6" },
     { "{{ items | length }}", "3" },
     { "{{ d | tojson }}", "{\"a\": 1, \"b\": 2}" },
+    { "{% if not s | length == 6 %}a{% else %}b{% endif %}", "b" },
+    { "{% if not s | length == 1 %}a{% else %}b{% endif %}", "a" },
+    { "{% if not nothing is none %}a{% else %}b{% endif %}", "b" },
+    { "{% if not nowhere is defined %}a{% else %}b{% endif %}", "a" },
+    { "{% if n == 7 and not nothing is none %}a{% else %}b{% endif %}", "b" },
 };
 
 static const std::size_t EXPRESSION_COUNT =
