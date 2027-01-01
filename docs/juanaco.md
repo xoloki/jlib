@@ -362,6 +362,7 @@ loop = on
 | `color-heading` and ten more | none | what the set has; [one colour](#colours) |
 | `mouse` | `--mouse`, `--no-mouse` | on: the wheel scrolls the transcript |
 | `instructions` | `--instructions` | `AGENTS.md`, else `CLAUDE.md`; empty for none |
+| `key` | none | `none`; `keychain` is the one that [juanaco keeps](#a-key-for-an-endpoint-that-wants-one) on macOS |
 | `key-command` | `--key-command` | none: no `Authorization` is sent |
 | `header` | `--header` | none; `Name: value`, once for each field |
 
@@ -731,15 +732,22 @@ If saving fails, that is said once and juanaco carries on without it.
 
 ## A key, for an endpoint that wants one
 
-**juanaco sends a key only when a command gives it one** (#497). That is what an endpoint other than jicuna needs, such as Anthropic's:
+An endpoint other than jicuna needs one, such as Anthropic's:
 
 ```
-[~/src/jlib]
 url = https://api.anthropic.com/v1
 model = claude-sonnet-5-5
 context = 100000
-key-command = security find-generic-password -a me -s anthropic-api-key -w
+key = keychain
 ```
+
+**On macOS juanaco keeps it itself** (#704). `juanaco --set-key` asks for the key without showing it, tries it on the server of the config, and puts it in your Keychain. macOS gives it to the program that put it there, and asks you before any other has it. `--forget-key` takes it away.
+
+- **It is for one server**, and is kept by its name. Whoever can start juanaco can say `--url https://somewhere.else`, and there it does not go.
+- **After an upgrade macOS asks you once**, since another build is another program to it. "Always Allow" is right there: it is for that build of juanaco and for nothing else. If it asks when you have not just started juanaco, say no.
+- **What it does not stop** is a program that runs as you and means to: it can have libraries or certificates of its own loaded into juanaco. That takes more than calling `security`, which is all that it took before.
+
+**Anywhere else, or with a password manager, a command prints it** (#497): `key-command = pass show anthropic`, say.
 
 **`key-command` names a program that prints the key**, as git's credential helpers do. It is run once, at startup and before curses, with no shell: split on whitespace, as the build command is. Its output, trimmed, is sent as `Authorization: Bearer KEY`, or `x-api-key: KEY` in [their own protocol](#anthropics-own-protocol-and-what-it-keeps), on every completion and on the model listing.
 
@@ -748,9 +756,9 @@ key-command = security find-generic-password -a me -s anthropic-api-key -w
 - The config file is readable by anything that can read the home directory. On a machine where several agents run as the same user, that is all of them. A key in the Keychain stays there until juanaco asks, and an agent cannot answer the Keychain's prompt for it.
 - juanaco runs the build command as a child, and a child inherits the environment. A key in `ANTHROPIC_API_KEY` would be handed to `make` and everything it starts. A key read from a command lives in juanaco's memory and nowhere else.
 
-**If the Keychain never asks, anything that runs as you can read the key.** macOS trusts the program that made an item, and for one that was added with `security add-generic-password` that is `security`, which any script can call. In Keychain Access, under Access Control of that item, choose "Confirm before allowing access" and take `security` off the list. A model's command in the sandbox cannot reach the Keychain at all, but one [with `--bypass`](#no-sandbox-and-no-questions) can.
+**It is as safe as the program that prints it.** `security find-generic-password` prints what is in the Keychain to any script that runs as you and calls it, once `security` may have it, and it may have what it put there. That is why juanaco does not go by it. A model's command in the sandbox cannot reach the Keychain at all, but one [with `--bypass`](#no-sandbox-and-no-questions) can.
 
-**When the Keychain asks, choose Allow, not Always Allow.** Always Allow gives the `security` program standing access to the item, and then any script running as you can read the key without a prompt, which is what a file would have been.
+**A command in the config is for the server of the config.** With another by `--url` it is not run and no key is sent, which the opening notes say, unless there is a `--key-command` beside it.
 
 **Refused before curses, each with its reason:**
 

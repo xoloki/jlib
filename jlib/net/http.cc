@@ -30,6 +30,7 @@
 #include <jlib/util/util.hh>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <memory>
 #include <sstream>
@@ -64,6 +65,32 @@ namespace {
     const std::size_t HEAD_CAP = 65536;
 
     bool debug() { return std::getenv("JLIB_NET_HTTP_DEBUG") != 0; }
+
+    /**
+     * A head as it may be shown: without what is a secret in it.
+     *
+     * Whoever can start a program can set that variable, and what the program
+     * was given for itself alone is not theirs (#704).
+     */
+    std::string without_secrets(const std::string& head) {
+        std::string out;
+
+        for(std::size_t at = 0; at < head.size(); ) {
+            const std::size_t nl = std::min(head.find('\n', at), head.size() - 1);
+            const std::string line = head.substr(at, nl + 1 - at);
+
+            std::string name = line.substr(0, line.find(':'));
+
+            for(char& c : name) c = char(std::tolower((unsigned char)c));
+
+            const bool secret = name == "authorization" || name == "proxy-authorization" || name == "cookie" || name == "x-api-key";
+
+            out += secret ? name + ": (not shown)\r\n" : line;
+            at = nl + 1;
+        }
+
+        return out;
+    }
 
     /** Whether a caller's field name and value can safely go on the wire. */
     void check_field(const std::string& name, const std::string& value) {
@@ -290,7 +317,7 @@ namespace {
 
         head << "\r\n";
 
-        if(debug()) std::cerr << head.str() << std::flush;
+        if(debug()) std::cerr << without_secrets(head.str()) << std::flush;
 
         *sock << head.str() << body << std::flush;
 
@@ -478,7 +505,7 @@ Response connection::send(const std::string& method, const util::URL& target,
         util::http::fold(send.get("Connection")).find("close") !=
         std::string::npos;
 
-    if(debug()) std::cerr << head.str() << std::flush;
+    if(debug()) std::cerr << without_secrets(head.str()) << std::flush;
 
     *m_sock << head.str() << body << std::flush;
 

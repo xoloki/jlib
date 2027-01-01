@@ -64,6 +64,15 @@ and the first for all others.
 A program that prints the key of the endpoint.
 It is run once, without a shell.
 The key is sent only over https or to this machine, and is never shown.
+.It Fl \-set\-key
+Ask for the key of the endpoint, without showing it, try it, and keep it in the
+keychain of macOS, for
+.Nm
+alone and for this endpoint alone.
+.Ic key = keychain
+in the configuration file has it used.
+.It Fl \-forget\-key
+Take it away again.
 .It Fl \-header Ar "NAME: VALUE"
 A header field for every request.
 Can be given more than once, and is not for a key.
@@ -303,9 +312,16 @@ The options that cannot be in the file are
 .Fl \-sessions ,
 .Fl \-task ,
 .Fl \-bypass ,
+.Fl \-set\-key ,
+.Fl \-forget\-key ,
 .Fl \-help
 and
 .Fl \-version .
+.Ic key
+is only in the file, and is
+.Cm keychain
+or
+.Cm none .
 .Pp
 What juanaco is drawn in is only in the file.
 .Ic colors

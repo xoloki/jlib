@@ -86,6 +86,7 @@
 #include <jlib/apps/harness/model.hh>
 #include <jlib/apps/harness/screen.hh>
 #include <jlib/apps/harness/session.hh>
+#include <jlib/apps/harness/keeping.hh>
 #include <jlib/apps/harness/settings.hh>
 #include <jlib/apps/harness/skill.hh>
 #include <jlib/apps/harness/worker.hh>
@@ -393,6 +394,10 @@ void usage(std::ostream& o, const char* me) {
       << "                  a program that prints the endpoint's key, run\n"
       << "                  once with no shell; sent only over https or to\n"
       << "                  this machine, and never shown\n"
+      << "  --set-key       ask for the key of the endpoint, try it, and keep\n"
+      << "                  it in the macOS keychain, for juanaco alone;\n"
+      << "                  `key = keychain` in the config uses it;\n"
+      << "                  --forget-key takes it away\n"
       << "  --price 'M I O' what model M costs, in dollars for a million\n"
       << "                  tokens in and out, to be shown what is spent;\n"
       << "                  'M I O W R' also for those written to a cache\n"
@@ -423,7 +428,7 @@ void usage(std::ostream& o, const char* me) {
       << "  --version\n"
       << "\n"
       << "  Every option but --root, --resume, --sessions, --task, --bypass,\n"
-      << "  --help and --version can be set in $XDG_CONFIG_HOME/juanaco/config\n"
+      << "  --set-key, --forget-key, --help and --version can be set in $XDG_CONFIG_HOME/juanaco/config\n"
       << "  (~/.config/juanaco/config) as\n"
       << "  `name = value`, without the dashes: `yes = on`, `format = whole`.\n"
       << "  Lines under `[DIR]` apply when --root is in DIR, the most\n"
@@ -444,7 +449,7 @@ int main(int argc, char** argv) {
     // The flags, as settings, applied after the file so that they win.
     std::vector<setting> flags;
 
-    bool list_sessions = false;
+    bool list_sessions = false, set_a_key = false, forget_a_key = false;
 
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
@@ -507,6 +512,8 @@ int main(int argc, char** argv) {
         }
 
         else if(a == "--sessions") list_sessions = true;
+        else if(a == "--set-key") set_a_key = true;
+        else if(a == "--forget-key") forget_a_key = true;
 
         // It is also more than an answer to whether a model may write code and
         // run it, which is then not asked.
@@ -633,14 +640,36 @@ int main(int argc, char** argv) {
         }
     }
 
+    if(set_a_key) return set_key(o, std::cout, std::cerr);
+    if(forget_a_key) return forget_key(o, std::cout, std::cerr);
+
+    // **The config's key goes to the config's server** (#704). Else whoever can
+    // start juanaco has it sent to themselves, by a flag.
+    std::string no_key;
+
+    {
+        std::string theirs = options().url;
+        bool said = false;
+
+        for(const setting& v : cf.settings) if(v.name == "url") theirs = v.value;
+        for(const setting& v : flags) said = said || v.name == "key-command";
+
+        if((o.key_kept || !o.key_command.empty()) && !said && !same_server(theirs, o.url)) {
+            no_key = "no key is sent: the one in the config is for " + server_of(theirs) + ", and --url is for " + server_of(o.url);
+
+            o.key_kept = false;
+            o.key_command.clear();
+        }
+    }
+
     // **The key, before curses** (#497), and only when one is asked for:
-    // the command may show a Keychain dialog, and a failure is a usage
-    // error, said where it can be read.
-    if(!o.key_command.empty()) {
+    // macOS may show a dialog, and a failure is a usage error, said where it
+    // can be read.
+    if(o.key_kept || !o.key_command.empty()) {
         std::string why;
 
-        if(!read_key(o.key_command, o.key, why) || !may_carry_key(o.url, why)) {
-            std::cerr << argv[0] << ": key-command: " << why << "\n";
+        if(!may_carry_key(o.url, why) || !(o.key_kept ? kept_key(o.url, o.key, why) : read_key(o.key_command, o.key, why))) {
+            std::cerr << argv[0] << ": " << (o.key_kept ? "key" : "key-command") << ": " << why << "\n";
 
             return 1;
         }
@@ -719,8 +748,10 @@ int main(int argc, char** argv) {
 
     // That a key goes, and which program gave it; never the key.
     if(!o.key.empty())
-        t.add(kind::note, "with a key from " + words(o.key_command)[0] +
+        t.add(kind::note, "with a key from " + (o.key_kept ? "the keychain" : words(o.key_command)[0]) +
                           ", sent with every request");
+
+    if(!no_key.empty()) t.add(kind::note, no_key);
 
     // With no sandbox and no questions there is no more to say of either.
     if(s.bypass) {

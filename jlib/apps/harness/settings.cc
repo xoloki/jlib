@@ -216,7 +216,19 @@ std::string apply(const setting& v, options& o, state& s) {
         return why.empty() ? "" : n + " " + why;
     }
 
-    if(n == "key-command") { o.key_command = v.value; return ""; }
+    // **What is wrong here is not repeated**: it may be the key itself, and this
+    // is said on a screen, or to a log.
+    if(n == "key" || n == "key-command") {
+        if(v.value.compare(0, 3, "sk-") == 0 || (n == "key" && v.value != "keychain" && v.value != "none"))
+            return std::string(n == "key" ? "key is keychain or none" : "key-command is a program that prints the key") +
+                   ", and never the key itself, which anything that runs as you could read here. `juanaco --set-key` puts it in the keychain, for juanaco alone";
+
+        // The last that is said is the one there is.
+        o.key_kept = n == "key" && v.value == "keychain";
+        o.key_command = n == "key" ? "" : v.value;
+
+        return "";
+    }
 
     if(n == "header") return add_header(v.value, o.headers);
 
@@ -612,16 +624,20 @@ bool read_key(const std::string& command, std::string& key, std::string& why) {
         return false;
     }
 
+    return one_token(out, argv[0] + " printed", key, why);
+}
+
+bool one_token(const std::string& out, const std::string& whose, std::string& key, std::string& why) {
     const std::size_t from = out.find_first_not_of(" \t\r\n");
 
-    if(from == std::string::npos) { why = argv[0] + " printed nothing"; return false; }
+    if(from == std::string::npos) { why = whose + " nothing"; return false; }
 
     const std::string got =
         out.substr(from, out.find_last_not_of(" \t\r\n") - from + 1);
 
     for(const char c : got)
         if((unsigned char)c <= ' ' || c == 0x7f) {
-            why = argv[0] + " printed more than one word, or a control "
+            why = whose + " more than one word, or a control "
                   "character; a key is one token";
 
             return false;

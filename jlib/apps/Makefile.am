@@ -68,7 +68,7 @@ dist_pkgdata_DATA = wow-buttons-ps3.map wow-axes-ps3.map \
 
 EXTRA_DIST = browser/browse.hh browser/logins.hh browser/open.hh browser/outside.hh browser/pictures.hh browser/reader.hh \
              browser/screen.hh browser/typing.hh Hyper.hh color.hh neural_input.hh jicuna.hh jhttpd.hh \
-             harness/bwrap.hh harness/colours.hh harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh harness/lend.hh harness/monitor.hh \
+             harness/bwrap.hh harness/colours.hh harness/commands.hh harness/fetch.hh harness/input.hh harness/jcode.hh harness/keeping.hh harness/lend.hh harness/monitor.hh \
              harness/listing.hh harness/outbox.hh \
              harness/markup.hh harness/model.hh harness/rules.hh harness/sandbox.hh harness/screen.hh \
              harness/session.hh harness/settings.hh harness/skill.hh harness/terminal.hh harness/undo.hh \
@@ -111,7 +111,7 @@ jgpg_LDADD   = $(JGPG_LA) $(GPGME_LIBS)
 # subdir-objects its objects go in a build directory of the same name, which is
 # where the program itself has to be.
 juanaco_SOURCES  = juanaco.cc harness/colours.cc harness/commands.cc harness/fetch.cc harness/input.cc \
-                   harness/jcode.cc harness/lend.cc harness/listing.cc harness/monitor.cc harness/markup.cc harness/rules.cc harness/bwrap.cc harness/sandbox.cc harness/screen.cc \
+                   harness/jcode.cc harness/keeping.cc harness/lend.cc harness/listing.cc harness/monitor.cc harness/markup.cc harness/rules.cc harness/bwrap.cc harness/sandbox.cc harness/screen.cc \
                    harness/session.cc harness/settings.cc harness/skill.cc harness/terminal.cc \
                    harness/undo.cc harness/warm.cc harness/worker.cc
 juanaco_CPPFLAGS = $(AM_CPPFLAGS) $(CURSES_CFLAGS)
