@@ -79,7 +79,7 @@ int main(int, char** v) { return execvp(v[1], v + 1); }
 EOF
 g++ -o passes passes.cc
 sudo install -m 755 passes "$at/passes"
-sed "s|$at/app_sandbox_test|$at/passes|; s/profile juanaco/profile passes/; s/juanaco-bwrap/passes-bwrap/g; s/juanaco-inside/passes-inside/g" /tmp/juanaco > /tmp/passes.profile
+sed "s|$at/app_sandbox_test|$at/passes|; s/profile juanaco/profile passes/; s/juanaco-setup/passes-setup/g; s/juanaco-command/passes-command/g" /tmp/juanaco > /tmp/passes.profile
 sudo cp /tmp/passes.profile /etc/apparmor.d/passes
 sudo apparmor_parser -r /etc/apparmor.d/passes
 "$at/passes" /usr/bin/bwrap --unshare-all --ro-bind / / /bin/true || fail "its own bwrap makes none"

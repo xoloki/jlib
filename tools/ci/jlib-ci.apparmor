@@ -1,0 +1,16 @@
+# For the container that CI runs the tests in, on an Ubuntu 24.04 runner. They use
+# bwrap, and Ubuntu lets nobody make a user namespace without a profile that
+# allows it. This one allows it to all that runs in there, and refuses nothing.
+# Only for a machine that is thrown away afterwards: do not install it.
+#
+# Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+# The first one that knows of userns.
+abi <abi/4.0>,
+
+# No path: Docker is told the name. As if there were no profile, and what is
+# started in it stays in it.
+profile jlib-ci flags=(unconfined) {
+    userns,
+}

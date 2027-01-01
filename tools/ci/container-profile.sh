@@ -7,13 +7,6 @@ set -eu
 
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "this is for a runner that is thrown away"; exit 1; }
 
-sudo tee /etc/apparmor.d/jlib-ci > /dev/null << 'EOF'
-abi <abi/4.0>,
-include <tunables/global>
-
-profile jlib-ci flags=(unconfined) {
-  userns,
-}
-EOF
+sudo install -m 644 "$(dirname "$0")/jlib-ci.apparmor" /etc/apparmor.d/jlib-ci
 
 sudo apparmor_parser -r /etc/apparmor.d/jlib-ci
