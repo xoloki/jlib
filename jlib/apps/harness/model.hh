@@ -26,6 +26,7 @@
  * of the session, what it was started with, and what the worker has to say.
  */
 
+#include <jlib/apps/harness/colours.hh>
 #include <jlib/apps/harness/fetch.hh>
 #include <jlib/apps/harness/jcode.hh>
 #include <jlib/apps/harness/monitor.hh>
@@ -84,12 +85,14 @@ enum class kind {
     tool,       ///< a tool call the model asked for
     build,      ///< output from the build
     edit,       ///< an edit applied, refused or left alone
-    note        ///< juanaco talking about itself
+    note,       ///< juanaco talking about itself
+    sample      ///< what something is drawn in, for /colors (#531)
 };
 
 struct entry {
     kind k = kind::note;
     std::string text;
+    colours::part as = colours::part::note;     ///< of a sample: what it is of
 };
 
 /**
@@ -110,6 +113,12 @@ public:
         m_entries.push_back(e);
 
         m_open = false;
+    }
+
+    void sample(colours::part as, const std::string& text) {
+        add(kind::sample, text);
+
+        m_entries.back().as = as;
     }
 
     /**
@@ -154,6 +163,9 @@ private:
 
 /** What the top line says, and what `/mode` changes. */
 struct state {
+    /** What the screen is drawn in (#531): the config's, until /colors. */
+    colours::choice colours;
+
     /** Whether the conversation is one that was saved and opened again (#573). */
     bool resumed = false;
 

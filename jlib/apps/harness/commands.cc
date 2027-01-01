@@ -77,10 +77,10 @@ const char* HELP[] = {
     "/help            this",
     "/quit            leave",
     "/mode            edit format, build, rounds, attempts",
-    "/mode whole      send whole files",
-    "/mode hunks      send search/replace hunks",
+    "/mode whole      send whole files, or with /mode hunks search/replace hunks",
     "/mode build on   run the build between attempts",
     "/model           what the server offers, or /model NAME to choose",
+    "/colors          what each thing is drawn in, and /colors warm light or heading 208 to try another",
     "/stats           tokens, context against the model's ceiling, rounds, attempts",
     "/files           what the last request put in front of the model, and why",
     "/add NAME...     offer these files too, from the next request",
@@ -142,6 +142,23 @@ chooser choices(const options& o, const state& s) {
             if(before.size() == 1) out = { "whole", "hunks", "build", "rounds", "attempts" };
             else if(before.size() == 2 && before[1] == "build") out = { "on", "off" };
             else if(before.size() == 2 && before[1] == "rounds") out = { "none" };
+        }
+
+        else if(c == "/colors") {
+            if(before.size() == 1) {
+                out = colours::sets();
+
+                for(const std::string& p : colours::parts()) out.push_back(p);
+
+                out.insert(out.end(), { "dark", "light" });
+            }
+            else if(before.size() == 2) {
+                const std::vector<std::string> all = colours::parts();
+
+                if(std::find(all.begin(), all.end(), before[1]) == all.end()) out = { "dark", "light" };
+                else out = { "preset", "default", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "black", "grey", "orange",
+                             "bright-red", "bright-green", "bright-yellow", "bright-blue", "bright-magenta", "bright-cyan", "bright-white", "bright-black" };
+            }
         }
 
         else if(c == "/monitors") {
@@ -455,6 +472,47 @@ bool command(const std::string& line, state& s, transcript& t,
         }
 
         t.add(kind::note, "no such mode: " + w[1]);
+
+        return true;
+    }
+
+    if(c == "colors") {
+        std::string setting, value;
+
+        if(w.size() > 1) {
+            const std::vector<std::string> all = colours::parts();
+            const bool one = std::find(all.begin(), all.end(), w[1]) != all.end();
+
+            for(std::size_t i = one ? 2 : 1; i < w.size(); i++) value += (value.empty() ? "" : " ") + w[i];
+
+            setting = one ? "color-" + w[1] : "colors";
+
+            options unused;
+
+            // By the same rule as the config, which is where it stays.
+            const std::string why = apply({ setting, value, "/colors" }, unused, s);
+
+            if(!why.empty()) { t.add(kind::note, why); return true; }
+        }
+
+        t.add(kind::note, "colors = " + colours::spell(s.colours) + (o.color ? "" : ", and there are none now, by NO_COLOR or `color = off`"));
+
+        static const char* const ABOUT[colours::PARTS] = {
+            "what you have typed", "a heading in a reply", "code in a reply", "a tool call", "what a build says", "a file that was written",
+            "a note of juanaco's, and the line at the bottom", "a question that waits for you", "every edit is asked about",
+            "edits are not asked about", "commands and builds are not either"
+        };
+
+        for(std::size_t i = 0; i < colours::PARTS; i++) {
+            const auto own = s.colours.own.find(colours::part(i));
+            const std::string name = colours::name_of(colours::part(i));
+
+            t.sample(colours::part(i), name + std::string(12 - name.size(), ' ') + ABOUT[i] +
+                                       (own == s.colours.own.end() ? std::string() : ", " + colours::spell(own->second)));
+        }
+
+        // Nothing here writes to the config, which is somebody's own file.
+        if(!setting.empty()) t.add(kind::note, "until you leave. To keep it, in the config: " + setting + " = " + value);
 
         return true;
     }

@@ -54,9 +54,9 @@ Lines break between words (#502), and the spaces at a break are dropped. A word 
                          at the right, the model, the edit format, the build, and
                          ask, edits or auto in a colour of its own
 
-Each transcript entry carries a tag: `>` for what you typed, nothing for the model, `::` for a tool call, `|` for build output, `**` for an edit, `--` for juanaco talking about itself. Each has a colour as well (#507), bold red, magenta, green, bold green and grey in that order, with the model's own words in the terminal's colour. The colour repeats what the tag says and never replaces it. It was lost when the pad went (below), and came back when a line of the transcript became text and a look for each byte of it.
+Each transcript entry carries a tag: `>` for what you typed, nothing for the model, `::` for a tool call, `|` for build output, `**` for an edit, `--` for juanaco talking about itself. Each has a colour or a shade as well (#507), with the model's own words in the terminal's colour. Which, is [for you to choose](#colours). The colour repeats what the tag says and never replaces it. It was lost when the pad went (below), and came back when a line of the transcript became text and a look for each byte of it.
 
-The colours are the bright half of the terminal's own palette where it has sixteen or more (#517), so a theme still decides what each looks like, and the plain ones where it has eight. Notes are grey because they are most of the screen and say the least; with eight colours there is no grey, and they are yellow. A prompt is the same bold, bright red in the transcript as on the top line (#527), so one that is scrolled up to is seen to be about to take its place there. A write question is bold yellow, the one line that waits for somebody. Code in a reply is bright yellow, not bold, and cyan where there are only eight colours, since notes have the yellow there.
+Notes are the faintest, because they are most of the screen and say the least. A prompt is the same in the transcript as on the top line (#527), and bold, so one that is scrolled up to is seen to be about to take its place there. A write question is bold and in a colour that little else has, being the one line that waits for somebody. In `classic` the colours are the bright half of the terminal's own palette where it has sixteen or more (#517), so a theme still decides what each looks like, and the plain ones where it has eight.
 
 **The top line is the prompt's alone**, and what it is asked with is at the bottom right. At the end it is the latest one, and scrolled back it is the one that the top row of the view answers (#527), so that somebody reading back can see what was asked. Above the first prompt it is empty, since nothing had been asked. It has the `> ` a prompt has everywhere else; what `--task` says is a title, which has none and stays. When the bottom line cannot hold everything, the rounds and attempts go first, being what `/mode` says, then the edit format, then the model. How much is asked about stays (#660): a window with no room for all of the counts loses some of those first.
 
@@ -64,11 +64,41 @@ The colours are the bright half of the terminal's own palette where it has sixte
 
 **A reply's Markdown is drawn, as far as bold, inline code, headings, fenced blocks and tables** (#507, #527). `harness/markup.hh` reads it, and its rule is that code is not Markdown: replies are full of C++, not all of it marked as code, and `char **argv` without its stars is wrong code that looks right. So anything in doubt is left as written. Nothing in a fence, a code span or a search/replace block is read, `**` counts only as a pair on one line held against what it encloses, and single stars and underscores never count. What a reply has not finished saying is drawn as it stands: half of a `**bold**` is two stars until the rest arrives.
 
-**A heading loses its hashes** and is bold and orange, or bold and underlined where there are not 256 colours to have an orange among, with a blank line above it if the model left none. One hash is a comment as often as a title, so it is a heading only with a blank line on either side, and while a reply arrives it stays as written until that line has.
+**A heading loses its hashes** and is bold and in a colour or a shade of its own, or bold and underlined where the terminal has none for it, with a blank line above it if the model left none. One hash is a comment as often as a title, so it is a heading only with a blank line on either side, and while a reply arrives it stays as written until that line has.
 
 **A table is laid out to the screen** (#527): each column as wide as its widest cell, and when that is too much, the narrow ones keep their width and the wide ones share what is left, their cells wrapping inside the column. Once any cell wraps there is a rule between rows, to show which line belongs to which. It takes a line with bars in it and under it a line of dashes with as many columns, so `a || b` and a shell pipe are not tables, and a bar in backticks or after a backslash is part of its cell. When some column would have less than eight characters the table is drawn as it was typed. The lines are box-drawing characters in a UTF-8 locale and ASCII in any other. Widths are counted in columns, since a tick or a Chinese character takes two; the ranges are the common ones and not all of Unicode's, so a rare one can put its row out by a column.
 
 Only the drawing changes. The entry keeps the reply as it came, which is what the model is sent back and what the edits are parsed from. Nothing but a reply is read this way, so a prompt with stars in it shows them.
+
+### Colours
+
+**There are four sets, each for a dark background and for a light one** (#531):
+
+| `colors =` | |
+| --- | --- |
+| `pro` | greys, and a colour for what matters: a file that was written, a question that waits, and what is done without one |
+| `warm` | red to yellow |
+| `cool` | violet to green |
+| `classic` | what there was before there was a choice, in the terminal's own palette where it can be |
+
+`colors = warm light` is one of them, and what is left out is `pro` and `dark`. juanaco cannot tell what the background is. **All of them can be read**: in each but `classic dark`, whose colours are the terminal's to choose, every text is at 4.5 to 1 or more, on black and on a dark grey, or on white and on cream, and a test holds them to that.
+
+**One thing by itself goes over the set**, in whatever order they are written:
+
+```
+colors = cool
+color-heading = 208
+color-note = bright-blue
+color-mode-auto = black on orange
+```
+
+There are `prompt`, `heading`, `code`, `tool`, `build`, `edit`, `note`, which is the bottom line as well, `question`, and `mode-ask`, `mode-edits` and `mode-auto`. A colour is `red` or `bright-red` and the like, `grey`, `orange`, a number from 0 to 255, or `default`, which is the terminal's own. `black on 208` says what is behind it too, and one colour for a mode is that of its block. `preset` is what the set has.
+
+**`/colors` shows all of them, each in its own**, and tries others at once: `/colors warm light`, `/colors heading 208`. That lasts until you leave, and it says which line keeps it. juanaco does not write to your config.
+
+- **A colour that the terminal does not have is the nearest that it has**, a grey for a grey, since one config is used in several terminals. With fewer than 256, the three modes are as in `classic`, or two of them would be alike.
+- **BYPASS is red whatever is chosen.**
+- **There are no flags for these**, which would be a dozen more in `--help`.
 
 There is no colour where the terminal has none, or when `NO_COLOR` is set, or with `color = off`; the setting overrules the variable. Inline code then keeps its backticks, which would otherwise be all that said it was code. Bold is not a colour, and stays.
 
@@ -262,6 +292,7 @@ A prompt that starts with a slash is written `//like-this`, IRC's convention, be
 | `/sessions` | this project's saved sessions, newest first |
 | `/add NAME...` | offers these files too, from the next request, each with about what it costs |
 | `/drop NAME...` | stops offering these |
+| `/colors [SET]`, `/colors NAME COLOUR` | what each thing is drawn in, and others to try; see [above](#colours) |
 | `/mode` | edit format (`whole` or `hunks`), build on or off, rounds, attempts |
 | `/help`, `/quit` | |
 
@@ -327,6 +358,8 @@ loop = on
 | `unattended` | none | off; only in a project's section, see [below](#writing-and-building-with-nobody-asked) |
 | `stream` | `--stream`, `--no-stream` | on |
 | `color` | `--color`, `--no-color` | on, unless `NO_COLOR` is set |
+| `colors` | none | `pro dark`; a [set of colours](#colours) |
+| `color-heading` and ten more | none | what the set has; [one colour](#colours) |
 | `mouse` | `--mouse`, `--no-mouse` | on: the wheel scrolls the transcript |
 | `instructions` | `--instructions` | `AGENTS.md`, else `CLAUDE.md`; empty for none |
 | `key-command` | `--key-command` | none: no `Authorization` is sent |
@@ -418,7 +451,7 @@ A secret counts as read however it came: agreed to, let through by an `allow`, s
 
 ### Asking less
 
-**Shift-Tab goes round three** (#570), and the right of the bottom line says which it is, in a block of its own colour (#660): green for `ask`, yellow for `edits`, magenta for `auto`. Red is for [`BYPASS`](#no-sandbox-and-no-questions) and for none of them. With no colour it is reversed.
+**Shift-Tab goes round three** (#570), and the right of the bottom line says which it is, in a block of its own colour (#660): grey for `ask`, yellow for `edits` and orange for `auto`, unless [other colours](#colours) were chosen. Red is for [`BYPASS`](#no-sandbox-and-no-questions) and for none of them. With no colour it is reversed.
 
 | | an edit | a command that writes | the build |
 | --- | --- | --- | --- |

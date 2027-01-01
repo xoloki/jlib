@@ -376,6 +376,13 @@ std::string apply(const setting& v, options& o, state& s) {
     }
     if(n == "stream") return onoff(o.stream);
     if(n == "color") return onoff(o.color);
+
+    if(n == "colors" || n.compare(0, 6, "color-") == 0) {
+        const std::string why = n == "colors" ? colours::choose(v.value, s.colours) : colours::choose(n.substr(6), v.value, s.colours);
+
+        return why.empty() ? why : n + " " + why;
+    }
+
     if(n == "mouse") return onoff(o.mouse);
 
     return "no such setting: " + n;

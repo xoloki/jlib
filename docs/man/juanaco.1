@@ -276,6 +276,8 @@ The skills that there are.
 loads one.
 .It Ic /monitors
 The monitors that run.
+.It Ic /colors Op Ar SET | Ar NAME COLOUR
+What each thing is drawn in, or another set or colour until you leave.
 .It Ic /mode
 The format of edits, and whether and how often to build.
 .It Ic /quit
@@ -304,6 +306,25 @@ The options that cannot be in the file are
 .Fl \-help
 and
 .Fl \-version .
+.Pp
+What juanaco is drawn in is only in the file.
+.Ic colors
+is
+.Cm pro ,
+the default,
+.Cm warm ,
+.Cm cool
+or
+.Cm classic ,
+with
+.Cm dark
+or
+.Cm light
+after it for the background of the terminal.
+.Ic color-heading
+and the like are for one thing each;
+.Ic /colors
+shows their names.
 .Sh PERMISSIONS
 The model can read the project without a question, but for files that usually
 hold secrets, such as
