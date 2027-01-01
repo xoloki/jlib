@@ -46,22 +46,18 @@ namespace ai {
  * file naming any other rather than running the wrong pattern over it and
  * calling the ids right.
  *
- * Both are the `Split` step of the file's own pre_tokenizer,
- * `behavior: Isolated`, copied out of the vendor's tokenizer.json.
+ * Both are the `Split` step of a pre_tokenizer, `behavior: Isolated`.
  *
- * `llama-bpe`, from Llama 3.2:
- *
- *     (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}
- *     | ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
- *
- * `qwen2`, from Qwen 2.5:
+ * `qwen2`, copied out of the tokenizer.json of Qwen 2.5:
  *
  *     (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}
  *     | ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
  *
- * **They differ in one character.**  Llama takes digits `{1,3}` at a time and
+ * `llama-bpe`, which Llama 3.2 names, does the same but for digits.
+ *
+ * **They differ in that alone.**  Llama takes up to three digits at a time and
  * Qwen one at a time, so "1234567890" is four chunks under the first and ten
- * under the second, and everything else about the two is the same text.  That
+ * under the second, and everything else about the two is the same.  That
  * is why the grammar below is one body with the `digits` rule prepended per
  * flavour rather than two copies differing in a line -- a second copy would
  * be forty lines that have to be *checked* to find out they agree.
