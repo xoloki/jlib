@@ -131,6 +131,8 @@ before have learned. If one finds something the run fails, and has the input: `g
 and then `tests/fuzz/repro.sh TARGET FILE`. It also runs the suite for two hours, over and over and with too much
 at once (`tools/ci/again.sh`), and says which tests failed how often. And it makes the archive of a release by
 `make distcheck` (`tools/ci/archive.sh`): a new file has to be named in a makefile, or it is not in there.
+It also runs the suite once with AddressSanitizer and UndefinedBehaviorSanitizer in everything (`tools/ci/sanitized.sh`),
+and every process that has something to say fails it, a program that a test started among them.
 
 `tools/perf/` holds the measurement programs — decode and prefill timing, a
 per-kernel breakdown, and what the device will actually move. Built only with

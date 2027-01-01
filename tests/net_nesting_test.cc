@@ -48,7 +48,17 @@ static void ok(const std::string& what, bool good) {
 }
 
 /** What std::thread gives on macOS, and there is no way to ask it for more. */
-static const std::size_t STACK = 512 * 1024;
+static const std::size_t STACK = 512 * 1024
+#if defined(__SANITIZE_ADDRESS__)
+    // Which puts something around each variable. There it is for what else is
+    // wrong, and not for how much this takes.
+    * 8
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    * 8
+#endif
+#endif
+    ;
 
 static void on_a_thread(std::function<void()> f) {
     pthread_attr_t how;
