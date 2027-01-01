@@ -124,7 +124,10 @@ static void as_it_was() {
     const auto is = [](int have) {
         std::string all;
 
-        for(const colours::ink& k : colours::on(colours::choice(), have)) all += colours::spell(k) + "; ";
+        colours::choice c;
+        c.set = "classic";
+
+        for(const colours::ink& k : colours::on(c, have)) all += colours::spell(k) + "; ";
 
         return all;
     };
@@ -142,7 +145,7 @@ static void what_may_be_said() {
     const auto set = [](const std::string& text) { colours::choice c; const std::string why = colours::choose(text, c); return why.empty() ? colours::spell(c) : "no"; };
 
     for(const auto& [said, is] : std::vector<std::pair<std::string, std::string> >{
-            { "warm", "warm dark" }, { "light", "classic light" }, { "cool light", "cool light" }, { "light pro", "pro light" }, { " pro  dark ", "pro dark" },
+            { "warm", "warm dark" }, { "light", "pro light" }, { "dark", "pro dark" }, { "classic", "classic dark" }, { "cool light", "cool light" }, { "light pro", "pro light" }, { " pro  dark ", "pro dark" },
             { "", "no" }, { "hot", "no" }, { "warm cool", "no" }, { "warm light dark", "no" }, { "warm light x", "no" } })
         ok("colors = " + said, set(said) == is, set(said));
 
@@ -165,6 +168,8 @@ static void what_may_be_said() {
     ok("one colour for a mode is the block's", one("mode-auto", "208") == "16 on 208" && one("mode-auto", "white on red") == "white on red" && one("mode-auto", "default") == "default",
        one("mode-auto", "208"));
 
+    ok("and with nothing said it is pro, for a dark background", colours::spell(colours::choice()) == "pro dark", colours::spell(colours::choice()));
+
     colours::choice c;
     colours::choose("heading", "99", c);
     colours::choose("warm", c);
@@ -177,6 +182,14 @@ static void what_may_be_said() {
     colours::choose("code", "220", c);
     ok("one that a terminal does not have is the nearest", of(colours::on(c, 16), part::code).fg == 11 && of(colours::on(c, 8), part::code).fg == 3,
        colours::spell(of(colours::on(c, 16), part::code)) + " " + colours::spell(of(colours::on(c, 8), part::code)));
+
+    for(const bool light : { false, true }) {
+        colours::choice pro;
+        pro.light = light;
+
+        ok("a grey heading has a line under it where there are no shades" + std::string(light ? ", on white too" : ""),
+           of(colours::on(pro, 16), part::heading) == colours::ink() && of(colours::on(pro, 8), part::heading) == colours::ink() && of(colours::on(pro, 256), part::heading).fg > 15);
+    }
 
     c.light = true;
     ok("  that can be read there", of(colours::on(c, 16), part::code).fg != 11 && of(colours::on(c, 16), part::code).fg != 3, colours::spell(of(colours::on(c, 16), part::code)));

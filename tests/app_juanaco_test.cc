@@ -295,6 +295,15 @@ struct place {
     std::string url;
 };
 
+/** The colours of before there was a choice, for a section that looks at them:
+ *  the terminal's own, and another for each thing (#531). */
+struct in_classic {
+    explicit in_classic(const place& at) : config(at.config) { std::ofstream(config) << "colors = classic\n"; }
+    ~in_classic() { std::remove(config.c_str()); }
+
+    std::string config;
+};
+
 static void skeleton(place& at) {
     const std::string& prog = at.prog;
 
@@ -801,6 +810,8 @@ static void words(place& at) {
 }
 
 static void styles(place& at) {
+    const in_classic colours(at);
+
     const std::string& prog = at.prog;
     tests::script& sc = at.sc;
     const std::string& url = at.url;
@@ -2013,6 +2024,8 @@ static void wide_prompt(place& at) {
 }
 
 static void bright_colours(place& at) {
+    const in_classic colours(at);
+
     const std::string& prog = at.prog;
     tests::script& sc = at.sc;
     const std::string& url = at.url;
@@ -2221,12 +2234,14 @@ static void chosen_colours(place& at) {
     }
 
     {
-        // What has happened to a file is not as what a build says.
-        std::unique_ptr<tests::pty> p = start("colors = pro\n", { "--yes" });
+        // Which it is with nothing said. And what has happened to a file is not
+        // as what a build says.
+        std::unique_ptr<tests::pty> p = start("", { "--yes" });
 
         sc.content = tests::listing("new.txt", "hello\n");
         enter(*p, "write it");
-        ok("in pro a file that was written has a colour, and a note has none", looks(*p, "** created new.txt", "bold 38;5;114") && shown(*p).style("-- asking http") == "38;5;245",
+        ok("with nothing said it is pro: greys", looks(*p, "> write it", "bold 38;5;255") && shown(*p).behind(STATUS_ROW, " edits") == "48;5;221", shown(*p).style("> write it"));
+        ok("  a file that was written has a colour, and a note has none", looks(*p, "** created new.txt", "bold 38;5;114") && shown(*p).style("-- asking http") == "38;5;245",
            shown(*p).style("** created new.txt") + shown(*p).dump());
         quit(*p);
     }
@@ -2259,6 +2274,8 @@ static void chosen_colours(place& at) {
 }
 
 static void the_mode(place& at) {
+    const in_classic colours(at);
+
     std::cout << "\nask, edits and auto are told apart by colour (#660):\n";
 
     tests::tree tr;
@@ -4560,6 +4577,8 @@ static void limits_and_headers(place& at) {
 }
 
 static void tables_and_headings(place& at) {
+    const in_classic colours(at);
+
     const std::string& prog = at.prog;
     tests::script& sc = at.sc;
     const std::string& url = at.url;

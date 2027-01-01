@@ -68,7 +68,7 @@ const set SETS[] = {
     { "pro",     true,  { 232,   235,    24,  239, 239,  22,  242, 94 },  { 250, 221, 208 } },
 };
 
-/** What juanaco has always been drawn in. The terminal's own palette, in the
+/** What juanaco was drawn in before there was a choice. The terminal's own palette, in the
  *  bright half of it where there is one, so that a theme decides (#517). */
 palette classic(int colours) {
     const int bright = colours >= 16 ? 8 : 0;
@@ -103,14 +103,20 @@ palette classic(int colours) {
     return p;
 }
 
+bool is_grey(int c) {
+    const std::array<int, 3> is = rgb(c);
+    const auto ends = std::minmax_element(is.begin(), is.end());
+
+    return *ends.second - *ends.first <= 40;
+}
+
 /** The nearest of the first `colours`, a grey for a grey and a colour for a
  *  colour; of text, one that is not lost on what is behind it. */
 int nearest(int c, int colours, bool text, bool light) {
     if(c < colours) return c;
 
     const std::array<int, 3> want = rgb(c);
-    const auto ends = std::minmax_element(want.begin(), want.end());
-    const bool grey = *ends.second - *ends.first <= 40;
+    const bool grey = is_grey(c);
 
     int best = -1;
     long least = 0;
@@ -171,7 +177,7 @@ std::string listed(const std::vector<std::string>& all) {
 
 const char* name_of(part p) { return NAMES[std::size_t(p)]; }
 
-std::vector<std::string> sets() { return { "classic", "warm", "cool", "pro" }; }
+std::vector<std::string> sets() { return { "pro", "warm", "cool", "classic" }; }
 
 std::vector<std::string> parts() { return std::vector<std::string>(NAMES, NAMES + PARTS); }
 
@@ -195,7 +201,7 @@ std::string choose(const std::string& text, choice& c) {
 
     if(set.empty() && ground.empty()) return "is " + listed(sets()) + ", and dark or light after it";
 
-    c.set = set.empty() ? "classic" : set;
+    c.set = set.empty() ? DEFAULT : set;
     c.light = ground == "light";
 
     return "";
@@ -241,7 +247,13 @@ palette on(const choice& c, int colours) {
     for(const set& s : SETS) {
         if(c.set != s.name || c.light != s.light) continue;
 
-        for(std::size_t i = 0; i < 8; i++) p[i].fg = nearest(s.text[i], colours, true, c.light);
+        for(std::size_t i = 0; i < 8; i++) {
+            // A grey one is as what is in bold, where there are no shades, so it
+            // is left with none and has a line under it.
+            if(part(i) == part::heading && colours < 256 && is_grey(s.text[i])) continue;
+
+            p[i].fg = nearest(s.text[i], colours, true, c.light);
+        }
 
         // With fewer colours the three would not be told apart, and classic's are.
         if(colours >= 256) for(std::size_t i = 0; i < 3; i++) p[8 + i].bg = s.modes[i];

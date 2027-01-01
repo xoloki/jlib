@@ -58,9 +58,12 @@ struct ink {
 
 typedef std::array<ink, PARTS> palette;
 
+/** The set that there is when none is said (Joey, 2027-01-01). */
+inline const char* const DEFAULT = "pro";
+
 /** What has been chosen: a set, which there is twice, and what is otherwise. */
 struct choice {
-    std::string set = "classic";
+    std::string set = DEFAULT;
     bool light = false;                 ///< for a light background
     std::map<part, ink> own;            ///< whatever the set has
 
@@ -74,7 +77,7 @@ std::vector<std::string> parts();
 
 /**
  * `warm`, `light`, or `warm light`, in either order: what is not said is
- * `classic`, and `dark`.
+ * `pro`, and `dark`.
  *
  * @return why it is none, or empty
  */
