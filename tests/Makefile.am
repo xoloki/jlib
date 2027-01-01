@@ -151,6 +151,7 @@ TESTS = \
 	sys_servent_test \
 	sys_run_test \
 	sys_stream_test \
+	sys_hardened_test \
 	sys_socket_test \
 	sys_sigpipe_test \
 	sys_tls_sigpipe_test \
@@ -419,6 +420,12 @@ sys_sync_test_LDADD   = $(JSYS_LA)
 
 sys_servent_test_SOURCES = sys_servent_test.cc
 sys_servent_test_LDADD   = $(JSYS_LA)
+
+# Linked as a library's user is, and it looks at the libraries too.
+sys_hardened_test_SOURCES = sys_hardened_test.cc
+sys_hardened_test_CXXFLAGS = $(PIE_CXXFLAGS)
+sys_hardened_test_LDFLAGS = $(PIE_LDFLAGS)
+sys_hardened_test_LDADD   = $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 
 sys_socket_test_SOURCES = sys_socket_test.cc
 # OPENSSL_LIBS since the silent-server handshake test uses sslstream.  macOS

@@ -144,6 +144,129 @@ AX_CHECK_COMPILE_FLAG([-Wno-comment],
                       [OBJCXXFLAGS="$OBJCXXFLAGS -Wno-comment"], [], [-Werror])
 AC_LANG_POP([Objective C++])
 
+dnl ------------------------------------------------------------------
+dnl Hardening
+dnl ------------------------------------------------------------------
+dnl
+dnl What a distribution asks of its packages, for who builds this by hand as
+dnl well: a mistake in here ends the program, where it can, and does not go on
+dnl with whatever was in memory.  Most of jlib reads what strangers send.
+dnl
+dnl What is there already, by the compiler's own default or by the flags that
+dnl somebody gives, is left as it is.  A build with a sanitizer gets the bounds
+dnl checks and no more.  Those it has not got: s[3] of a string_view of three, in
+dnl a string of six, is all the same to it.  And what ends a program here is what
+dnl a stranger could end a server with, so it is for the fuzzers to find.  The
+dnl rest it sees better, and the two are in each other's way.
+AC_ARG_ENABLE([hardening],
+  [AS_HELP_STRING([--disable-hardening],
+     [build without bounds checks, stack protection and the like])],
+  [], [enable_hardening=yes])
+
+jlib_harden_has=
+PIE_CXXFLAGS=
+PIE_LDFLAGS=
+
+AS_IF([test "x$enable_hardening" = xyes], [
+  dnl The library's own: v[i] of a vector that is shorter, front() of an empty
+  dnl string.  Measured: nothing with libc++, whose cheapest kind this is, and up
+  dnl to three tenths with libstdc++ in what the abnf parser does.  In CPPFLAGS,
+  dnl so that the Objective-C++ has it too.
+  AC_MSG_CHECKING([for the bounds checks of the C++ library])
+  AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <version>
+#if !defined(_LIBCPP_VERSION) || defined(__GLIBCXX__)
+#error no
+#endif]], [])],
+    [jlib_checks=_LIBCPP_HARDENING_MODE
+     jlib_checks_are=_LIBCPP_HARDENING_MODE_FAST],
+    [AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <version>
+#ifndef __GLIBCXX__
+#error no
+#endif]], [])],
+      [jlib_checks=_GLIBCXX_ASSERTIONS
+       jlib_checks_are=1],
+      [jlib_checks=])])
+  AS_IF([test "x$jlib_checks" != x],
+    [AS_CASE([" $CPPFLAGS $CXXFLAGS "], [*"$jlib_checks"*], [],
+       [CPPFLAGS="$CPPFLAGS -D$jlib_checks=$jlib_checks_are"])
+     jlib_harden_has="$jlib_harden_has bounds"])
+  AC_MSG_RESULT([${jlib_checks:-none}])
+])
+
+AS_CASE([" $CXXFLAGS "], [*-fsanitize=*],
+  [AS_IF([test "x$enable_hardening" = xyes], [enable_hardening=sanitizer])])
+
+AS_IF([test "x$enable_hardening" = xyes], [
+  dnl The C library's, of which there are more kinds with glibc than macOS has on
+  dnl by itself.  They need an optimizer, and without one glibc says so.
+  AS_CASE([$host_os], [darwin*], [], [
+    AC_MSG_CHECKING([whether to ask for _FORTIFY_SOURCE])
+    jlib_save_CPPFLAGS="$CPPFLAGS"
+    jlib_save_CXXFLAGS="$CXXFLAGS"
+    CXXFLAGS="$CXXFLAGS -Werror"
+    AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <cstring>
+#ifndef _FORTIFY_SOURCE
+#error no
+#endif]], [])],
+      [AC_MSG_RESULT([it is on])
+       jlib_harden_has="$jlib_harden_has fortify"],
+      [CPPFLAGS="$CPPFLAGS -D_FORTIFY_SOURCE=3"
+       AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <cstring>]], [])],
+         [AC_MSG_RESULT([yes])
+          jlib_save_CPPFLAGS="$CPPFLAGS"
+          jlib_harden_has="$jlib_harden_has fortify"],
+         [AC_MSG_RESULT([no])])])
+    CPPFLAGS="$jlib_save_CPPFLAGS"
+    CXXFLAGS="$jlib_save_CXXFLAGS"])
+
+  dnl A return address that was written over, a stack that grew into something
+  dnl else, and a jump to where no function begins.  Each only where the compiler
+  dnl has it without a word.
+  m4_foreach_w([jlib_flag], [-fstack-protector-strong -fstack-clash-protection], [
+    AX_CHECK_COMPILE_FLAG(jlib_flag,
+      [CXXFLAGS="$CXXFLAGS jlib_flag"
+       OBJCXXFLAGS="$OBJCXXFLAGS jlib_flag"
+       AS_CASE([jlib_flag], [*protector*], [jlib_harden_has="$jlib_harden_has stack"])], [], [-Werror])])
+
+  AS_CASE([$host],
+    [x86_64-*-linux*],
+      [AX_CHECK_COMPILE_FLAG([-fcf-protection],
+         [CXXFLAGS="$CXXFLAGS -fcf-protection"], [], [-Werror])],
+    [aarch64-*-linux*],
+      [AX_CHECK_COMPILE_FLAG([-mbranch-protection=standard],
+         [CXXFLAGS="$CXXFLAGS -mbranch-protection=standard"], [], [-Werror])])
+
+  dnl The tables that the linker made are read-only before the program begins.
+  dnl macOS has no such flags, and does it by itself.
+  AC_MSG_CHECKING([whether the linker takes -z relro and -z now])
+  jlib_save_LDFLAGS="$LDFLAGS"
+  LDFLAGS="$LDFLAGS -Wl,-z,relro -Wl,-z,now"
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([], [])],
+    [AC_MSG_RESULT([yes])
+     jlib_harden_has="$jlib_harden_has relro"],
+    [AC_MSG_RESULT([no])
+     LDFLAGS="$jlib_save_LDFLAGS"])
+
+  dnl A program at another address each time.  For jlib/apps only: libtool has its
+  dnl own way with a library, and -pie in LDFLAGS would be in the way of that.
+  AC_MSG_CHECKING([whether programs are made to be put anywhere])
+  AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#if !defined(__PIE__) && !defined(__APPLE__)
+#error no
+#endif]], [])],
+    [AC_MSG_RESULT([yes])
+     jlib_harden_has="$jlib_harden_has pie"],
+    [AS_IF([test "x$enable_shared" != xno],
+       [PIE_CXXFLAGS=-fPIE
+        PIE_LDFLAGS=-pie
+        jlib_harden_has="$jlib_harden_has pie"])
+     AC_MSG_RESULT([${PIE_LDFLAGS:-no}])])
+
+  AC_DEFINE([JLIB_HARDENED], [1], [built with what configure calls hardening])
+])
+
+AC_SUBST([PIE_CXXFLAGS])
+AC_SUBST([PIE_LDFLAGS])
+
 AX_PTHREAD([], [AC_MSG_ERROR([a working pthread implementation is required])])
 LIBS="$PTHREAD_LIBS $LIBS"
 CXXFLAGS="$CXXFLAGS $PTHREAD_CFLAGS"
@@ -453,6 +576,7 @@ AC_MSG_NOTICE([
 
     host ................. $host
     C++ standard ......... C++20 ($CXX)
+    hardening ............ $enable_hardening:${jlib_harden_has:- none}
 
   required
     json-c ............... yes
