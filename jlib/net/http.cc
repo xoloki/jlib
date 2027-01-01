@@ -198,8 +198,8 @@ namespace {
         std::unique_ptr<sys::socketstream> sock;
 
         // The library default is no read timeout, for the reason written down
-        // in sys.hh: Imap4::idle() is supposed to sit on a quiet socket for
-        // half an hour.  An HTTP client is not, and this is the caller that
+        // in sys.hh: an IMAP client that waits for news is supposed to sit on a
+        // quiet socket for half an hour.  An HTTP client is not, and this is the caller that
         // knows its own timing.
         //
         // **In the constructor, which is where it connects** and handshakes.

@@ -199,7 +199,7 @@ namespace jlib {
 
             if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << req << std::endl;
 
-            sock << req << ENDL << std::flush;
+            say(sock, req);
 
             std::string ret;
             bool got = false;
@@ -207,7 +207,7 @@ namespace jlib {
             size = 0;
 
             for(;;) {
-                const std::string raw = imap::read(sock);
+                const std::string raw = heard(sock);
 
                 if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << raw;
 
@@ -302,10 +302,8 @@ namespace jlib {
 
             if(is_secure()) {
                 if(proxied) {
-                    sock.reset(new sys::sslproxystream(m_host,
-                                                         m_port,
-                                                         phost, 
-                                                         pport));
+                    sock.reset(new sys::sslproxystream(m_host, m_port, phost, pport,
+                                                         false, -1, m_timeout, m_cut));
                 } else {
                     // In the constructor because that is where the
                     // handshake is.
@@ -325,7 +323,8 @@ namespace jlib {
                 // tlsproxystream.
                 if(proxied) {
                     sock.reset(new sys::tlsproxystream(m_host, m_port,
-                                                   phost, pport, true));
+                                                   phost, pport, true,
+                                                   -1, m_timeout, m_cut));
                 } else {
                     sock.reset(new sys::tlsstream(m_host, m_port, true,
                                               -1, m_timeout, sys::address_check(), m_cut));
@@ -333,23 +332,16 @@ namespace jlib {
             }
             else {
                 if(proxied) {
-                    sock.reset(new sys::proxystream(m_host,
-                                                      m_port,
-                                                      phost, 
-                                                      pport));
+                    sock.reset(new sys::proxystream(m_host, m_port, phost, pport,
+                                                      -1, m_timeout, m_cut));
                 } else {
-                    sock.reset(new sys::socketstream(m_host, m_port, -1, 0, sys::address_check(), m_cut));
+                    sock.reset(new sys::socketstream(m_host, m_port, -1, m_timeout, sys::address_check(), m_cut));
                 }
             }
 
             if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << "done opening"<<std::endl;
 
             sock->exceptions(std::ios_base::failbit | std::ios_base::badbit | std::ios_base::eofbit );
-
-            // The proxying paths do not take it in their constructors yet, so
-            // they get it here -- which covers the greeting below but not a
-            // handshake inside a constructor. The two direct paths pass it in.
-            if(m_timeout > 0) sock->set_timeout(m_timeout);
 
             // And not PREAUTH, which says that there is nobody to log in: from
             // whoever is in the middle, before STARTTLS, that would do away
@@ -409,7 +401,7 @@ namespace jlib {
                     std::cout << com << std::endl;
                 }
             }
-            sock << com << ENDL << std::flush;
+            say(sock, com);
 
             std::vector<std::string> ret;
 
@@ -418,12 +410,35 @@ namespace jlib {
             if(idle) {
                 if(getenv("JLIB_NET_IMAP4_DEBUG"))
                     std::cout << "DONE" << std::endl;
-                sock << "DONE" << ENDL << std::flush;
+                say(sock, "DONE");
 
                 for(const reply& r : replies(sock)) ret.push_back(r.raw);
             }
 
             return ret;
+        }
+
+        namespace {
+
+            /** What came of it, where the stream says only that it failed. */
+            std::string why(const sys::socketstream& sock, double timeout) {
+                if(!sock.timed_out()) return "the server hung up";
+
+                std::ostringstream o;
+                o << "the server has said nothing for " << timeout << " seconds";
+                return o.str();
+            }
+
+        }
+
+        std::string Imap4::heard(sys::socketstream& sock) const {
+            try { return imap::read(sock); }
+            catch(std::ios_base::failure&) { throw lost(why(sock, m_timeout)); }
+        }
+
+        void Imap4::say(sys::socketstream& sock, const std::string& line) const {
+            try { sock << line << ENDL << std::flush; }
+            catch(std::ios_base::failure&) { throw lost(why(sock, m_timeout)); }
         }
 
         Imap4::reply Imap4::next(sys::socketstream& sock) {
@@ -434,7 +449,7 @@ namespace jlib {
             // octets of message content -- and those octets may contain a line
             // that looks exactly like the tagged completion somebody is
             // waiting for.
-            r.raw = imap::read(sock);
+            r.raw = heard(sock);
 
             if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << r.raw << std::flush;
 
@@ -541,7 +556,7 @@ namespace jlib {
             std::vector<std::string> ret;
 
             if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << com << std::endl;
-            sock << com << ENDL << std::flush;
+            say(sock, com);
 
             for(const reply& r : replies(sock, true)) ret.push_back(r.raw);
 
@@ -553,7 +568,7 @@ namespace jlib {
             std::vector<std::string> ret;
 
             if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << "DONE" << std::endl;
-            sock << "DONE" << ENDL << std::flush;
+            say(sock, "DONE");
 
             for(const reply& r : replies(sock)) ret.push_back(r.raw);
 
@@ -575,7 +590,7 @@ namespace jlib {
 
             if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << com << std::endl;
 
-            sock << com << ENDL << std::flush;
+            say(sock, com);
 
             // A server that keeps issuing challenges and a responder that
             // keeps answering the same thing would spin here forever.  No
@@ -587,7 +602,7 @@ namespace jlib {
             std::vector<std::string> capabilities;
 
             for(;;) {
-                const std::string raw = imap::read(sock);
+                const std::string raw = heard(sock);
 
                 if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << raw;
 
@@ -630,7 +645,7 @@ namespace jlib {
                         throw;
                     }
 
-                    sock << util::base64::encode(answer) << ENDL << std::flush;
+                    say(sock, util::base64::encode(answer));
 
                     if(getenv("JLIB_NET_IMAP4_DEBUG"))
                         std::cout << "<" << answer.length() << " octets of "
@@ -703,7 +718,7 @@ namespace jlib {
         void Imap4::cancel_authenticate(sys::socketstream& sock) {
             if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << "*" << std::endl;
 
-            sock << "*" << ENDL << std::flush;
+            say(sock, "*");
 
             // Read to the tagged completion -- which is a BAD, since the
             // exchange was cancelled -- so the connection is left at a
@@ -712,7 +727,7 @@ namespace jlib {
             // and that one is the interesting one.
             try {
                 for(;;) {
-                    const imap::response r = imap::response::parse(imap::read(sock));
+                    const imap::response r = imap::response::parse(heard(sock));
 
                     if(r.type() == imap::response::kind::tagged) return;
 
@@ -830,15 +845,14 @@ namespace jlib {
                 std::cout << tag() << " APPEND " << imap::quote(path)
                           << " (" << flag << ") {" << data.length() << "}" << std::endl;
             }
-            sock << tag() << " APPEND " << imap::quote(path)
-                 << " (" << flag << ") {" << data.length() << "}" << ENDL << std::flush;
+            say(sock, tag() + " APPEND " + imap::quote(path) + " (" + flag + ") {" + std::to_string(data.length()) + "}");
 
             // Not a byte of the message before the server says to go ahead, and
             // nothing else it says is that.  One that has refused is reading
             // commands, and would take the message for some.
             replies(sock, true);
 
-            sock << data << ENDL << std::flush;
+            say(sock, data);
             if(getenv("JLIB_NET_IMAP4_DEBUG")) {
                 std::cout << data << std::endl;
             }
@@ -866,7 +880,7 @@ namespace jlib {
 
             if(getenv("JLIB_NET_IMAP4_DEBUG")) std::cout << com << std::endl;
 
-            sock << com << ENDL << std::flush;
+            say(sock, com);
 
             std::vector<imap::response> ret;
 

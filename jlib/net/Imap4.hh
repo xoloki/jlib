@@ -81,6 +81,16 @@ namespace jlib {
                 std::string m_msg;
             };
 
+            /**
+             * There is no connection any more, since the server has ended it or
+             * says nothing. No `exception`, which is what a server has refused:
+             * whoever takes one for a wrong password is not to take this for it.
+             * What goes wrong before there is one is the stream's to say.
+             */
+            class lost : public std::runtime_error {
+            public:
+                using std::runtime_error::runtime_error;
+            };
 
             /**
              * session state
@@ -155,31 +165,33 @@ namespace jlib {
             jlib::sys::socketstream* connect();
 
             /**
-             * How long a read or write may block, in seconds; 0 waits forever.
+             * How long the server may say nothing, in seconds; 0 waits forever.
              *
-             * **Forever is the default, and it is the wrong thing to leave it
-             * at.** A server that accepts the connection and then says nothing
-             * -- because it is wedged, or because it is waiting for a TLS
-             * handshake this end is not going to send -- leaves the client
-             * blocked with no way out. Nothing here notices; the connection is
-             * open and the read simply never returns.
+             * It is for each read and write and not for a command, so a long
+             * mail over a slow line is none of its business. To be set before
+             * connect(), for it is the greeting and the handshake that a server
+             * is most likely not to answer: one that is waiting for TLS and one
+             * that is waiting for a greeting wait for each other, which is what
+             * a wrong port does.
              *
-             * That is not hypothetical. Pointing a STARTTLS session at an
-             * implicit-TLS port is exactly the case, and it cost the test suite
-             * three minutes per occurrence: each side waited for the other
-             * until *dovecot's* own login timeout closed the socket. Against a
-             * server with no such timeout it would have waited indefinitely.
+             * Then there is a `lost`, but for a handshake, and for a proxy that
+             * does not answer. Those are the stream's own exceptions, as is a
+             * certificate that is refused.
              *
-             * The default is unchanged rather than fixed because changing it
-             * changes behaviour for every existing caller; see the issue.
+             * Five minutes, unless it is said otherwise: a search of a large
+             * mailbox can take its time. Somebody who sits in front of it wants
+             * less.
+             *
+             * Who waits for news between idle_send() and idle_done() gives the
+             * socket another one meanwhile, since a server may have none for
+             * half an hour.
              */
             void set_timeout(double seconds) { m_timeout = seconds; }
             double get_timeout() const { return m_timeout; }
 
             /**
              * For another thread to end a connection with, whatever it is
-             * waiting for. To be set before connect(), and one for each. Not
-             * through a proxy, which does not take one yet.
+             * waiting for. To be set before connect(), and one for each.
              */
             void set_cutoff(const std::shared_ptr<jlib::sys::cutoff>& cut) { m_cut = cut; }
 
@@ -743,7 +755,13 @@ namespace jlib {
             jlib::util::URL m_url;
 
             /** Seconds a read or write may block; 0 is forever. */
-            double m_timeout = 0;
+            double m_timeout = 300;
+
+            /** One response, or a `lost`. */
+            std::string heard(jlib::sys::socketstream& sock) const;
+
+            /** One line, and sent. */
+            void say(jlib::sys::socketstream& sock, const std::string& line) const;
             std::shared_ptr<jlib::sys::cutoff> m_cut;
         };
         
