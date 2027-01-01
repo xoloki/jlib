@@ -39,6 +39,13 @@ for archive in $archives; do
         }' >&2 || exit 2
 done
 
+# And would it know that something was read past the end of a view, or the front
+# of nothing? AddressSanitizer does not. configure gives the library's own checks
+# to this build as well, and what they end is what a stranger could end a server
+# with. Asked of the archive, since a flag that got lost looks like a clean run.
+nm "$lib/util/.libs/libjutil.a" | grep -q -E "glibcxx_assert_fail|libcpp_verbose_abort" ||
+    { echo "libjutil.a is without the bounds checks of the C++ library" >&2; exit 2; }
+
 status=0
 ran=0
 
@@ -65,7 +72,7 @@ for source in tests/fuzz/*.cc; do
     # shellcheck disable=SC2086
     if ! clang++ -std=c++20 -g -O1 -fno-omit-frame-pointer -Wno-comment \
         -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
-        -I. -Ibuild-fuzz \
+        -D_GLIBCXX_ASSERTIONS -I. -Ibuild-fuzz \
         "$source" -o "/tmp/fuzz_$target" $archives \
         -lssl -lcrypto -ljson-c -lpthread
     then

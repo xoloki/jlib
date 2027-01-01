@@ -29,6 +29,8 @@ Build
     clang, arm64) and modern Linux (gcc 13).  Out-of-tree builds expected.
     libsigc++ and glibmm are gone, replaced by std:: and jlib/sys/signal.hh.
     OSS audio replaced by PortAudio; GLUT replaced by GLFW.
+    Hardened by default: reading past the end of a vector ends the program,
+    among others.  --disable-hardening turns that off.
 
 Parsing
     A new ABNF parser-combinator core, jlib/util/abnf.hh, with an RFC 5234

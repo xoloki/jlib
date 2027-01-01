@@ -4,6 +4,8 @@ JAI_LA = $(top_builddir)/jlib/ai/libjai.la
 
 AM_CPPFLAGS = -I$(top_srcdir) -DJLIB_APPS_VERSION='"$(PACKAGE_VERSION)"' \
 	$(GPGME_CFLAGS) $(SODIUM_CFLAGS) $(OPENSSL_CFLAGS) $(JSONC_CFLAGS) $(PORTAUDIO_CFLAGS)
+AM_CXXFLAGS = $(PIE_CXXFLAGS)
+AM_LDFLAGS  = $(PIE_LDFLAGS)
 
 # Every program below is gated on the conditionals its _LDADD needs.  The
 # libraries themselves are conditional, so an ungated program would fail at

@@ -131,10 +131,11 @@ Each pull request is built and tested on Linux, on x86-64 and arm64, by `.github
 
 Missing either of the last two used to be hard to read. Without pkg-config, `PKG_CHECK_MODULES` goes unexpanded and autoconf complains about an `AC_` macro nested inside one, 180 lines further down — "possibly undefined macro: AC_CHECK_LIB", which names a macro that is obviously defined. Without autoconf-archive it is worse: autoconf's pattern check does not cover `AX_`, so nothing is reported, autoreconf succeeds, and configure fails much later with "AX_PTHREAD: command not found". configure.ac now checks for both and names the package.
 
-For a list of options, `../configure --help`. Two worth knowing:
+For a list of options, `../configure --help`. Three worth knowing:
 
 | option | what it does |
 | --- | --- |
+| `--disable-hardening` | build without bounds checks in the C++ library, stack protection, `_FORTIFY_SOURCE` and the rest of what a distribution asks for. They are on by default. With a sanitizer only the bounds checks are |
 | `--enable-perf` | build `tools/perf`, the measurement programs. They need a model file and take minutes, so they are never run by `make check`. Read [tools/perf/README.md](tools/perf/README.md) first |
 
 Tests are plain `main()` programs registered in `TESTS` — no framework. Exit 77 means SKIP, which is how a test needing a display, an audio device, or a GGUF model file reports a machine without one. See [DOCKER](DOCKER) for building and testing on Linux.
