@@ -140,6 +140,10 @@ std::vector<std::string> words(const std::string& line);
  */
 bool read_key(const std::string& command, std::string& key, std::string& why);
 
+/** The one word that is in `out`, without the space around it, or why that is no
+ *  key, which begins with `whose`: `pass printed`. What it was is not said. */
+bool one_token(const std::string& out, const std::string& whose, std::string& key, std::string& why);
+
 /**
  * Whether a key may be sent to `url` (#497): over https, which jlib checks
  * the certificate and host name of, or to this machine. A bearer key on plain

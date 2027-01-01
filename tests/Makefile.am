@@ -199,6 +199,7 @@ TESTS = \
 	app_session_test \
 	app_settings_test \
 	app_colours_test \
+	app_keeping_test \
 	app_jcode_run_test \
 	app_jynx_run_test \
 	app_version_test \
@@ -732,6 +733,14 @@ app_settings_test_LDADD    = $(JAI_LA) $(JUTIL_LA) $(JSYS_LA)
 # What juanaco is drawn in, and that it can be read (#531).
 app_colours_test_SOURCES  = app_colours_test.cc $(top_srcdir)/jlib/apps/harness/colours.cc
 app_colours_test_CPPFLAGS = $(AM_CPPFLAGS)
+
+# Which server juanaco's key is for (#704).
+app_keeping_test_SOURCES  = app_keeping_test.cc $(top_srcdir)/jlib/apps/harness/keeping.cc $(top_srcdir)/jlib/apps/harness/settings.cc \
+                            $(top_srcdir)/jlib/apps/harness/colours.cc $(top_srcdir)/jlib/apps/harness/rules.cc \
+                            $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc $(top_srcdir)/jlib/apps/harness/lend.cc \
+                            $(top_srcdir)/jlib/apps/harness/monitor.cc
+app_keeping_test_CPPFLAGS = $(AM_CPPFLAGS)
+app_keeping_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # jcode end to end: the program, against a scripted endpoint, with no model.
 app_jcode_run_test_SOURCES = app_jcode_run_test.cc scripted.hh

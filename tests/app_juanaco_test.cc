@@ -48,6 +48,8 @@
 // endpoint delays its chunks, and the assertions are about what is on screen
 // *before* the reply has finished.
 
+#include "confined.hh"
+#include "keychain.hh"
 #include "sandboxed.hh"
 #include "pty.hh"
 #include "scripted.hh"
@@ -5481,6 +5483,148 @@ static void a_key(place& at) {
     }
 }
 
+static void a_kept_key(place& at) {
+    tests::script& sc = at.sc;
+
+    std::cout << "\na key that juanaco keeps itself (#704):\n";
+
+    tests::tree tr;
+
+    sc.content = "Yes.";
+    sc.models_key = "sk-test-KEY456";
+
+    const auto run = [&](const std::vector<std::string>& extra, const std::string& typed, int& status) {
+        std::vector<std::string> argv = { at.prog, "--root", tr.path, "--instructions", "" };
+        argv.insert(argv.end(), extra.begin(), extra.end());
+
+        tests::pty p(argv, ROWS, 200);
+
+        if(!typed.empty()) { p.expect("it is not shown", 10.0); p.send(typed + "\r"); }
+
+        status = p.wait_for_exit(20.0);
+        status = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+
+        return p.seen();
+    };
+
+    const auto config = [&](const std::string& text) { std::ofstream(at.config) << text; };
+
+    // A prompt, and what it was sent with.
+    const auto sent = [&](const std::vector<std::string>& extra, tests::script& to, std::string& seen) {
+        std::vector<std::string> argv = { at.prog, "--root", tr.path, "--instructions", "", "--model", "m" };
+        argv.insert(argv.end(), extra.begin(), extra.end());
+
+        to.last_authorization = to.models_authorization = "unset";
+
+        tests::pty p(argv, ROWS, COLS);
+        until(p, [](const tests::vt& v) { return v.shows("offered: ") || v.shows("could not list"); }, 10.0);
+
+        const int n = to.requests + 1;
+        enter(p, "anything");
+        until(p, [&](const tests::vt& v) { return to.requests >= n && v.row(STATUS_ROW).find("idle") != std::string::npos; }, 20.0);
+
+        p.send("/quit\r");
+        p.wait_for_exit(10.0);
+        seen = p.seen();
+
+        return to.last_authorization + " " + to.models_authorization;
+    };
+
+    int status = 0;
+    std::string seen;
+
+    // A server that is not the config's.
+    tests::script other;
+    other.content = "Yes.";
+    sys::server server(0, [&other](sys::socketstream& s, const sys::peer&) { tests::serve(s, other); }, "127.0.0.1");
+    server.on_error([](const std::exception&, const sys::peer&) {});
+    std::thread serving([&server] { server.run(); });
+    const std::string elsewhere = "http://127.0.0.1:" + std::to_string(server.port()) + "/v1";
+
+    // **The config's command is for the config's server.**
+    tr.put("key.sh", "#!/bin/sh\ntouch " + tr.path + "/was-run\necho sk-test-KEY456\n");
+    ::chmod((tr.path + "/key.sh").c_str(), 0755);
+    config("url = " + at.url + "\nkey-command = " + tr.path + "/key.sh\n");
+
+    ok("a command in the config is for the server of the config", sent({}, sc, seen) == "Bearer sk-test-KEY456 Bearer sk-test-KEY456", sc.last_authorization);
+
+    std::remove((tr.path + "/was-run").c_str());
+
+    ok("  and for no other: nothing is sent there", sent({ "--url", elsewhere }, other, seen) == " ", other.last_authorization + " " + other.models_authorization);
+    ok("  nor is it run, and that is said", ::access((tr.path + "/was-run").c_str(), F_OK) != 0 && seen.find("no key is sent") != std::string::npos, seen);
+    ok("  unless it is said beside it", sent({ "--url", elsewhere, "--key-command", tr.path + "/key.sh" }, other, seen) == "Bearer sk-test-KEY456 Bearer sk-test-KEY456", other.last_authorization);
+
+    // What was written where it ought not to be is not said again.
+    for(const std::string line : { "key = sk-test-SECRET", "key = hunter-SECRET", "key-command = sk-test-SECRET" }) {
+        config(line + "\n");
+        seen = run({}, "", status);
+        ok("a key itself in the config is refused, and not repeated: " + line.substr(0, line.find(' ')), status == 1 && seen.find("config:1: key") != std::string::npos &&
+           seen.find("never the key itself") != std::string::npos && seen.find("SECRET") == std::string::npos, seen);
+    }
+
+    {
+        // Nobody's but this test's, and only as long as this is there.
+        const tests::own_keychain own;
+
+        if(!own.there()) {
+            config("key = keychain\n");
+            seen = run({ "--url", at.url }, "", status);
+            ok("with no keychain that is said", status == 1 && (seen.find("there is nowhere here") != std::string::npos || tests::confined()), seen);
+            std::cout << "  (no keychain to try it on)\n";
+        }
+        else {
+            config("url = " + at.url + "\n");
+
+            seen = run({ "--set-key" }, "sk-test-WRONG", status);
+            ok("a key that the server does not take is not kept", status == 1 && seen.find("does not take it: invalid key. Nothing is kept") != std::string::npos, seen);
+            ok("  and is not shown", seen.find("WRONG") == std::string::npos, seen);
+
+            seen = run({ "--set-key" }, "sk-test KEY456", status);
+            ok("nor is what is no key", status == 1 && seen.find("what you typed was more than one word") != std::string::npos && seen.find("KEY456") == std::string::npos, seen);
+
+            seen = run({ "--forget-key" }, "", status);
+            ok("so there is none to forget", status == 1 && seen.find("there is none for http://127.0.0.1:") != std::string::npos, seen);
+
+            seen = run({ "--set-key" }, "  sk-test-KEY456 ", status);
+            ok("one that it takes is kept, for it alone", status == 0 && seen.find(" takes it") != std::string::npos && seen.find("for juanaco alone and for http://127.0.0.1:") != std::string::npos, seen);
+            ok("  with what to write in the config, and the key is not shown", seen.find("key = keychain") != std::string::npos && seen.find("KEY456") == std::string::npos, seen);
+
+            config("url = " + at.url + "\nkey = keychain\n");
+
+            ok("and then it is sent", sent({}, sc, seen) == "Bearer sk-test-KEY456 Bearer sk-test-KEY456", sc.last_authorization + " " + sc.models_authorization);
+            ok("  which the opening notes say, and nothing says the key", seen.find("a key from the keychain") != std::string::npos && seen.find("KEY456") == std::string::npos, seen);
+
+            ok("  not to another server", sent({ "--url", elsewhere }, other, seen) == " " && seen.find("no key is sent") != std::string::npos, other.last_authorization);
+
+            // And whoever has the config be theirs has none for their server.
+            config("url = " + elsewhere + "\nkey = keychain\n");
+            seen = run({}, "", status);
+            ok("  by another config either", status == 1 && seen.find("there is none in the keychain for http://127.0.0.1:" + std::to_string(server.port())) != std::string::npos, seen);
+
+            config("url = " + at.url + "\nkey = keychain\n");
+
+            // A variable that anybody can set has it all written down.
+            ::setenv("JLIB_NET_HTTP_DEBUG", "1", 1);
+            sent({}, sc, seen);
+            ::unsetenv("JLIB_NET_HTTP_DEBUG");
+            ok("  and what is written down of a request is without it", seen.find("authorization: (not shown)") != std::string::npos && seen.find("KEY456") == std::string::npos, seen.substr(0, 1500));
+
+            seen = run({ "--forget-key" }, "", status);
+            ok("it can be forgotten", status == 0 && seen.find("is gone from the keychain") != std::string::npos, seen);
+
+            seen = run({}, "", status);
+            ok("  and then it says how to have another", status == 1 && seen.find("juanaco --set-key") != std::string::npos, seen);
+        }
+    }
+
+    std::remove(at.config.c_str());
+    sc.models_key.clear();
+
+    other.closing = true;
+    server.stop();
+    serving.join();
+}
+
 static void add_and_drop(place& at) {
     const std::string& prog = at.prog;
     tests::script& sc = at.sc;
@@ -7873,6 +8017,7 @@ int main(int argc, char** argv) {
         { "follow-up", follow_up },
         { "tool-calls", tool_calls },
         { "a-key", a_key },
+        { "a-kept-key", a_kept_key },
         { "add-and-drop", add_and_drop },
         { "skills", skills },
         { "instructions", instructions },

@@ -616,6 +616,10 @@ struct options {
     std::string key_command;
     std::string key;
 
+    /** Whether it is in the keychain, by juanaco's own hand (#704), and not a
+     *  program's to print. */
+    bool key_kept = false;
+
     /**
      * What a model costs, in dollars for a million tokens, by its name (#501).
      * From the config and nowhere else: a table of ours would be wrong before

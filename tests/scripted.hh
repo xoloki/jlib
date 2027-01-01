@@ -166,6 +166,9 @@ struct script {
      * what it was, the last time, in a listing and in a completion.
      */
     std::string models_need;
+
+    /** The only key that it is listed for, or any. */
+    std::string models_key;
     std::string models_sent;
     std::string last_sent;
 
@@ -263,6 +266,7 @@ struct script {
         counted = 0;
         hang = fails = false;
         models_need.clear();
+        models_key.clear();
         calls.clear();
         calls_as_text = calls_each_prompt = false;
         asks = nullptr;
@@ -525,6 +529,14 @@ inline void serve(sys::socketstream& s, script& sc) {
             const bool enough = sc.models_need.empty() || q.fields().has(sc.models_need);
 
             sc.models_sent = q.fields().get(sc.models_need);
+
+            if(!sc.models_key.empty() && sc.models_authorization != "Bearer " + sc.models_key) {
+                const std::string no = "{\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid key\"}}";
+
+                s << "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: " << no.size() << "\r\nConnection: keep-alive\r\n\r\n" << no << std::flush;
+
+                continue;
+            }
 
             const std::string list =
                 enough ? ai::openai::models(sc.models, 0)
