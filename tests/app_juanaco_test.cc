@@ -5567,9 +5567,12 @@ static void a_kept_key(place& at) {
         const tests::own_keychain own;
 
         if(!own.there()) {
-            config("key = keychain\n");
-            seen = run({ "--url", at.url }, "", status);
+            config("url = " + at.url + "\nkey = keychain\n");
+            seen = run({}, "", status);
             ok("with no keychain that is said", status == 1 && (seen.find("there is nowhere here") != std::string::npos || tests::confined()), seen);
+
+            seen = run({ "--set-key" }, "", status);
+            ok("  and no key is asked for that could not be kept", status == 1 && seen.find("it is not shown") == std::string::npos && seen.find("key-command") != std::string::npos, seen);
             std::cout << "  (no keychain to try it on)\n";
         }
         else {
