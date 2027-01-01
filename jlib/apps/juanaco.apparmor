@@ -1,66 +1,143 @@
-# For Ubuntu, since 24.04: there a program can make a sandbox only if AppArmor
-# has a profile for it that says so, and what juanaco and jcode run for a model
-# is run in one (#520). With no profile they ask about each command.
+# Lets juanaco and jcode make a sandbox where AppArmor keeps user namespaces from
+# programs that have no profile, as Ubuntu does since 24.04.
 #
-# **What it gives, it gives to their own bwrap and to nothing else.** The usual
-# kind, `flags=(unconfined)` and `userns`, would be passed on to all that they
-# start, and so to what a model has them run outside of the sandbox.
+# Copyright (c) 2026 Joey Yandle <xoloki@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
 #
-#     /etc/apparmor.d/juanaco, and then: apparmor_parser -r /etc/apparmor.d/juanaco
+# This file confines nobody: bubblewrap does that. It says who may make a user
+# namespace, and that is bubblewrap, when one of our programs has started it.
 #
-# It goes by where they are, so one that is somewhere else has none.
+#   juanaco           our programs. No user namespace.
+#   juanaco-setup     bubblewrap, while it builds the sandbox. It may make one.
+#   juanaco-command   what runs in the sandbox. Always together with
+#                     juanaco-setup, and then only what both allow is allowed.
+#
+# Whatever else our programs start leaves this file, and is as it would be if a
+# shell had started it.
+#
+# A profile refuses each kind of thing that it has no rule for. So most of the
+# rules here only say that something is as free as it was.
+
+# The kinds of rules that this was written for. A kernel that knows of more does
+# not refuse those to us.
 abi <abi/4.0>,
+
+# For what an administrator adds: @{HOME} and the like.
 include <tunables/global>
 
-# They are held to nothing by this, and may not make a sandbox by themselves.
-profile juanaco /usr/bin/{juanaco,jcode} flags=(attach_disconnected,mediate_deleted) {
-  allow capability,
-  allow file rwlkm /{**,},
-  allow network,
-  allow unix,
-  allow ptrace,
-  allow signal,
-  allow mqueue,
-  allow io_uring,
-  allow dbus,
+# Both flags are for files that have no path as seen from here, which would be
+# refused whatever the rules say. The first is for one that was opened outside of
+# a mount namespace and is used inside, as standard input is. The second is for
+# one that was deleted and is still open, which is how we hand over input.
+profile juanaco /usr/bin/{juanaco,jcode} flags=(attach_disconnected, mediate_deleted) {
 
-  # As it would be if somebody else had started it.
-  allow /** ux,
-  allow /usr/bin/bwrap px -> juanaco-bwrap,
+    # Bubblewrap, and nothing else, goes where user namespaces are allowed. There
+    # must be no pattern in this path: that is why it wins over the rule below.
+    # A small p, since a capital one takes TMPDIR and LD_LIBRARY_PATH out of the
+    # environment, and the command in the sandbox is to have those.
+    # Whoever starts us with LD_PRELOAD gets into bubblewrap by that, and so past
+    # Ubuntu's restriction, to where a system without it has everybody.
+    /usr/bin/bwrap px -> juanaco-setup,
 
-  include if exists <local/juanaco>
+    # Everything else gets the profile that the system has for it, or none. It
+    # must not stay in this one, nor get anything from it.
+    /{,**} pux,
+
+    # All files: to read, write, lock, and map as code. And to link, with no
+    # condition on what the two names may do.
+    /{,**} rwkm,
+    link /{,**} -> /{,**},
+
+    # Sockets of every kind, and message queues.
+    network,
+    unix,
+    dbus,
+    mqueue,
+    io_uring,
+
+    # Signals and tracing, both ways. The other side has to allow it as well,
+    # and one with no profile always does.
+    signal,
+    ptrace,
+
+    # Only of use to root, who had all of this without a profile.
+    capability,
+    mount,
+    remount /{,**},
+    umount /{,**},
+    pivot_root,
+
+    # Two things are left out on purpose. There is no userns: our programs need
+    # none. And there is no change_profile, with which this could turn into
+    # juanaco-setup without starting bubblewrap.
+
+    include if exists <local/juanaco>
 }
 
-# Which makes one, and lets go of all that it took to do that.
-profile juanaco-bwrap flags=(attach_disconnected,mediate_deleted) {
-  allow capability,
-  allow file rwlkm /{**,},
-  allow network,
-  allow unix,
-  allow ptrace,
-  allow signal,
-  allow mqueue,
-  allow io_uring,
-  allow dbus,
-  allow userns,
-  allow mount,
-  allow umount,
-  allow pivot_root,
+# Bubblewrap itself. No path leads here, only the rule above.
+profile juanaco-setup flags=(attach_disconnected, mediate_deleted) {
 
-  # Both at once, since one that may gain nothing can only be held to more.
-  allow pix /** -> &juanaco-bwrap//&juanaco-inside,
+    # What all of this is for. It makes one for the sandbox, and with
+    # --disable-userns another in that, which cannot raise the limit again.
+    userns,
+
+    # AppArmor asks for these in a namespace of one's own too. There bubblewrap
+    # mounts, maps users, starts the loopback interface, sets the limit on
+    # namespaces, and gives all of them up.
+    capability,
+
+    # The new root, all that is mounted in it and made read-only, and the way
+    # into it and out of the old one.
+    mount,
+    remount /{,**},
+    umount /{,**},
+    pivot_root,
+
+    # The command. Bubblewrap has set no_new_privs by now, so AppArmor lets a
+    # program go only to where it can do no more than before. It does not compare
+    # rules for that. It wants the old profile to be still there, with others
+    # added to it. So this one stays, and juanaco-command is added.
+    # The same goes for all that the command starts.
+    /{,**} px -> juanaco-setup//&juanaco-command,
+
+    # As free as in the profile above. The command is held to this list too, so
+    # what is missing here is missing in the sandbox.
+    /{,**} rwkm,
+    link /{,**} -> /{,**},
+    network,
+    unix,
+    dbus,
+    mqueue,
+    io_uring,
+    signal,
+    ptrace,
+
+    # Again no change_profile; see below.
 }
 
-# What is in it: no namespaces of its own, and no capabilities.
-profile juanaco-inside flags=(attach_disconnected,mediate_deleted) {
-  allow file rwlkm /{**,},
-  allow network,
-  allow unix,
-  allow ptrace,
-  allow signal,
-  allow mqueue,
-  allow io_uring,
-  allow dbus,
+# What is added for the command, to take away again what bubblewrap needed.
+profile juanaco-command flags=(attach_disconnected, mediate_deleted) {
 
-  allow pix /** -> &juanaco-inside,
+    # It runs anything, and that is no freer than itself.
+    /{,**} ix,
+
+    # As free as in the two above.
+    /{,**} rwkm,
+    link /{,**} -> /{,**},
+    network,
+    unix,
+    dbus,
+    mqueue,
+    io_uring,
+    signal,
+    ptrace,
+
+    # What is not here is the point of it:
+    #
+    #   userns           so it cannot make a namespace to be root in
+    #   capability       so it would have no power in one if it could. It has
+    #                    none to lose: bubblewrap is told --cap-drop ALL
+    #   mount and such   which take a capability
+    #   change_profile   with which it could drop this profile and keep
+    #                    juanaco-setup. no_new_privs does not prevent that
 }

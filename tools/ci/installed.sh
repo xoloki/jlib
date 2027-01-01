@@ -29,7 +29,7 @@ sudo apt-get install -y --install-recommends "$debs"/jlib_*.deb "$debs"/juanaco_
 ok "bubblewrap comes with it"
 
 # The package goes on if the profile cannot be loaded, and says nothing.
-for p in juanaco juanaco-bwrap juanaco-inside; do
+for p in juanaco juanaco-setup juanaco-command; do
     sudo grep -q "^$p " /sys/kernel/security/apparmor/profiles || { cat /tmp/apt.log; fail "the profile $p is not loaded"; }
 done
 ok "its profile is loaded"
