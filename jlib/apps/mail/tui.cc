@@ -163,6 +163,16 @@ struct connection {
     const std::shared_ptr<sys::cutoff> cut;
     account at;
     std::string folder;
+
+    /**
+     * When it was last known to be there. By the clock on the wall, since the
+     * other one stands still while the machine is asleep, and that is when a
+     * connection is lost without a word.
+     */
+    std::time_t heard = std::time(nullptr);
+
+    /** Whether it may be gone by now, so that it is to be asked before it is used. */
+    bool doubtful() const { const std::time_t now = std::time(nullptr); return now < heard || now - heard > 10; }
 };
 
 /**
@@ -211,6 +221,10 @@ struct errand {
             try {
                 if(!old) c->at.open(password);
 
+                // It is a moment for one that is there. One that is not says
+                // nothing, and what is asked of it is waited for a minute.
+                else if(c->doubtful()) c->at.ask(true);
+
                 if(!folder.empty() && (afresh || c->folder != folder)) {
                     c->folder.clear();
                     c->at.enter(folder, to_change);
@@ -218,9 +232,12 @@ struct errand {
                 }
 
                 f(c->at);
+                c->heard = std::time(nullptr);
                 return;
             }
-            catch(std::exception&) {
+            catch(std::exception& x) {
+                if(dynamic_cast<net::Imap4::lost*>(&x)) c->at.abandon();
+
                 std::lock_guard<std::mutex> hold(lock);
                 on.reset();
 
@@ -252,8 +269,11 @@ struct errand {
         try {
             if(validity && c->at.validity() != validity) throw std::runtime_error("this folder is not what it was: c fetches the list again");
             f(c->at);
+            c->heard = std::time(nullptr);
         }
-        catch(std::exception&) {
+        catch(std::exception& x) {
+            if(dynamic_cast<net::Imap4::lost*>(&x)) c->at.abandon();
+
             std::lock_guard<std::mutex> hold(lock);
             on.reset();
             throw;

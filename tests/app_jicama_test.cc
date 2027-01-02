@@ -390,9 +390,12 @@ static void changes(imapserver::server& s, bool keychain) {
 
     ok("what is there", s.in("Zoo") == "700 701* 702 703 704 705" && j.titled("1 unread"), s.in("Zoo") + "\n" + j.dump());
 
-    // -- Read, or not
+    // -- Read, or not. It is for a connection that there is no need of to be quick:
+    // this is the first change, on one that has just been made.
+    s.noop_takes = 4000;
     j.keys("u");
-    ok("u marks one as not read", j.row(0, "  * six") && j.titled("2 unread") && soon([&] { return s.in("Zoo") == "700 701* 702 703 704 705*"; }), s.in("Zoo") + "\n" + j.dump());
+    ok("u marks one as not read, where the server takes its time", j.row(0, "  * six") && j.titled("2 unread") && soon([&] { return s.in("Zoo") == "700 701* 702 703 704 705*"; }, 30), s.in("Zoo") + "\n" + j.dump());
+    s.noop_takes = 0;
     j.keys("u");
     ok("and as read", j.row(0, "    six") && soon([&] { return s.in("Zoo") == "700 701* 702 703 704 705"; }), s.in("Zoo"));
 
@@ -901,7 +904,21 @@ static void trouble(imapserver::server& s, bool keychain) {
     j.titled("unread");
     j.until([](const tests::vt& v) { return !has(v.row(23), "is not what it was"); });
     j.keys(ENTER);
-    ok("until the list is fetched again", j.shows("hi"), j.dump());
+    // By its title: there is a "hi" in "Fetching" as well.
+    ok("until the list is fetched again", j.opened("Just now"), j.dump());
+    j.keys(LEFT);
+
+    // What a machine that was asleep has: a connection that looks as it did, and
+    // nobody there who says anything, not even that it is over.
+    j.titled("unread");
+    s.fall_silent();
+    ::sleep(12);
+    const int there = s.connections;
+    const auto woken = std::chrono::steady_clock::now();
+    const auto since = [&woken] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - woken).count(); };
+    j.keys(ENTER);
+    ok("one that has gone without a word is known to have in a moment", j.until([](const tests::vt& v) { return has(v.row(3), "===") && has(v.row(2), "Just now"); }, 150) && s.connections > there && since() < 20,
+       std::to_string(since()) + " s\n" + j.dump());
     j.keys(LEFT);
 
     s.stall = true;
@@ -910,6 +927,20 @@ static void trouble(imapserver::server& s, bool keychain) {
     j.keys("q");
     ok("q leaves in the middle of it", j.ended() == 0);
     s.stall = false;
+}
+
+/** And there is nobody to say goodbye to. */
+static void leaving_nobody(imapserver::server& s, bool keychain) {
+    const auto p = in(s, keychain);
+    jicama& j = *p;
+    j.row(0, "Just now");
+
+    s.fall_silent();
+    const auto from = std::chrono::steady_clock::now();
+    j.keys("q");
+    const bool left = j.ended(150) == 0;
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+    ok("q does not wait for a server that says nothing to it", left && took < 15, std::to_string(took));
 }
 
 static int all() {
@@ -964,6 +995,7 @@ static int all() {
         the_list(s, keychain);
         a_mail(s, web, keychain);
         trouble(s, keychain);
+        leaving_nobody(s, keychain);
         changes(s, keychain);
         servers(s, keychain);
         writing(s, cert, key);

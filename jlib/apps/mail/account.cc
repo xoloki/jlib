@@ -40,6 +40,9 @@ namespace {
 /** How long the server may say nothing. */
 const double PATIENCE = 60;
 
+/** And how long if it is only to say that it is there, or goodbye. */
+const double A_MOMENT = 3;
+
 struct known {
     const char* domain;
     const char* imap;
@@ -173,9 +176,12 @@ account::account(const util::URL& where, const std::shared_ptr<sys::cutoff>& cut
 account::~account() {
     if(!m_sock) return;
 
-    try { m_imap.logout(*m_sock); m_imap.disconnect(*m_sock); }
+    // Out of politeness, for which nobody is to be kept waiting.
+    try { m_sock->set_timeout(A_MOMENT); m_imap.logout(*m_sock); m_imap.disconnect(*m_sock); }
     catch(std::exception&) {}
 }
+
+void account::abandon() { m_sock.reset(); }
 
 void account::open(const std::string& password) {
     m_sock.reset(m_imap.connect());
@@ -279,7 +285,11 @@ std::size_t account::unread() {
     return n;
 }
 
-void account::ask() { m_imap.noop(*m_sock); }
+void account::ask(bool in_a_moment) {
+    m_sock->set_timeout(in_a_moment ? A_MOMENT : PATIENCE);
+    m_imap.noop(*m_sock);
+    m_sock->set_timeout(PATIENCE);
+}
 
 void account::mark_seen(unsigned long uid, bool seen) {
     m_imap.uid(*m_sock, "STORE", std::to_string(uid) + (seen ? " +" : " -") + "FLAGS.SILENT (\\Seen)");

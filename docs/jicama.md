@@ -73,7 +73,7 @@ What came with the mail is listed at its end. Tab goes to each, and `s` saves it
 
 **Saving never replaces a file.** If there is one of that name, this one is `name (2).pdf`. What it is called was chosen by whoever sent it, so no directory is taken from that, it cannot be hidden, and what kind of file it is can be seen at its end. It is yours alone, and no program. On macOS it is marked as something that was downloaded, so that macOS looks at it, and asks, before it opens it. jicama itself opens nothing.
 
-Escape stops whatever is being waited for. If the server has hung up in the meantime, which they do after some minutes, jicama calls it again by itself.
+Escape stops whatever is being waited for. If the server has hung up in the meantime, which they do after some minutes, jicama calls it again by itself. So it does if the connection is gone without a word, as it is when the machine has slept: one that has been idle for ten seconds is asked first, and has three to answer.
 
 ## Writing
 

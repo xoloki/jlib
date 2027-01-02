@@ -421,11 +421,11 @@ namespace jlib {
         namespace {
 
             /** What came of it, where the stream says only that it failed. */
-            std::string why(const sys::socketstream& sock, double timeout) {
+            std::string why(const sys::socketstream& sock) {
                 if(!sock.timed_out()) return "the server hung up";
 
                 std::ostringstream o;
-                o << "the server has said nothing for " << timeout << " seconds";
+                o << "the server has said nothing for " << sock.get_timeout() << " seconds";
                 return o.str();
             }
 
@@ -433,12 +433,12 @@ namespace jlib {
 
         std::string Imap4::heard(sys::socketstream& sock) const {
             try { return imap::read(sock); }
-            catch(std::ios_base::failure&) { throw lost(why(sock, m_timeout)); }
+            catch(std::ios_base::failure&) { throw lost(why(sock)); }
         }
 
         void Imap4::say(sys::socketstream& sock, const std::string& line) const {
             try { sock << line << ENDL << std::flush; }
-            catch(std::ios_base::failure&) { throw lost(why(sock, m_timeout)); }
+            catch(std::ios_base::failure&) { throw lost(why(sock)); }
         }
 
         Imap4::reply Imap4::next(sys::socketstream& sock) {
