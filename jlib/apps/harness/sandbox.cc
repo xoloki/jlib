@@ -197,6 +197,24 @@ std::set<std::string> personal() {
 const char* const SYSTEM[] = { "/usr", "/bin", "/sbin", "/System", "/Library", "/opt", "/nix", "/Applications",
                                "/dev", "/private/etc", "/private/var/db", "/private/var/select" };
 
+/**
+ * Whether an entry of the environment is none that anybody keeps to themselves.
+ *
+ * A key in the environment is a key that `env` prints, and what one that nobody
+ * was asked about prints is sent to a model.
+ */
+bool harmless(const std::string& e) {
+    const std::string name = e.substr(0, e.find('='));
+
+    if(name.compare(0, 3, "LC_") == 0) return true;
+
+    for(const char* const known : { "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TZ",
+                                    "PWD", "SDKROOT", "DEVELOPER_DIR" })
+        if(name == known) return true;
+
+    return false;
+}
+
 /** Where one that is lent something has its home: apart from the scratch
  *  directory, and closed to all others by its name. */
 const char* const LENT = "/juanaco-lent-";
@@ -208,6 +226,43 @@ struct passing {
     explicit passing(const std::string& name) : at(real("/tmp") + name + "XXXXXX") { if(!::mkdtemp(at.data())) at.clear(); }
     ~passing() { std::error_code ignored; if(!at.empty()) std::filesystem::remove_all(at, ignored); }
 };
+
+}
+
+void hide_environment() {
+    std::size_t n = 0;
+
+    while(environ[n]) n++;
+
+    // For as long as the program runs, as what it takes the place of was. Not by
+    // setenv(), which does not promise to put a value anywhere but where it was.
+    char** const ours = new char*[n + 1];
+
+    for(std::size_t i = 0; i < n; i++) {
+        const std::size_t size = std::strlen(environ[i]) + 1;
+
+        ours[i] = new char[size];
+        std::memcpy(ours[i], environ[i], size);
+    }
+
+    ours[n] = nullptr;
+
+    char** const was = environ;
+
+    environ = ours;
+
+    for(std::size_t i = 0; i < n; i++) {
+        const std::string name = std::string(was[i]).substr(0, std::string(was[i]).find('='));
+
+        // Those of the loader it may look at again, where they are.
+        if(harmless(was[i]) || name.compare(0, 5, "DYLD_") == 0 || name.compare(0, 3, "LD_") == 0) continue;
+
+        // Or the compiler leaves it out, as nobody reads it after this.
+        for(volatile char* p = was[i] + std::min(name.size() + 1, std::strlen(was[i])); *p; p++) *p = 0;
+    }
+}
+
+namespace {
 
 const std::string& lent_home() {
     static const passing it(LENT);
@@ -250,20 +305,6 @@ std::vector<std::string> surroundings(bool confined, const manner& how) {
     std::vector<std::string> all;
 
     const settings& s = how.box;
-
-    // A key in the environment is a key that `env` prints, and what one that
-    // nobody was asked about prints is sent to a model.
-    const auto harmless = [](const std::string& e) {
-        const std::string name = e.substr(0, e.find('='));
-
-        if(name.compare(0, 3, "LC_") == 0) return true;
-
-        for(const char* const known : { "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TZ",
-                                        "PWD", "SDKROOT", "DEVELOPER_DIR" })
-            if(name == known) return true;
-
-        return false;
-    };
 
     const auto among = [](const std::vector<std::string>& names, const std::string& e) {
         return std::find(names.begin(), names.end(), e.substr(0, e.find('='))) != names.end();
