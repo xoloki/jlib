@@ -42,6 +42,9 @@
  * has no rate limit, no request budget and no authentication.  Pointing it at
  * an interface a stranger can reach is not a configuration choice, it is a
  * different program that has not been written.
+ *
+ * A web page in a browser on this machine is a stranger that can reach
+ * loopback, and is refused: see from_a_page().
  */
 
 #include <jlib/ai/engine.hh>
@@ -138,6 +141,8 @@ void usage(std::ostream& o, const char* argv0) {
       << "\n"
       << "  --port N        (default 8080)\n"
       << "  --host ADDR     (default 127.0.0.1; see the header before changing)\n"
+      << "  --allow-host NAME  answer to this name as well, and not only to\n"
+      << "                  localhost, --host and addresses; can be repeated\n"
                       << "  --threads N     pool workers; a model load runs here, so\n"
                       << "                  0 would load it on the reactor (default 2)\n"
       << "  --keep-alive N  drop a model nothing has used for N seconds;\n"
@@ -169,6 +174,7 @@ bool parse(int argc, char** argv, options& o) {
 
             if(a == "--port") o.port = (unsigned short)std::atoi(v.c_str());
             else if(a == "--host") o.host = v;
+            else if(a == "--allow-host") o.allowed_hosts.push_back(v);
             else if(a == "--threads") o.threads = unsigned(std::atoi(v.c_str()));
             else if(a == "--keep-alive")
                 o.keep_alive = unsigned(std::atoi(v.c_str()));

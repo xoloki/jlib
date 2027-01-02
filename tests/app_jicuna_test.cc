@@ -49,6 +49,7 @@
 #include <thread>
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <atomic>
 #include <chrono>
@@ -777,6 +778,102 @@ static void the_refusals(jlib::net::http::server& s) {
                !m.empty() && (!*c.says || m.find(c.says) != std::string::npos), m);
         }
         catch(std::exception& e) { ok("    that unwraps", false, e.what()); }
+    }
+}
+
+/** The whole answer to these lines and this body, or "" if none came. */
+static std::string raw(unsigned short port, const std::string& lines,
+                       const std::string& body) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+
+    if(fd < 0) return "";
+
+    timeval tv{};
+
+    tv.tv_sec = 10;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+
+    sockaddr_in a{};
+
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    std::string got;
+
+    if(::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0) {
+        const std::string wire = lines + "Connection: close\r\nContent-Length: " +
+            std::to_string(body.size()) + "\r\n\r\n" + body;
+
+        char buf[4096];
+        ssize_t n = ::write(fd, wire.data(), wire.size());
+
+        while(n > 0 && (n = ::read(fd, buf, sizeof buf)) > 0)
+            got.append(buf, std::size_t(n));
+    }
+
+    ::close(fd);
+
+    return got;
+}
+
+/**
+ * A page in a browser on this machine can reach loopback (#702).
+ *
+ * The requests are those that Chrome sent when it was tried, and the ones
+ * below that are let in are what programs send.
+ */
+static void a_web_page_is_refused(jlib::net::http::server& s) {
+    std::cout << "\na web page cannot use it:\n";
+
+    const std::string post = "POST /v1/chat/completions HTTP/1.1\r\n";
+    const std::string get = "GET /v1/models HTTP/1.1\r\n";
+    const std::string json = "Content-Type: application/json\r\n";
+    const std::string here = "Host: 127.0.0.1:8080\r\n";
+    const std::string ask = R"({"model":"m","messages":[{"role":"user","content":"hi"}]})";
+
+    const struct { const char* what; std::string lines; int status; } cases[] = {
+        { "another site's page, as text",
+          post + here + "Origin: http://evil.test\r\nContent-Type: text/plain\r\n", 403 },
+        { "another site's page, as JSON",
+          post + here + "Origin: http://evil.test\r\n" + json, 403 },
+        { "a page that hides where it is from", post + here + "Origin: null\r\n" + json, 403 },
+        { "another site's page, for the models", get + here + "Origin: http://evil.test\r\n", 403 },
+        { "a name that was made to point here", post + "Host: evil.test:8080\r\n" + json, 403 },
+        { "the same for the models", get + "Host: evil.test:8080\r\n", 403 },
+        { "a name that begins like an address", get + "Host: 127.0.0.1.evil.test\r\n", 403 },
+        { "a name that begins like localhost", get + "Host: localhost.evil.test\r\n", 403 },
+        // authority_of() finds no host for a target that it cannot read, and
+        // no host is let in: it is path_of() that stops this one.
+        { "a target that cannot be read", "GET /v1/models?{ HTTP/1.1\r\nHost: evil.test:8080\r\n", 400 },
+        { "text", post + here + "Content-Type: text/plain\r\n", 415 },
+        { "a form", post + here + "Content-Type: application/x-www-form-urlencoded\r\n", 415 },
+        { "a body of no type", post + here, 415 },
+
+        { "a program", post + here + json, 200 },
+        { "a program that names the charset",
+          post + here + "Content-Type: Application/JSON; charset=utf-8\r\n", 200 },
+        { "localhost", post + "Host: LocalHost:8080\r\n" + json, 200 },
+        { "an IPv6 address", post + "Host: [::1]:8080\r\n" + json, 200 },
+        { "an address of this network", get + "Host: 192.168.1.7:8080\r\n", 200 },
+        { "a name given with --allow-host", get + "Host: box.example:8080\r\n", 200 },
+        { "HTTP/1.0 with no Host", "GET /v1/models HTTP/1.0\r\n", 200 },
+    };
+
+    for(const auto& c : cases) {
+        g_script = script();
+        g_script.tokens.push_back('x');
+
+        const bool asks = c.lines.compare(0, 4, "POST") == 0;
+        const std::string got = raw(s.port(), c.lines, asks ? ask : "");
+        const std::string status = got.size() > 12 ? got.substr(9, 3) : "nothing";
+
+        ok(std::string("  ") + c.what + " gets " + std::to_string(c.status),
+           status == std::to_string(c.status), status);
+
+        // The model must not have worked for it, whatever it was told.
+        if(asks) ok("    and the model " + std::string(c.status == 200 ? "works" : "does not work"),
+                    g_script.saw_prompt.empty() == (c.status != 200));
     }
 }
 
@@ -1536,6 +1633,8 @@ int main() {
     o.host = "127.0.0.1";
     o.models.push_back(std::make_pair(std::string("m"), std::string("/nonesuch.gguf")));
 
+    o.allowed_hosts.push_back("Box.example");
+
     the_sweeper_runs_off_the_reactor_and_stops();
 
     fake_endpoint e(backend, o);
@@ -1574,6 +1673,7 @@ int main() {
     a_reply_cut_mid_character(s);
     a_caller_that_asked_for_little(s);
     the_refusals(s);
+    a_web_page_is_refused(s);
     a_context_with_no_room(s);
     the_oldest_turns_are_dropped(s);
     a_template_that_refuses_a_system_turn(s);
