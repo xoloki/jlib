@@ -75,6 +75,9 @@
 #include <vector>
 
 #include <sys/stat.h>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -5629,6 +5632,77 @@ static void a_kept_key(place& at) {
     serving.join();
 }
 
+/** What the system tells any program of this user about how `pid` was started:
+ *  its arguments, and its environment. */
+static std::string told_of(pid_t pid) {
+#if defined(__APPLE__)
+    int what[3] = { CTL_KERN, KERN_PROCARGS2, pid };
+    std::string all(1 << 20, '\0');
+    std::size_t n = all.size();
+
+    if(::sysctl(what, 3, all.data(), &n, nullptr, 0) != 0) return "";
+
+    all.resize(n);
+
+    return all;
+#else
+    std::ifstream in("/proc/" + std::to_string(pid) + "/environ", std::ios::binary);
+    std::ostringstream all;
+
+    all << in.rdbuf();
+
+    return all.str();
+#endif
+}
+
+static void environment(place& at) {
+    tests::script& sc = at.sc;
+
+    std::cout << "\nits environment, which others can ask the system for:\n";
+
+    tests::tree tr;
+    tr.put("hello.cc", "original\n");
+
+    sc.content = "Yes.";
+    sc.models_key = "hunter2-MADE-UP";
+
+    ::setenv("MADE_UP_KEY", "hunter2-MADE-UP", 1);
+
+    {
+        // The program that prints the key has it from there, so juanaco has to.
+        tests::pty p({ at.prog, "--url", at.url, "--root", tr.path, "--instructions", "", "--key-command", "printenv MADE_UP_KEY" }, ROWS, COLS);
+        const bool up = until(p, [](const tests::vt& v) { return v.shows("offered: "); }, 20.0);
+        const std::string all = told_of(p.pid());
+
+        ok("what juanaco was started with is not there any more", all.find("MADE_UP_KEY=") != std::string::npos && all.find("hunter2") == std::string::npos,
+           std::to_string(all.size()) + (all.find("hunter2") == std::string::npos ? " without it" : " with it"));
+        ok("  and it has it all the same", up && sc.models_authorization == "Bearer hunter2-MADE-UP", sc.models_authorization);
+        ok("  what is no secret is as it was", all.find("HOME=" + at.home.path) != std::string::npos);
+
+        p.send("/quit\r");
+        p.wait_for_exit(10.0);
+    }
+
+    {
+        sc.hang = true;
+
+        const int before = sc.requests;
+        tests::pty p({ at.jcode, "--url", at.url, "--root", tr.path, "change it", "hello.cc" }, ROWS, COLS);
+
+        for(int i = 0; i < 200 && sc.requests == before; i++) p.settle(0.1);
+
+        const std::string all = told_of(p.pid());
+
+        ok("nor is what jcode was", sc.requests > before && all.find("MADE_UP_KEY=") != std::string::npos && all.find("hunter2") == std::string::npos, std::to_string(all.size()));
+
+        ::kill(p.pid(), SIGKILL);
+        sc.hang = false;
+    }
+
+    ::unsetenv("MADE_UP_KEY");
+    sc.models_key.clear();
+}
+
 /** What juanaco says a line at a time, before there is a screen: each thing is
  *  looked for after the one before it. */
 struct talk {
@@ -8406,6 +8480,7 @@ int main(int argc, char** argv) {
         { "a-key", a_key },
         { "a-kept-key", a_kept_key },
         { "first-run", first_run },
+        { "environment", environment },
         { "add-and-drop", add_and_drop },
         { "skills", skills },
         { "instructions", instructions },

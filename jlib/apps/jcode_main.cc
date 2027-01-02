@@ -327,6 +327,9 @@ bool confirm(const std::string& what) {
 }
 
 int main(int argc, char** argv) {
+    // Before anything else: a command of the model's could read it.
+    sandbox::hide_environment();
+
     options o;
 
     std::string request;

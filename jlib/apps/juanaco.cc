@@ -449,6 +449,9 @@ void usage(std::ostream& o, const char* me) {
 } // namespace
 
 int main(int argc, char** argv) {
+    // Before anything else: a command of the model's could read it.
+    jlib::apps::sandbox::hide_environment();
+
     state s;
     options o;
 

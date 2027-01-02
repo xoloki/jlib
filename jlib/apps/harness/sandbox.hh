@@ -197,6 +197,21 @@ struct manner {
 };
 
 /**
+ * Take what this program was started with in its environment from where others
+ * can read it. **To be the first thing in main()**, before there is a thread.
+ *
+ * Any program can ask the system for the environment of another of the same user,
+ * and on macOS no sandbox can forbid it: a command could have the key that it was
+ * not given from juanaco itself, with nobody asked. But what the system gives is
+ * what is in one place in memory, as it was put there at the start and as it is
+ * now. So all of it is copied and written over there, but for what is no secret;
+ * to this program it is as it was.
+ *
+ * It does nothing for any other program that has a key in its environment.
+ */
+void hide_environment();
+
+/**
  * Run a program, with no shell, nothing to read, and confined if `how` says so.
  *
  * @param root the project, which is what it may write in
