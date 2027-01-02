@@ -643,7 +643,13 @@ allow = run gh issue view *
 allow = run gh issue list*
 ```
 
-juanaco has to have it itself: `GH_TOKEN=$(gh auth token) juanaco`, say, which leaves it out of the shell. If it has not, the opening notes say so.
+juanaco has to have it itself: `GH_TOKEN=$(cat ~/.config/gh-for-juanaco) juanaco`, say, which leaves it out of the shell. If it has not, the opening notes say so.
+
+**Take what you lend as known to the model**, and to whoever has the model do something, a web page that it read perhaps. So what counts is what a token may do, and you decide that when you make it:
+
+- **Make one for this**, at [github.com/settings/personal-access-tokens](https://github.com/settings/personal-access-tokens): for the repositories that it is about, with the rights that are needed, issues to read and write say, and with a day on which it ends.
+- **Not `gh auth token`.** That is what you are logged in with yourself, and can mostly do all that you can, in every repository. juanaco says so at the start if it is lent that, or a token of the older kind, which cannot be limited to repositories.
+- **Keep it in a file that no command can read**: outside of the project, and of what `sandbox-read` and `sandbox-write` open. And `chmod 600`, for the other users of the machine.
 
 **The program is not run where the command is.** A sandbox is for a whole line of commands, and with a token in it all that is on the line would have it, and the network to send it with. What is there by the name of `gh` is a stand-in, which hands its words to juanaco and waits. juanaco runs the real one in another sandbox, which has the token, the network and what macOS checks a certificate with, reads the project and writes nothing in it. So this works, with each call on its own:
 
@@ -653,8 +659,9 @@ for i in 568 569; do gh issue view $i --json title -q '.title'; done | grep -i t
 
 - **A rule is about a call**, by then without a shell round it: a `|` or a `;` in its words is only that. So `allow = run gh issue view *` is all of those, wherever they are, and nothing else on the line.
 - **Every other call is asked about, in `auto` too**, with all of its words to be seen: an issue or a comment is there for everybody once it is sent, and no `/undo` takes it back. Of a file that it sends, or what is piped to it, only the name is in the question, or a `-`. `a` is for that same call.
+- **Allow the calls that only look**, `gh issue view` and the like, and be asked about the rest. One that has `git` do something, `gh pr checkout` say, can run what the config of a repository names, and that has the network ([#711](https://github.com/xoloki/jlib/issues/711)).
 - **After a secret was read each one is asked about**, whatever allows it.
-- **The token is not told.** It is taken out of what the program says, `gh auth token` above all. No command has it, nor the build.
+- **The token is taken out of what the program says**, `gh auth token` above all, and no command is given it, nor the build. **That is against an accident, and not against a model that means to have it**: `gh`'s own `--jq` can say it in another spelling, in a call that a rule lets by, what `gh` starts has it too, an extension or `git`, and on macOS any program of yours can be asked for its environment while it runs.
 - **The program has a home of its own**, empty to begin with, and not your `~/.config/gh`. No command can write there, since a config can name programs to run.
 
 Where there is no sandbox nothing is lent: commands see all of the environment, and each is asked about.

@@ -368,6 +368,25 @@ std::vector<std::string> missing(const std::vector<loan>& loans) {
     return out;
 }
 
+std::vector<std::string> wide(const std::vector<loan>& loans) {
+    std::vector<std::string> out;
+
+    for(const loan& l : loans)
+        for(const std::string& n : l.names) {
+            const char* const v = std::getenv(n.c_str());
+            const std::string begins = std::string(v ? v : "").substr(0, 4);
+
+            // What `gh auth login` gets, and a token of the older kind.
+            if(begins != "gho_" && begins != "ghp_") continue;
+
+            out.push_back(n + ", which is lent to " + l.program + ", is not limited to repositories that you chose" +
+                          (begins == "gho_" ? ": it is what gh itself is logged in with" : "") +
+                          ". Take what is lent as known to the model: github.com/settings/personal-access-tokens makes one that can do little");
+        }
+
+    return out;
+}
+
 }
 }
 }

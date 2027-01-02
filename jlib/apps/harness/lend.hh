@@ -43,6 +43,15 @@
  * the sandbox. So nothing there is followed: a file that is a link is no call,
  * nor is one more than so long, and what is written there is only ever a new
  * file.
+ *
+ * ## What a loan is
+ *
+ * **What is lent is known to the model**, and was given by somebody who decided
+ * that. It is taken out of what the program says, as an accident is to be had for
+ * nothing, and that is all: gh's own `--jq` can say it in base64, and what gh
+ * starts has it too (#676, #711). To hide it from there would be a promise for one
+ * program that holds mostly, and would take things away from gh, which sends
+ * people to `--bypass`. What counts is what a token may do. See wide().
  */
 
 #include <jlib/apps/harness/rules.hh>
@@ -108,6 +117,13 @@ private:
 
 /** Which of `loans` cannot be, and why, a line for each. */
 std::vector<std::string> missing(const std::vector<loan>& loans);
+
+/**
+ * Which of them can do more than they have to, a line for each: a token of
+ * GitHub's that is not limited to chosen repositories, which shows in how it
+ * begins. What it is is not said. Empty where there is none, or nobody can tell.
+ */
+std::vector<std::string> wide(const std::vector<loan>& loans);
 
 }
 }
