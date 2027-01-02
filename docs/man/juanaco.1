@@ -5,7 +5,7 @@
 .\" SPDX-License-Identifier: Apache-2.0
 .\"
 .\" tests/app_man_test.cc holds the options in here against --help.
-.Dd December 30, 2026
+.Dd January 2, 2027
 .Dt JUANACO 1
 .Os jlib
 .Sh NAME
@@ -19,6 +19,8 @@
 .Fl \-resume Op Ar ID
 .Nm
 .Fl \-sessions
+.Nm
+.Fl \-setup
 .Sh DESCRIPTION
 .Nm
 is a conversation with a language model about the project in the current
@@ -38,6 +40,11 @@ The model is at an endpoint that speaks the protocol of OpenAI, or that of
 Anthropic.
 .Xr jicuna 1
 is one for a model on this machine.
+.Pp
+The first time, with no configuration file,
+.Nm
+asks whose model to use, and writes that file once it has been seen and agreed
+to.
 .Sh OPTIONS
 Most options can also be in the configuration file; see
 .Sx CONFIGURATION .
@@ -64,6 +71,12 @@ and the first for all others.
 A program that prints the key of the endpoint.
 It is run once, without a shell.
 The key is sent only over https or to this machine, and is never shown.
+.It Fl \-setup
+Ask the questions of the first start, and make a configuration file of the
+answers.
+One that is there is not written over: then it is shown what would have been
+written.
+Goes by itself, and takes a terminal.
 .It Fl \-set\-key
 Ask for the key of the endpoint, without showing it, try it, and keep it in the
 keychain of macOS, for

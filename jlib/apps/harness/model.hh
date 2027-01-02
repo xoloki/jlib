@@ -178,6 +178,10 @@ struct state {
      * that was. `--task` puts something else there and it stays (`titled`).
      */
     std::string task = "(no task yet)";
+
+    /** Whether nobody has said whom to ask, in a config or otherwise (#663). */
+    bool nobody_said = false;
+
     bool titled = false;
 
     /**

@@ -72,6 +72,7 @@
  *
  * - `model.hh`: the transcript, the state, the options, the events
  * - `settings.hh`: settings from the flags and the file, and the key
+ * - `setup.hh`: the questions of a first start, which make that file
  * - `worker.hh`: the thread that does the work, and its one question
  * - `screen.hh`: everything drawn and every key read, and the only curses
  * - `input.hh`: what is being typed, as text, and what was sent before
@@ -88,6 +89,7 @@
 #include <jlib/apps/harness/session.hh>
 #include <jlib/apps/harness/keeping.hh>
 #include <jlib/apps/harness/settings.hh>
+#include <jlib/apps/harness/setup.hh>
 #include <jlib/apps/harness/skill.hh>
 #include <jlib/apps/harness/worker.hh>
 #include <jlib/apps/version.hh>
@@ -251,6 +253,8 @@ void absorb(const event& e, state& s, transcript& t) {
             s.list_error = e.text;
 
             t.add(kind::note, "could not list the models: " + e.text);
+
+            if(s.nobody_said) t.add(kind::note, "nobody has said yet whose model to ask: /quit, and `juanaco --setup` asks a few questions about that");
         }
 
         return;
@@ -394,6 +398,8 @@ void usage(std::ostream& o, const char* me) {
       << "                  a program that prints the endpoint's key, run\n"
       << "                  once with no shell; sent only over https or to\n"
       << "                  this machine, and never shown\n"
+      << "  --setup         ask a few questions, and make a config of the\n"
+      << "                  answers; a first start does that by itself\n"
       << "  --set-key       ask for the key of the endpoint, try it, and keep\n"
       << "                  it in the macOS keychain, for juanaco alone;\n"
       << "                  `key = keychain` in the config uses it;\n"
@@ -428,8 +434,8 @@ void usage(std::ostream& o, const char* me) {
       << "  --version\n"
       << "\n"
       << "  Every option but --root, --resume, --sessions, --task, --bypass,\n"
-      << "  --set-key, --forget-key, --help and --version can be set in $XDG_CONFIG_HOME/juanaco/config\n"
-      << "  (~/.config/juanaco/config) as\n"
+      << "  --setup, --set-key, --forget-key, --help and --version can be set in\n"
+      << "  $XDG_CONFIG_HOME/juanaco/config (~/.config/juanaco/config) as\n"
       << "  `name = value`, without the dashes: `yes = on`, `format = whole`.\n"
       << "  Lines under `[DIR]` apply when --root is in DIR, the most\n"
       << "  specific last. Options on the command line win.\n"
@@ -449,7 +455,7 @@ int main(int argc, char** argv) {
     // The flags, as settings, applied after the file so that they win.
     std::vector<setting> flags;
 
-    bool list_sessions = false, set_a_key = false, forget_a_key = false;
+    bool list_sessions = false, set_up = false, set_a_key = false, forget_a_key = false;
 
     static const char* const VALUED[] = {
         "url", "model", "context", "tokens", "timeout", "build", "format",
@@ -512,6 +518,7 @@ int main(int argc, char** argv) {
         }
 
         else if(a == "--sessions") list_sessions = true;
+        else if(a == "--setup") set_up = true;
         else if(a == "--set-key") set_a_key = true;
         else if(a == "--forget-key") forget_a_key = true;
 
@@ -531,6 +538,21 @@ int main(int argc, char** argv) {
         }
 
         else o.names.push_back(a);
+    }
+
+    if(set_up) {
+        // What it is told beside that would be asked about, and then forgotten.
+        if(argc != 2) { std::cerr << argv[0] << ": --setup asks for all that it wants, and goes by itself\n"; return 1; }
+
+        if(config_path().empty()) { std::cerr << argv[0] << ": there is no HOME, and so nowhere for a config\n"; return 1; }
+
+        if(!::isatty(STDIN_FILENO) || !::isatty(STDOUT_FILENO)) {
+            std::cerr << argv[0] << ": --setup asks questions, which takes a terminal\n";
+
+            return 1;
+        }
+
+        return setup::run(std::cout) == setup::end::failed ? 1 : 0;
     }
 
     // Where this project's sessions are (#503). Without one juanaco still
@@ -564,6 +586,20 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    // **A first start asks whose model it is to be** (#663), unless that has been
+    // said. Whoever leaves the questions has juanaco as it is without a config.
+    bool asked = false;
+
+    s.nobody_said = true;
+
+    for(const setting& v : flags) if(v.name == "url") s.nobody_said = false;
+
+    if(s.nobody_said && !set_a_key && !forget_a_key && setup::is_first()) {
+        if(setup::run(std::cout) == setup::end::failed) return 1;
+
+        asked = true;
+    }
+
     // **The file, then the flags, and every complaint before initscr** for
     // the reason the usage error above gives (#489).
     std::string bad;
@@ -577,6 +613,8 @@ int main(int argc, char** argv) {
 
         return 1;
     }
+
+    if(!cf.path.empty()) s.nobody_said = false;
 
     std::vector<setting> all = cf.settings;
 
@@ -713,6 +751,9 @@ int main(int argc, char** argv) {
                            ? std::string(", with no files offered")
                            : ", with " + std::to_string(s.names.size()) +
                              " file(s) under " + o.root));
+
+    if(asked && cf.path.empty())
+        t.add(kind::note, "there is no config. `juanaco --setup` has the questions again; to have none at a start, an empty " + config_path() + " will do");
 
     // Which file and which sections, so that a setting that came from
     // somewhere is never a mystery.
