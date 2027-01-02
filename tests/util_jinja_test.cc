@@ -723,6 +723,13 @@ static void a_template_cannot_take_the_program_with_it() {
     is("{{ (0-7) // 2 }} {{ (0-7) % 4 }} {{ 7 // (0-2) }} {{ 7 % (0-4) }} {{ (0-8) // 2 }} {{ (0-8) % 4 }}", "-4 1 -4 -1 -4 0");
     is("{{ (0 - 9223372036854775807 - 1) % (0-1) }}", "0");
     refused("a sum", "{{ 9223372036854775807 + 1 }}", "too large");
+
+    // As much work as somebody allows it.
+    const auto allowed = [](std::size_t steps) {
+        try { return tmpl("{% for a in ten %}{{ a }}{% endfor %}").render(value::of(std::map<std::string, value>{ { "ten", value::of(std::vector<value>(10, value(1L))) } }), steps).size() > 0 ? std::string("read") : std::string("nothing"); }
+        catch(std::exception& e) { return std::string(e.what()); }
+    };
+    ok("a loop within a thousand steps, and not within five", allowed(1000).find("too long") == std::string::npos && allowed(5).find("too long") != std::string::npos, allowed(1000) + ", " + allowed(5));
     refused("a difference", "{{ 0 - 9223372036854775807 - 2 }}", "too large");
     refused("a product", "{{ 9223372036854775807 * 2 }}", "too large");
     refused("the least by -1, which stops an x86", "{{ (0 - 9223372036854775807 - 1) / (0-1) }}", "too large");

@@ -227,7 +227,15 @@ public:
     const std::string& source() const { return *m_source; }
 
     /** Render, keeping provenance. */
-    text render(const value& context) const;
+    text render(const value& context, std::size_t steps = STEPS) const;
+
+    /**
+     * How much work a rendering may be, if nobody says otherwise.
+     *
+     * A conversation of 10,000 messages takes 280,000 with the longest template
+     * that there is, and a million about two seconds.
+     */
+    static constexpr std::size_t STEPS = 2000000;
 
     /** Render and flatten. */
     std::string str(const value& context) const;

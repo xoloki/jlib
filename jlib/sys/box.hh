@@ -58,6 +58,10 @@ namespace sys {
  * not trusted, as it would be in the file.
  *
  * The work has one thread. On Linux it can start no other.
+ *
+ * In a build with AddressSanitizer it is a process of its own and no more, as the
+ * sanitizer could not work with less. That is for finding mistakes, and no build
+ * to give to anybody.
  */
 namespace box {
 

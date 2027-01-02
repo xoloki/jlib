@@ -185,7 +185,7 @@ public:
 
 private:
     static const int LONGEST = 15;
-    static const int QUICK = 8;
+    static constexpr int QUICK = 8;
 
     int m_only = -1;
     int m_width = 0;

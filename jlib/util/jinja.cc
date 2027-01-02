@@ -276,7 +276,7 @@ abnf::match::list direct(const abnf::match& m, const char* name)
  * 280,000 steps at the most, and 24 MiB.
  */
 struct budget {
-    std::size_t steps = 2000000;
+    std::size_t steps = tmpl::STEPS;
     std::size_t bytes = std::size_t(256) << 20;
 
     void step(std::size_t n = 1)
@@ -1336,9 +1336,10 @@ tmpl::tmpl(std::string source)
     m_root = r.root();
 }
 
-text tmpl::render(const value& context) const
+text tmpl::render(const value& context, std::size_t steps) const
 {
     budget all;
+    all.steps = steps;
     scope s(all);
 
     if(context.type() == value::kind::map) {

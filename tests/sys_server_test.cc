@@ -31,6 +31,7 @@
 
 #include <sys/resource.h>
 #include <fcntl.h>
+#include "sanitized.hh"
 #include "certificate.hh"
 
 #include <jlib/sys/listener.hh>
@@ -699,6 +700,13 @@ static void a_context_knows_when_its_certificate_ends() {
 
 static void out_of_descriptors_does_not_stall_the_reactor() {
     std::cout << "\nout of descriptors, the reactor keeps working:\n";
+
+#if JLIB_TESTS_SANITIZED
+    // UndefinedBehaviorSanitizer opens a pipe to see whether an address can be
+    // read, and takes it for an object that is not there if it gets none.
+    std::cout << "  not with a sanitizer, which wants some for itself\n";
+    return;
+#endif
 
     sys::server::policy p;
 
