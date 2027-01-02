@@ -324,6 +324,21 @@ build = make -C build -j8
 loop = on
 ```
 
+### The first start
+
+**With no config, juanaco asks a few questions and writes one** (#663), before there is a screen; `juanaco --setup` has them again. Whose model it is to be: Anthropic's, one on this machine, which is looked for at the ports of jicuna, llama.cpp, Ollama, LM Studio and vLLM, or one at another address. The key, if the server wants one. Which model, of those that the server lists. Then one short request shows whether all of that works, with a tool in it, since there are models that take none; what that costs is said first. Last, whether the terminal is dark or light.
+
+- **Nothing is kept until all of it has been seen**, and agreed to: not the config, and not the key, which goes to [the keychain](#a-key-for-an-endpoint-that-wants-one) or is a program's to print. `q`, Ctrl-D and Ctrl-C leave at any question, and then nothing is written.
+- **It loosens nothing.** `yes` and `allow` are in the file as comments, for whoever wants them, and so is `price`: what a model costs is not what a server says, and a wrong price is worse than none.
+- **All else is left at its default, and is not in the file**: a default that was copied there is one that no later version can mend.
+- **`context` is what the server says that the model takes, and at most 200,000**, since all of it is sent again with every round.
+- **A config that is there is never written over.** `--setup` shows what it would have written, and that is all.
+- **A server may say anything**, so a model is listed only if its name is plain letters with no space: one with a line break in it would be another setting.
+
+It asks only at a terminal, and not where `--url` has said whom to ask. Whoever wants neither the questions nor a config can have an empty file there.
+
+### All of them
+
 | setting | flag | default |
 | --- | --- | --- |
 | `url` | `--url` | `http://127.0.0.1:8080/v1` |
@@ -741,7 +756,7 @@ context = 100000
 key = keychain
 ```
 
-**On macOS juanaco keeps it itself** (#704). `juanaco --set-key` asks for the key without showing it, tries it on the server of the config, and puts it in your Keychain. macOS gives it to the program that put it there, and asks you before any other has it. `--forget-key` takes it away.
+**On macOS juanaco keeps it itself** (#704). [The first start](#the-first-start) asks for it, and `juanaco --set-key` does it at any time: it asks for the key without showing it, tries it on the server of the config, and puts it in your Keychain. macOS gives it to the program that put it there, and asks you before any other has it. `--forget-key` takes it away.
 
 - **It is for one server**, and is kept by its name. Whoever can start juanaco can say `--url https://somewhere.else`, and there it does not go.
 - **After an upgrade macOS asks you once**, since another build is another program to it. "Always Allow" is right there: it is for that build of juanaco and for nothing else. If it asks when you have not just started juanaco, say no.

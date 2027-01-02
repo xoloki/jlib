@@ -144,6 +144,10 @@ bool read_key(const std::string& command, std::string& key, std::string& why);
  *  key, which begins with `whose`: `pass printed`. What it was is not said. */
 bool one_token(const std::string& out, const std::string& whose, std::string& key, std::string& why);
 
+/** Whether the server of `url` is on this machine. By its number or as
+ *  `localhost`: a name may begin with `127.` and be anybody's. */
+bool is_here(const std::string& url);
+
 /**
  * Whether a key may be sent to `url` (#497): over https, which jlib checks
  * the certificate and host name of, or to this machine. A bearer key on plain

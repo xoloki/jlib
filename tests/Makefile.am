@@ -200,6 +200,7 @@ TESTS = \
 	app_settings_test \
 	app_colours_test \
 	app_keeping_test \
+	app_setup_test \
 	app_jcode_run_test \
 	app_jynx_run_test \
 	app_version_test \
@@ -741,6 +742,14 @@ app_keeping_test_SOURCES  = app_keeping_test.cc $(top_srcdir)/jlib/apps/harness/
                             $(top_srcdir)/jlib/apps/harness/monitor.cc
 app_keeping_test_CPPFLAGS = $(AM_CPPFLAGS)
 app_keeping_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
+
+# What a first start writes, and what it makes of what is typed (#663).
+app_setup_test_SOURCES  = app_setup_test.cc scripted.hh $(top_srcdir)/jlib/apps/harness/setup.cc $(top_srcdir)/jlib/apps/harness/keeping.cc $(top_srcdir)/jlib/apps/harness/settings.cc \
+                            $(top_srcdir)/jlib/apps/harness/colours.cc $(top_srcdir)/jlib/apps/harness/rules.cc \
+                            $(top_srcdir)/jlib/apps/harness/sandbox.cc $(top_srcdir)/jlib/apps/harness/bwrap.cc $(top_srcdir)/jlib/apps/harness/lend.cc \
+                            $(top_srcdir)/jlib/apps/harness/monitor.cc
+app_setup_test_CPPFLAGS = $(AM_CPPFLAGS)
+app_setup_test_LDADD    = $(JAI_LA) $(JNET_LA) $(JUTIL_LA) $(JSYS_LA)
 
 # jcode end to end: the program, against a scripted endpoint, with no model.
 app_jcode_run_test_SOURCES = app_jcode_run_test.cc scripted.hh

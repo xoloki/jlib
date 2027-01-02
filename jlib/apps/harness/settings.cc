@@ -648,18 +648,25 @@ bool one_token(const std::string& out, const std::string& whose, std::string& ke
     return true;
 }
 
+bool is_here(const std::string& url) {
+    try {
+        const std::string host = util::URL(url).get_host();
+
+        return same_field(host, "localhost") || host == "::1" || host == "[::1]" ||
+               (host.rfind("127.", 0) == 0 && host.find_first_not_of("0123456789.") == std::string::npos);
+    }
+    catch(std::exception&) { return false; }
+}
+
 bool may_carry_key(const std::string& url, std::string& why) {
     try {
         const util::URL u(url);
 
         const std::string scheme = u.get_protocol();
-        const std::string host = u.get_host();
 
         if(scheme == "https") return true;
 
-        if(scheme == "http" &&
-           (host == "localhost" || host == "::1" || host.rfind("127.", 0) == 0))
-            return true;
+        if(scheme == "http" && is_here(url)) return true;
 
         why = "a key is sent only over https, or to this machine, and " + url +
               " is neither";

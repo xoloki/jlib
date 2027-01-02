@@ -32,8 +32,11 @@
 
 #include <jlib/apps/harness/model.hh>
 
+#include <jlib/ai/openai.hh>
+
 #include <iosfwd>
 #include <string>
+#include <vector>
 
 namespace jlib {
 namespace apps {
@@ -51,6 +54,23 @@ bool same_server(const std::string& a, const std::string& b);
 
 /** The key for the server of `url`, or why there is none. macOS may ask the user. */
 bool kept_key(const std::string& url, std::string& key, std::string& why);
+
+/** What somebody else said, as one line that can be shown, and no more of it than
+ *  one would read. */
+std::string plain(const std::string& said);
+
+/** What a server said when it was asked for its models. */
+struct answered {
+    unsigned int status = 0;                    ///< 0 if nobody answered
+    std::vector<ai::openai::listing> models;
+    std::string why;                            ///< why there are none, as one line
+
+    bool ok() const { return status >= 200 && status < 300; }
+    bool refused() const { return status == 401 || status == 403; }
+};
+
+/** Ask the server of `o` with `key`, which costs nothing. Does not throw. */
+answered try_server(const options& o, const std::string& key, double timeout = 15);
 
 /**
  * Ask for a key with the echo off, try it on the server, and keep it. One that

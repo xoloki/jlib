@@ -41,15 +41,6 @@ namespace {
 const char* const NOWHERE = "there is nowhere here that gives a secret to one program alone, so juanaco keeps none. "
                             "`key-command = PROGRAM` in the config has one that prints the key";
 
-/** What a server said was wrong, as one line of what can be shown. */
-std::string clean(const std::string& said) {
-    std::string out;
-
-    for(const unsigned char c : said.substr(0, 300)) out += c < ' ' || c == 0x7f ? ' ' : char(c);
-
-    return out;
-}
-
 /** Its key's server, or no more to be done. */
 bool may_keep(const options& o, std::string& server, std::ostream& err) {
     std::string why;
@@ -67,6 +58,52 @@ bool may_keep(const options& o, std::string& server, std::ostream& err) {
     return true;
 }
 
+}
+
+std::string plain(const std::string& said) {
+    std::string out;
+
+    for(std::size_t i = 0; i < said.size() && i < 300; i++) {
+        const unsigned char c = said[i];
+
+        // The second half of the control characters, as UTF-8 has them.
+        const bool high = c == 0xc2 && i + 1 < said.size() && (unsigned char)said[i + 1] >= 0x80 && (unsigned char)said[i + 1] < 0xa0;
+
+        if(high) i++;
+
+        out += high || c < ' ' || c == 0x7f ? ' ' : char(c);
+    }
+
+    return out;
+}
+
+answered try_server(const options& o, const std::string& key, double timeout) {
+    answered a;
+
+    try {
+        const listing_request ask = ask_for_models(o.url, key, o.headers, native(o));
+
+        net::http::options how;
+
+        how.timeout = timeout;
+
+        const util::http::Response res = net::http::get(util::URL(ask.url), ask.send, how);
+
+        a.status = res.status();
+
+        if(!res.ok()) {
+            ai::openai::failure f;
+
+            a.why = plain(ai::openai::failure::parse(res.body(), f) && !f.message.empty() ? f.message : res.reason());
+        }
+        else {
+            try { a.models = ai::openai::listing::parse(res.body()); }
+            catch(std::exception&) { a.why = "what came back is no list of models"; }
+        }
+    }
+    catch(std::exception& e) { a.why = plain(e.what()); }
+
+    return a;
 }
 
 std::string server_of(const std::string& url) {
@@ -124,28 +161,17 @@ int set_key(const options& o, std::ostream& out, std::ostream& err) {
 
     // **Tried before it is kept**, by what costs nothing: one that is wrong would
     // be found out at the first prompt, by somebody who thinks of something else.
-    try {
-        const listing_request ask = ask_for_models(o.url, key, o.headers, native(o));
+    const answered a = try_server(o, key);
 
-        net::http::options how;
+    if(a.refused()) {
+        err << "juanaco: " << server << " does not take it: " << a.why << ". Nothing is kept\n";
 
-        how.timeout = 15;
-
-        const util::http::Response res = net::http::get(util::URL(ask.url), ask.send, how);
-
-        if(res.status() == 401 || res.status() == 403) {
-            ai::openai::failure f;
-
-            err << "juanaco: " << server << " does not take it: "
-                << clean(ai::openai::failure::parse(res.body(), f) && !f.message.empty() ? f.message : res.reason()) << ". Nothing is kept\n";
-
-            return 1;
-        }
-
-        if(res.ok()) out << server << " takes it\n";
-        else out << "it could not be tried, since " << server << " answered " << res.status() << " " << clean(res.reason()) << "\n";
+        return 1;
     }
-    catch(std::exception& e) { out << "it could not be tried: " << clean(e.what()) << "\n"; }
+
+    if(a.ok()) out << server << " takes it\n";
+    else if(a.status) out << "it could not be tried, since " << server << " answered " << a.status << " " << a.why << "\n";
+    else out << "it could not be tried: " << a.why << "\n";
 
     try { sys::keychain("juanaco").put(server, key); }
     catch(std::exception& e) { err << "juanaco: " << e.what() << ". Nothing is kept\n"; return 1; }

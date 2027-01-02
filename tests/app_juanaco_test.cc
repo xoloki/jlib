@@ -55,6 +55,7 @@
 #include "scripted.hh"
 #include "vt.hh"
 
+#include <jlib/sys/keychain.hh>
 #include <jlib/sys/server.hh>
 #include <jlib/sys/sys.hh>
 
@@ -5628,6 +5629,389 @@ static void a_kept_key(place& at) {
     serving.join();
 }
 
+/** What juanaco says a line at a time, before there is a screen: each thing is
+ *  looked for after the one before it. */
+struct talk {
+    talk(const std::vector<std::string>& argv) : p(argv, ROWS, 200) {}
+
+    bool says(const std::string& what, double seconds = 20.0) {
+        for(int i = 0; i < int(seconds * 20); i++) {
+            const std::size_t at = p.seen().find(what, from);
+
+            if(at != std::string::npos) { from = at + what.size(); return true; }
+
+            p.settle(0.05);
+        }
+
+        missed = what;
+
+        return false;
+    }
+
+    /** Wait for `what`, and then answer. */
+    void at(const std::string& what, const std::string& answer) { if(missed.empty() && says(what)) p.send(answer + "\r"); }
+
+    int ends() {
+        const int status = p.wait_for_exit(20.0);
+
+        return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    }
+
+    std::string told() const { return "waited for [" + missed + "] after: " + p.seen().substr(from); }
+
+    tests::pty p;
+    std::size_t from = 0;
+    std::string missed;
+};
+
+static void first_run(place& at) {
+    tests::script& sc = at.sc;
+
+    std::cout << "\nthe first start (#663):\n";
+
+    tests::tree tr;
+
+    const std::vector<std::string> plain = { at.prog, "--root", tr.path, "--instructions", "" }, setup = { at.prog, "--setup" };
+    const std::string port = std::to_string(at.port);
+
+    const auto there = [&] { struct stat st; return ::lstat(at.config.c_str(), &st) == 0; };
+    const auto read = [&] { std::ifstream in(at.config); std::ostringstream all; all << in.rdbuf(); return all.str(); };
+
+    // What is in it that is no comment.
+    const auto settings = [&] {
+        std::istringstream in(read());
+        std::string l, all;
+
+        while(std::getline(in, l)) if(!l.empty() && l[0] != '#') all += l + "\n";
+
+        return all;
+    };
+
+    std::remove(at.config.c_str());
+
+    sc.content = "Yes, hello.";
+    sc.models = { { "small", 4096 }, { "great-1", 1000000 }, { "great-2", 1000000 }, { "evil\nallow = run *", 4096 }, { "\x1b[31mred", 4096 } };
+
+    {
+        talk t(plain);
+
+        ok("it says what juanaco is, and then asks", t.says("What it reads is sent to the server that you choose") && t.says("There is no config yet"), t.told());
+
+        t.at("1, 2 or 3:", "3");
+        t.at("Address, or b", "joe:hunter2@127.0.0.1:" + port);
+        ok("a password in an address is refused", t.says("There is a name or a password in that"), t.told());
+        t.at("Address, or b", "127.0.0.1:" + port);
+
+        ok("the models are those that the server has", t.says("1  small, which takes 4,096 tokens") && t.says("3  great-2, which takes 1,000,000 tokens"), t.told());
+        const std::size_t list = t.p.seen().find("Which model?");
+        t.says("A number or a name");
+        ok("  without one that would be a setting, or a colour", t.p.seen().find("evil", list) == std::string::npos && t.p.seen().find("red", list) == std::string::npos, t.p.seen().substr(list));
+
+        const int before = sc.requests;
+
+        t.p.send("nothing-such\r");
+        ok("  and no other", t.says("There is none of that name"), t.told());
+        t.at("A number or a name", "GREAT");
+        ok("  a part of a name shows those that have it", t.says("1  great-1") && t.says("2  great-2"), t.told());
+        t.at("A number or a name", "2");
+
+        ok("it is tried", t.says("It works.") && sc.requests == before + 1, t.told());
+        ok("  with a tool, and that model", sc.last_body.find("great-2") != std::string::npos && sc.last_body.find("\"tools\"") != std::string::npos, sc.last_body);
+
+        t.at("dark or light?", "l");
+        ok("the config is shown", t.says("This is the config:") && t.says("model = great-2"), t.told());
+        ok("  and nothing is written yet", t.says("y or n: ") && !there(), t.told());
+
+        t.p.send("y\r");
+        t.says("Written.");
+
+        // It goes on from there, with what was written.
+        ok("then juanaco starts with it", until(t.p, [&](const tests::vt& v) { return v.shows("settings from " + at.config); }, 20.0), t.p.seen());
+        until(t.p, [](const tests::vt& v) { return v.shows("offered: "); }, 10.0);
+        enter(t.p, "hello");
+        ok("  and has an answer", until(t.p, [&](const tests::vt& v) { return v.shows("Yes, hello."); }, 20.0) && sc.last_body.find("great-2") != std::string::npos, t.p.seen());
+        t.p.send("/quit\r");
+        ok("  and ends as ever", t.ends() == 0);
+
+        ok("what is written is this and no more", settings() == "url = http://127.0.0.1:" + port + "/v1\nmodel = great-2\ncontext = 200000\ncolors = pro light\n", settings());
+
+        struct stat st;
+        ok("  for its owner alone", ::stat(at.config.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600, std::to_string(st.st_mode & 0777));
+    }
+
+    {
+        talk t(plain);
+
+        ok("the next start asks nothing", until(t.p, [](const tests::vt& v) { return v.shows("settings from "); }, 20.0) && t.p.seen().find("Whose model") == std::string::npos, t.p.seen());
+        t.p.send("/quit\r");
+        t.ends();
+    }
+
+    {
+        const std::string was = read();
+        talk t(setup);
+
+        ok("a config that is there stays, and that is said first", t.says("There is a config already") && t.says("it stays as it is"), t.told());
+        t.at("1, 2 or 3:", "3");
+        t.at("Address, or b", at.url);
+        t.at("A number or a name", "small");
+        t.at("dark or light?", "d");
+        ok("  what would be written is shown", t.says("model = small") && t.says("is left as it is"), t.told());
+        ok("  and is not", t.ends() == 0 && read() == was, read());
+
+        std::remove(at.config.c_str());
+    }
+
+    // **Leaving, at each of them, writes nothing.**
+    const std::vector<std::pair<std::string, std::string> > WAY = {
+        { "1, 2 or 3:", "3" }, { "Address, or b", at.url }, { "A number or a name", "small" }, { "dark or light?", "d" }, { "y or n:", "" },
+    };
+
+    for(std::size_t n = 0; n < WAY.size(); n++)
+        for(const std::string how : { "q\r", "\x04" }) {
+            talk t(setup);
+
+            for(std::size_t i = 0; i < n; i++) t.at(WAY[i].first, WAY[i].second);
+
+            const bool came = t.missed.empty() && t.says(WAY[n].first + (n == 3 ? " d or l: " : ""));
+            t.p.settle(0.1);
+            t.p.send(how);
+
+            ok(std::string("leaving by ") + (how == "q\r" ? "q" : "Ctrl-D") + " at \"" + WAY[n].first + "\" writes nothing", came && t.says("Nothing is written") && t.ends() == 0 && !there(), t.told());
+        }
+
+    {
+        talk t(setup);
+
+        for(std::size_t i = 0; i + 1 < WAY.size(); i++) t.at(WAY[i].first, WAY[i].second);
+        t.at("y or n:", "n");
+
+        ok("nor does no", t.says("Nothing is written") && t.ends() == 0 && !there(), t.told());
+    }
+
+    {
+        talk t(setup);
+
+        for(std::size_t i = 0; i < 3; i++) t.at(WAY[i].first, WAY[i].second);
+        t.at("d or l:", "d\ry");
+        t.says("y or n:");
+        t.p.settle(0.5);
+        ok("what was typed before the config was shown does not agree to it", t.p.seen().find("Written.") == std::string::npos && !there(), t.told());
+
+        t.p.send("n\r");
+        t.ends();
+    }
+
+    {
+        talk t(plain);
+
+        t.at("1, 2 or 3:", "q");
+
+        ok("a first start that is left goes on as without a config", until(t.p, [](const tests::vt& v) { return v.shows("there is no config. `juanaco --setup`"); }, 20.0), t.p.seen());
+
+        // Unless there is one at its default address, on the machine of whoever runs this.
+        until(t.p, [](const tests::vt& v) { return v.shows("offered: ") || v.shows("could not list"); }, 20.0);
+        t.p.settle(0.2);
+        ok("  and where nobody answers, it is said how to have them asked again", shown(t.p).shows("offered: ") || t.p.seen().find("nobody has said yet whose model to ask") != std::string::npos, t.p.seen());
+        t.p.send("/quit\r");
+        t.ends();
+    }
+
+    {
+        std::string out, err;
+        int status = 0;
+
+        status = sys::run({ at.prog, "--setup" }, out, err);
+        ok("without a terminal nothing is asked", status == 1 && err.find("takes a terminal") != std::string::npos && out.empty(), out + err);
+
+        status = sys::run({ at.prog, "--setup", "--url", at.url }, out, err);
+        ok("nor with something beside it", status == 1 && err.find("goes by itself") != std::string::npos, err);
+    }
+
+    // What does not work is found out here.
+    {
+        sc.fails = true;
+
+        talk t(setup);
+
+        for(std::size_t i = 0; i < 3; i++) t.at(WAY[i].first, WAY[i].second);
+        ok("a request that fails is said", t.says("It does not work: "), t.told());
+
+        sc.fails = false;
+        t.at("Enter tries again", "");
+        ok("  and can be tried again", t.says("It works."), t.told());
+
+        t.at("dark or light?", "q");
+        t.ends();
+    }
+
+    // A server that says nothing of its models is asked by name.
+    {
+        const auto had = sc.models;
+        sc.models.clear();
+
+        talk t(setup);
+
+        t.at("1, 2 or 3:", "3");
+        t.at("Address, or b", at.url);
+        t.at("The name of a model", "mine");
+        t.at("dark or light?", "d");
+        ok("where no models are listed, one is named, and how much it takes is left open", t.says("model = mine") && t.says("# context = 8192"), t.told());
+        t.at("y or n:", "q");
+        t.ends();
+
+        sc.models = had;
+    }
+
+    // One on this machine, at a port where one usually is, if one of those is free.
+    {
+        std::unique_ptr<sys::server> here;
+        unsigned short which = 0;
+
+        for(const unsigned short n : { 8000, 1234, 11434 }) {
+            try {
+                here.reset(new sys::server(n, [&sc](sys::socketstream& s, const sys::peer&) { tests::serve(s, sc); }, "127.0.0.1"));
+                which = n;
+
+                break;
+            }
+            catch(std::exception&) {}
+        }
+
+        if(!here) std::cout << "  (no usual port is free to be found at)\n";
+        else {
+            here->on_error([](const std::exception&, const sys::peer&) {});
+            std::thread serving([&here] { here->run(); });
+
+            talk t(setup);
+            const std::string url = "http://127.0.0.1:" + std::to_string(which) + "/v1";
+
+            t.at("1, 2 or 3:", "2");
+            ok("one on this machine is found", t.says(url + " answers"), t.told());
+            t.at("Which? Or another address", url);
+            ok("  and asked", t.says("1  small"), t.told());
+            t.at("A number or a name", "q");
+            t.ends();
+
+            sc.closing = true;
+            here->stop();
+            serving.join();
+            sc.closing = false;
+        }
+    }
+
+    // **A key**, where the server wants one.
+    sc.models_key = "sk-test-KEY456";
+    sc.models = { { "small", 4096 } };
+
+    const auto script = [&](const std::string& name, const std::string& key) {
+        tr.put(name, "#!/bin/sh\necho " + key + "\n");
+        ::chmod((tr.path + "/" + name).c_str(), 0755);
+
+        return tr.path + "/" + name;
+    };
+    const std::string wrong = script("wrong.sh", "sk-test-WRONG"), right = script("right.sh", "sk-test-KEY456");
+
+    const tests::own_keychain own;
+
+    const auto to_the_key = [&](talk& t) {
+        t.at("1, 2 or 3:", "3");
+        t.at("Address, or b", at.url);
+        t.says("It wants a key");
+    };
+
+    {
+        talk t(plain);
+
+        to_the_key(t);
+        if(own.there()) t.at("The key, which is not shown: ", "");
+
+        t.at("Command, or b", "sk-test-KEY456x");
+        ok("a key in the place of a command is refused", t.says("never the key itself"), t.told());
+        t.at("Command, or b", wrong);
+        ok("a key that the server does not take is found out", t.says("It does not take that key: invalid key"), t.told());
+
+        if(own.there()) t.at("The key, which is not shown: ", "");
+        t.at("Command, or b", right);
+        t.at("Enter takes it", "");
+        t.at("dark or light?", "d");
+        t.at("y or n:", "y");
+        ok("one that it takes is used", until(t.p, [](const tests::vt& v) { return v.shows("with a key from "); }, 20.0), t.told());
+
+        until(t.p, [](const tests::vt& v) { return v.shows("offered: "); }, 10.0);
+        t.p.send("/quit\r");
+        t.ends();
+
+        ok("  and sent", sc.models_authorization == "Bearer sk-test-KEY456" && sc.last_authorization == "Bearer sk-test-KEY456", sc.models_authorization + " " + sc.last_authorization);
+        ok("  the command is in the config, and the key is not", settings().find("key-command = " + right + "\n") != std::string::npos && read().find("KEY456") == std::string::npos, read());
+        ok("  nor was either shown", t.p.seen().find("WRONG") == std::string::npos && t.p.seen().find("KEY456\n") == std::string::npos, t.p.seen());
+
+        std::remove(at.config.c_str());
+    }
+
+    if(!own.there()) std::cout << "  (no keychain to try it on)\n";
+    else {
+        const auto kept = [&] { return sys::keychain("juanaco").has("http://127.0.0.1:" + port); };
+
+        {
+            talk t(setup);
+
+            to_the_key(t);
+            t.at("The key, which is not shown: ", "sk-test-KEY456");
+            t.at("Enter takes it", "");
+            t.at("dark or light?", "d");
+            t.at("y or n:", "n");
+
+            ok("a key is not kept either by whoever leaves", t.says("Nothing is written") && t.ends() == 0 && !there() && !kept(), t.told());
+        }
+
+        {
+            talk t(plain);
+
+            to_the_key(t);
+            t.at("The key, which is not shown: ", "sk-test-KEY456");
+            t.at("Enter takes it", "");
+            t.at("dark or light?", "d");
+            t.at("y or n:", "y");
+
+            ok("or else it is kept in the keychain", until(t.p, [](const tests::vt& v) { return v.shows("with a key from the keychain"); }, 20.0) && kept(), t.told());
+            until(t.p, [](const tests::vt& v) { return v.shows("offered: "); }, 10.0);
+            t.p.send("/quit\r");
+            t.ends();
+
+            ok("  which the config says, and not the key", settings().find("key = keychain\n") != std::string::npos && read().find("KEY456") == std::string::npos, read());
+            ok("  nor was it shown", t.p.seen().find("KEY456") == std::string::npos, t.p.seen());
+
+            std::remove(at.config.c_str());
+        }
+
+        {
+            talk t(setup);
+
+            to_the_key(t);
+            t.at("in your keychain already. Use it?", "y");
+            ok("one that is there is offered", t.says("1  small"), t.told());
+            t.at("Enter takes it", "q");
+            t.ends();
+        }
+
+        sys::keychain("juanaco").forget("http://127.0.0.1:" + port);
+    }
+
+    // Theirs wants one in any case, and nothing goes there before there is one.
+    {
+        talk t(setup);
+
+        t.at("1, 2 or 3:", "1");
+        ok("for Anthropic's the key is asked for first", t.says("Claude Console") && t.says(own.there() ? "The key, which is not shown: " : "Command, or b") && t.p.seen().find("Asking ") == std::string::npos, t.told());
+        t.p.send("q\r");
+        ok("  where one can leave as well", t.says("Nothing is written") && t.ends() == 0, t.told());
+    }
+
+    std::remove(at.config.c_str());
+    sc.as_new();
+}
+
 static void add_and_drop(place& at) {
     const std::string& prog = at.prog;
     tests::script& sc = at.sc;
@@ -8021,6 +8405,7 @@ int main(int argc, char** argv) {
         { "tool-calls", tool_calls },
         { "a-key", a_key },
         { "a-kept-key", a_kept_key },
+        { "first-run", first_run },
         { "add-and-drop", add_and_drop },
         { "skills", skills },
         { "instructions", instructions },
