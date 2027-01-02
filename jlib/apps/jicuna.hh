@@ -60,6 +60,8 @@
 #include <jlib/net/http_server.hh>
 #include <jlib/sys/await.hh>
 #include <jlib/sys/relay.hh>
+#include <jlib/util/content_type.hh>
+#include <jlib/util/http.hh>
 #include <jlib/util/utf8.hh>
 
 #include <algorithm>
@@ -71,6 +73,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <arpa/inet.h>
 
 namespace jlib {
 namespace apps {
@@ -90,6 +94,10 @@ const unsigned int MIN_REPLY = 16;
 struct options {
     unsigned short port = 8080;
     std::string host = "127.0.0.1";
+
+    /** Names that a request may have in `Host`, beside those in from_a_page(). */
+    std::vector<std::string> allowed_hosts;
+
     /**
      * Pool threads, and **not zero**.
      *
@@ -129,6 +137,48 @@ struct options {
     /** name=path, in the order given; the first is the default. */
     std::vector<std::pair<std::string, std::string> > models;
 };
+
+/**
+ * Why a request may come from a web page, or "" if it does not (#702).
+ *
+ * Loopback keeps other machines out, and not a page in a browser on this one.
+ * Tried with Chrome: a page of another site could have the model work, and one
+ * whose name had been made to point at 127.0.0.1 could read the answers, as
+ * the browser then takes this for the page's own server.
+ *
+ * - **`Origin`** is put there by a browser, on every POST and on whatever goes
+ *   to another site. Programs that have no browser inside send none.
+ * - **`Host`** is the page's name in the second case, where a GET has no
+ *   `Origin`. An address is always let in: only a name can be made to point
+ *   somewhere else.
+ */
+inline std::string from_a_page(const util::http::Request& q, const options& o) {
+    if(q.fields().has("Origin")) return "this server does not answer web pages";
+
+    std::string host, why;
+
+    if(!http::server::authority_of(q, host, why)) return why;
+
+    // HTTP/1.0 without one, which no browser sends.
+    if(host.empty() || host == "localhost" || host == util::http::fold(o.host)) return "";
+
+    for(const std::string& h : o.allowed_hosts)
+        if(host == util::http::fold(h)) return "";
+
+    std::string bare = host;
+
+    if(bare.size() > 2 && bare.front() == '[' && bare.back() == ']')
+        bare = bare.substr(1, bare.size() - 2);
+
+    unsigned char bytes[16];
+
+    if(::inet_pton(AF_INET, bare.c_str(), bytes) == 1 ||
+       ::inet_pton(AF_INET6, bare.c_str(), bytes) == 1)
+        return "";
+
+    return "this server does not go by the name in Host; "
+           "start jicuna with --allow-host and the name if it should";
+}
 
 /**
  * The prompt, and what is left of the context for a reply.
@@ -403,8 +453,17 @@ public:
     }
 
     void wire(http::server& s) {
-        s.route("GET", "/v1/models", [this](const http::server::Request&,
+        s.route("GET", "/v1/models", [this](const http::server::Request& q,
                                             http::server::response& r) {
+            const std::string page = from_a_page(q, m_o);
+
+            if(!page.empty()) {
+                r.status(403).type("application/json")
+                    .body(oa::error(page, "invalid_request_error"));
+
+                return;
+            }
+
             // With each model's context, which a client sizing a request
             // could otherwise only be told on its command line (#450).
             std::vector<oa::listing> offered;
@@ -441,6 +500,21 @@ private:
     sys::task<void> complete(const http::server::Request& q,
                              http::server::async_responder& out)
     {
+        const std::string page = from_a_page(q, m_o);
+
+        if(!page.empty())
+            co_return co_await refuse(out, 403, page, "invalid_request_error");
+
+        // A page can send text or a form to another site without asking first,
+        // and not this.
+        const std::string type = q.fields().get("Content-Type");
+
+        if(!util::content_type::valid(type) ||
+           !util::content_type::parse(type).is("application", "json"))
+            co_return co_await refuse(out, 415,
+                          "the Content-Type must be application/json",
+                          "invalid_request_error");
+
         oa::request req;
 
         // Every refusal happens here, before anything is sent -- which is the

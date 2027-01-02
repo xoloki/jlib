@@ -55,7 +55,7 @@ A program on your own desk that only ends, or is slow, on a strange file is a bu
 ## What is known, and no secret
 
 - **`jhttpd` has no limit for one address unless you set it.** Until then one that opens all the connections there are keeps everybody else out: `--max-per-address` and `--rate`, or a proxy in front, are for that.
-- **`jicuna` asks nobody who they are.** Whoever can reach its port can use the model, and keep it busy or the machine short of memory. On 127.0.0.1, where it listens unless it is told otherwise, that is every program on the machine, and may be a web page in your browser ([#702](https://github.com/xoloki/jlib/issues/702)).
+- **`jicuna` asks nobody who they are.** Whoever can reach its port can use the model, and keep it busy or the machine short of memory. On 127.0.0.1, where it listens unless it is told otherwise, that is every program on the machine. A web page in your browser is refused, and one that gets through is a vulnerability.
 - **`juanaco` has no sandbox where the system has none for it**, and then asks about each command. With `--no-sandbox` or `--bypass` you have turned it off.
 - **`jmail raw` prints a mail as it came**, control characters and all. Send it to a file.
 - **A model can be talked into things.** The sandbox and the questions are there for that, and not the model's good sense.

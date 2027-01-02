@@ -5,7 +5,7 @@
 .\" SPDX-License-Identifier: Apache-2.0
 .\"
 .\" tests/app_man_test.cc holds the options in here against --help.
-.Dd December 30, 2026
+.Dd January 2, 2027
 .Dt JICUNA 1
 .Os jlib
 .Sh NAME
@@ -49,6 +49,9 @@ The address, 127.0.0.1 by default.
 See
 .Sx SECURITY
 before you change it.
+.It Fl \-allow\-host Ar NAME
+Answer requests that are for this name as well.
+It can be given more than once.
 .It Fl \-threads Ar N
 How many threads work on requests, 2 by default.
 .It Fl \-keep\-alive Ar SECONDS
@@ -80,6 +83,24 @@ Where the random numbers begin.
 Nobody is asked who they are.
 Whoever can reach the port can use the model, so leave it on 127.0.0.1, or put
 something in front of it that asks.
+.Pp
+Web pages are refused, as one in a browser on this machine can reach 127.0.0.1
+too.
+A request with an
+.Li Origin
+is answered with status 403, and so is one whose
+.Li Host
+is a name other than
+.Li localhost ,
+what
+.Fl \-host
+says, and what
+.Fl \-allow\-host
+says.
+An address is always accepted there.
+What is posted has to have the type
+.Li application/json ,
+or the status is 415.
 .Sh MEMORY
 A model stays in memory once it is loaded, unless
 .Fl \-keep\-alive
@@ -97,6 +118,7 @@ sense.
 .Sh EXAMPLES
 .Dl $ jicuna coder=Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf
 .Dl $ curl http://127.0.0.1:8080/v1/models
+.Dl $ jicuna \-\-host 0.0.0.0 \-\-allow\-host box.local coder=model.gguf
 .Sh SEE ALSO
 .Xr jcode 1 ,
 .Xr juanaco 1

@@ -29,6 +29,8 @@ jcode is the odd one: it does not link the engine at all. It speaks the OpenAI w
 
 **It is for loopback.** Nothing authenticates. An OpenAI-compatible endpoint reachable from anywhere is an open invitation to spend somebody else's GPU, and jcode takes the URL as a flag rather than defaulting to something it could reach past the machine.
 
+**A web page is refused** (#702), because one in a browser on the same machine reaches loopback too. A request with an `Origin` gets a 403, and so does one whose `Host` is a name that is not `localhost`, `--host` or an `--allow-host`; an address is always let in, since only a name can be made to point here. A body has to say that it is `application/json`, or it gets a 415 — which with `curl -d` takes a `-H`.
+
 **The endpoint is templated on the engine**, and that is a testability decision with a cost the header argues about. The only consumer of `net::http::server` in the tree had no test in `make check`, because driving it meant loading a GGUF and nothing in CI can download one. What was uncovered was not the model — `ai::generate` has its own tests — but the *glue*: an OpenAI request becoming turns, the trimming, the system turn folded for a template that refuses one, the order of events in a stream, and every refusal.
 
 So a test supplies an engine whose session answers with a fixed sequence of tokens. It is duck-typed rather than an interface **on purpose**: an abstract base here would be a virtual call per token on the real path, paid forever for a test.
