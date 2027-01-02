@@ -33,6 +33,11 @@
 
 namespace jinja = jlib::util::jinja;
 
+// Fewer than there are for a real one. What is to be found is in the first few, and
+// with a sanitizer, and another seven of these beside it, all of them would take
+// longer than the five seconds after which a fuzzer says that something hangs.
+static const std::size_t STEPS = 20000;
+
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
 {
     if(size > 2048) return 0;
@@ -53,7 +58,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     try {
         const jinja::tmpl t(in);
 
-        for(const jinja::span& s : t.render(context)) JLIB_FUZZ_CHECK(!s.literal || s.text.find('\x01') == std::string::npos, in);
+        for(const jinja::span& s : t.render(context, STEPS)) JLIB_FUZZ_CHECK(!s.literal || s.text.find('\x01') == std::string::npos, in);
     }
     catch(const jinja::tmpl::exception&) {}
     catch(const jinja::value::exception&) {}

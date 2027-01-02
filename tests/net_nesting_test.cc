@@ -20,6 +20,8 @@
 // What a stranger nests is read or refused, on a thread with as little stack as
 // a second one has on macOS. Without a limit that fits, it ends the program.
 
+#include "sanitized.hh"
+
 #include <jlib/net/Email.hh>
 #include <jlib/net/address.hh>
 #include <jlib/net/authentication.hh>
@@ -49,16 +51,9 @@ static void ok(const std::string& what, bool good) {
 
 /** What std::thread gives on macOS, and there is no way to ask it for more. */
 static const std::size_t STACK = 512 * 1024
-#if defined(__SANITIZE_ADDRESS__)
-    // Which puts something around each variable. There it is for what else is
-    // wrong, and not for how much this takes.
-    * 8
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-    * 8
-#endif
-#endif
-    ;
+    // The sanitizer puts something around each variable. There it is for what else
+    // is wrong, and not for how much this takes.
+    * (JLIB_TESTS_SANITIZED ? 8 : 1);
 
 static void on_a_thread(std::function<void()> f) {
     pthread_attr_t how;

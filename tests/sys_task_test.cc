@@ -29,6 +29,7 @@
  * long it took.
  */
 
+#include "sanitized.hh"
 #include "feed.hh"
 
 #include <jlib/sys/await.hh>
@@ -160,13 +161,18 @@ static sys::task<int> deep(int n) {
 static void a_deep_chain_does_not_grow_the_stack() {
     std::cout << "\na deep chain does not grow the stack:\n";
 
+#if JLIB_TESTS_SANITIZED
+    // GCC makes no tail call there, and so each of them is on the stack.
+    const int DEPTH = 200;
+#else
     const int DEPTH = 20000;
+#endif
 
     sys::task<int> t = deep(DEPTH);
 
     t.start();
 
-    ok("  twenty thousand awaits complete", t.done() && t.result() == DEPTH,
+    ok("  " + std::to_string(DEPTH) + " awaits complete", t.done() && t.result() == DEPTH,
        std::to_string(t.result()));
 }
 

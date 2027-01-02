@@ -570,6 +570,11 @@ AC_CONFIG_FILES([Makefile
 
 AC_OUTPUT
 
+AS_CASE([" $CXXFLAGS "], [*-fsanitize=*address*],
+  [AC_MSG_WARN([with AddressSanitizer sys::box has no walls, so that jynx, jicama and jmail
+  read what strangers sent in the open.  This is a build for finding mistakes, and
+  not one to use.])])
+
 AC_MSG_NOTICE([
 
   jlib $jlib_version

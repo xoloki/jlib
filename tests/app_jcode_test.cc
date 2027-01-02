@@ -3586,12 +3586,16 @@ static void rules_held() {
         return told.empty() ? std::string() : told.back();
     };
 
+    // By value, and when it is asked: ok(edit(...), told.back()) looks at one that
+    // edit() is about to throw away, where the compiler begins with the last.
+    const auto last = [&told] { return told.empty() ? std::string("nothing") : told.back(); };
+
     rules::gate g, unasked;
 
     unasked.allow_edits(true);
 
     ok("an edit is asked about", edit("a.txt", g, jcode::consent::no) == "left a.txt alone" &&
-       asked.size() == 1 && asked[0] == "a.txt: ", told.back());
+       asked.size() == 1 && asked[0] == "a.txt: ", last());
 
     edit("a.txt", unasked, jcode::consent::no);
 
@@ -3599,7 +3603,7 @@ static void rules_held() {
 
     ok("  but AGENTS.md is, and says why",
        edit("AGENTS.md", unasked, jcode::consent::no) == "left AGENTS.md alone" && asked.size() == 1 &&
-           asked[0] == "AGENTS.md: it is instructions to every later session", told.back());
+           asked[0] == "AGENTS.md: it is instructions to every later session", last());
 
     for(const rules::gate& x : { g, unasked }) {
         const std::string said = edit(".git/hooks/pre-commit", x, jcode::consent::yes);
@@ -3610,7 +3614,7 @@ static void rules_held() {
     }
 
     ok("  as it would be when nothing is written",
-       edit(".git/config", unasked, jcode::consent::yes, true).find("refused .git/config") == 0, told.back());
+       edit(".git/config", unasked, jcode::consent::yes, true).find("refused .git/config") == 0, last());
 
     {
         std::vector<std::string> lines;
@@ -4556,11 +4560,11 @@ static void rules_held() {
 
     ok("an edit to a link that points out is refused (#537)",
        edit("out.txt", unasked, jcode::consent::yes).find("refused out.txt: \"out.txt\" is a symlink to ") == 0 &&
-           get(base + "/outside.txt") == "outside\n", told.back());
+           get(base + "/outside.txt") == "outside\n", last());
 
     ok("  and to one that points nowhere, which would make a file there",
        edit("gone.txt", unasked, jcode::consent::yes).find("refused gone.txt") == 0 &&
-           ::access((base + "/nothing.txt").c_str(), F_OK) != 0, told.back());
+           ::access((base + "/nothing.txt").c_str(), F_OK) != 0, last());
 
     put("a.txt", "before\n");
     edit("in.txt", unasked, jcode::consent::yes);
@@ -4572,7 +4576,7 @@ static void rules_held() {
 
     ok("a link to what is denied is denied",
        edit("conf.txt", unasked, jcode::consent::yes).find("refused conf.txt") == 0 &&
-           get(".git/config") == "TOKEN of git\n", told.back());
+           get(".git/config") == "TOKEN of git\n", last());
 
     edit("notes.md", unasked, jcode::consent::no);
 
@@ -4580,7 +4584,7 @@ static void rules_held() {
 
     edit("sub/../.git/hooks/x", unasked, jcode::consent::yes);
 
-    ok("  and a way round through .. is the same", told.back().find("refused") == 0, told.back());
+    ok("  and a way round through .. is the same", last().find("refused") == 0, last());
 
     ::system(("rm -rf " + base).c_str());
 }

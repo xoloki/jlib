@@ -137,6 +137,14 @@ bool write_all(const char* p, std::size_t n) {
     ::_exit(write_all(header, sizeof header) && write_all(s.data(), s.size()) ? 0 : 1);
 }
 
+#if defined(__SANITIZE_ADDRESS__)
+#define JLIB_BOX_IS_OPEN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define JLIB_BOX_IS_OPEN 1
+#endif
+#endif
+
 void hold_to(int what, const char* name, rlim_t most) {
     struct rlimit r;
 
@@ -147,7 +155,7 @@ void hold_to(int what, const char* name, rlim_t most) {
 
 #if defined(__APPLE__)
 
-std::uint64_t memory_now() {
+[[maybe_unused]] std::uint64_t memory_now() {
     mach_task_basic_info_data_t info;
     mach_msg_type_number_t n = MACH_TASK_BASIC_INFO_COUNT;
 
@@ -159,7 +167,7 @@ std::uint64_t memory_now() {
     return info.virtual_size;
 }
 
-void confine() {
+[[maybe_unused]] void confine() {
     char* why = nullptr;
 
     if(::sandbox_init("(version 1)(deny default)", 0, &why) != 0) {
@@ -173,7 +181,7 @@ void confine() {
 
 #else
 
-std::uint64_t memory_now() {
+[[maybe_unused]] std::uint64_t memory_now() {
     std::ifstream f("/proc/self/statm");
     std::uint64_t pages = 0;
 
@@ -182,7 +190,7 @@ std::uint64_t memory_now() {
     return pages * ::sysconf(_SC_PAGESIZE);
 }
 
-void confine() {
+[[maybe_unused]] void confine() {
 #if defined(__x86_64__)
     const std::uint32_t arch = AUDIT_ARCH_X86_64;
 #else
@@ -278,9 +286,18 @@ std::string read_all(std::size_t size) {
         // it is gone.
         hold_to(RLIMIT_CORE, "core", 0);
         hold_to(RLIMIT_CPU, "cpu", seconds);
+
+#ifdef JLIB_BOX_IS_OPEN
+        // **With AddressSanitizer there are no walls.** It wants terabytes for
+        // itself, and files, and calls that a box has not got, and could not say
+        // what it found. What is done in here is still in a process of its own,
+        // and looked at better than anywhere else. No build for anybody's use.
+        (void)memory;
+#else
         hold_to(RLIMIT_AS, "as", memory_now() + memory);
 
         confine();
+#endif
     }
     catch(const std::exception& e) { say(NO_BOX, plain(e.what())); }
 
@@ -387,8 +404,13 @@ pid_t start(const std::string& name, const limits& most, std::size_t size, int t
 
     // Nothing of the environment, where people keep keys, but for where the
     // libraries are: a program that has not been installed does not start
-    // without it.
-    for(const char* const kept : { "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH" }) {
+    // without it. And where a sanitizer is to write what it finds, or nobody
+    // would hear of it: there is no other way out for it in there.
+    for(const char* const kept : { "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH",
+#ifdef JLIB_BOX_IS_OPEN
+                                   "ASAN_OPTIONS", "UBSAN_OPTIONS", "PATH",
+#endif
+                                 }) {
         if(const char* const v = std::getenv(kept)) settings.push_back(std::string(kept) + "=" + v);
     }
 

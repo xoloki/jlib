@@ -51,18 +51,20 @@ for t in $(sed -n 's/^\(FAIL\|ERROR\): //p' check.log | sort -u); do
     echo "::endgroup::"
 done
 
-n=$(find "$said" -type f | wc -l)
+# A warning is no finding: one has no symbolizer, say.
+found=$(grep -rlE "ERROR: |runtime error:" "$said" | sort)
+n=$(echo "$found" | grep -c .)
 
 if [ "$n" -gt 0 ]; then
     status=1
     echo "$n processes had something to say:"
 
     # The same one from many is said once.
-    for f in "$said"/*; do
+    for f in $found; do
         grep -hE -m1 "ERROR: AddressSanitizer|runtime error:" "$f" | sed 's/^==[0-9]*==//; s/0x[0-9a-f]*/0x.../g; s/(pid [0-9]*)//'
     done | sort | uniq -c | sort -rn
 
-    for f in $(find "$said" -type f | sort | head -12); do
+    for f in $(echo "$found" | head -12); do
         echo "::group::$(basename "$f")"
         head -60 "$f"
         echo "::endgroup::"

@@ -30,6 +30,7 @@
 #include <jlib/sys/box.hh>
 #include <jlib/sys/keychain.hh>
 
+#include "sanitized.hh"
 #include "confined.hh"
 
 #include <atomic>
@@ -472,6 +473,11 @@ int main(int argc, char** argv) {
     }
 
     box::serve(argc, argv, WORKS);
+
+#if JLIB_TESTS_SANITIZED
+    std::cout << "SKIP: a box has no walls with AddressSanitizer, see box.cc" << std::endl;
+    return 77;
+#endif
 
     const std::string first = outcome("echo", "x");
 
