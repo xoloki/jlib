@@ -26,7 +26,8 @@ mkdir -p build-sanitized && cd build-sanitized || exit 1
 
 grep -q "hardening .* sanitizer: bounds" configure.log || { echo "FAIL configure does not see that this is for a sanitizer"; exit 1; }
 
-make -j"$(nproc)" > make.log 2>&1 || { grep -nE "error:|\*\*\*" make.log | head -20; tail -20 make.log; exit 1; }
+# -k, for all that is wrong in one go: each run of this takes an hour.
+make -k -j"$(nproc)" > make.log 2>&1 || { grep -nE "error:|undefined (reference|symbol)|\*\*\*" make.log | head -60; exit 1; }
 
 # Whether it is in there at all. Without, all of this would be a slow suite.
 nm -D jlib/util/.libs/libjutil.so | grep -q __asan_ || { echo "FAIL libjutil.so is not instrumented"; exit 1; }
