@@ -914,6 +914,7 @@ bool command(const std::string& line, state& s, transcript& t,
         }
 
         for(const std::string& l : lend::missing(o.loans)) t.add(kind::note, "  " + l);
+        for(const std::string& l : lend::wide(o.loans)) t.add(kind::note, "  " + l);
 
         if(o.fetch == fetch::when::off) t.add(kind::note, "  and fetch no pages (fetch = off)");
         else if(o.fetch == fetch::when::ask) t.add(kind::note, "  and each site is asked about, in auto too (fetch = ask)");

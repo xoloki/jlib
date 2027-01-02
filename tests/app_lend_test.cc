@@ -67,8 +67,29 @@ static void words() {
        "gh issue view 12 -q '.[]|\"x\"' 'it'\\''s' ''", lend::spell({ "gh", "issue", "view", "12", "-q", ".[]|\"x\"", "it's", "" }));
 }
 
+/** What can do more than it has to. By how it begins, which is GitHub's to say. */
+static void tokens() {
+    std::cout << "what is lent:\n";
+
+    const std::vector<lend::loan> gh = { { "gh", { "A_TOKEN" } } };
+    const auto said = [&](const char* value) {
+        ::setenv("A_TOKEN", value, 1);
+        std::string all;
+        for(const std::string& l : lend::wide(gh)) all += l + "\n";
+        ::unsetenv("A_TOKEN");
+        return all;
+    };
+
+    ok("what gh is logged in with is said to be that", has(said("gho_0123456789"), "A_TOKEN, which is lent to gh, is not limited") && has(said("gho_0123456789"), "logged in with"), said("gho_0123456789"));
+    ok("  and one of the older kind is said too", has(said("ghp_0123456789"), "is not limited") && !has(said("ghp_0123456789"), "logged in with"));
+    ok("  and neither is shown", !has(said("gho_0123456789"), "0123") && !has(said("ghp_0123456789"), "0123"));
+    ok("of one that is limited there is nothing to say", said("github_pat_0123456789").empty());
+    ok("  nor of what is none of GitHub's, or is not there", said("hunter2").empty() && said("").empty() && lend::wide(gh).empty());
+}
+
 int main() {
     words();
+    tokens();
 
     if(!sandbox::missing().empty()) {
         // Where commands are not confined there is nothing to be lent through.

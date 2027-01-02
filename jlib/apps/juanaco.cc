@@ -819,6 +819,7 @@ int main(int argc, char** argv) {
         for(const std::string& l : jlib::apps::sandbox::describe(o.box)) t.add(kind::note, l);
 
     for(const std::string& l : jlib::apps::lend::missing(o.loans)) t.add(kind::note, l);
+    for(const std::string& l : jlib::apps::lend::wide(o.loans)) t.add(kind::note, l);
 
     if(!store) t.add(kind::note, "this session will not be saved: " + no_store);
 

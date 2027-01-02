@@ -3696,6 +3696,14 @@ static void rest_of_the_session(place& at) {
 
             p = start({ "--lend", "lendme LENDME_TOKEN" });
             ok("  and nothing when it can be", !shown(*p).shows("lendme"), shown(*p).dump());
+
+            {
+                const std::string was = std::getenv("LENDME_TOKEN") ? std::getenv("LENDME_TOKEN") : "";
+                ::setenv("LENDME_TOKEN", "gho_MADEUP", 1);
+                const std::unique_ptr<tests::pty> wide = start({ "--lend", "lendme LENDME_TOKEN" });
+                ok("  but for a token that can do more than it has to", shown(*wide).shows("LENDME_TOKEN, which is lent to lendme, is not limited") && wide->seen().find("MADEUP") == std::string::npos, shown(*wide).dump());
+                ::setenv("LENDME_TOKEN", was.c_str(), 1);
+            }
             ok("/rules says what is lent", says(*p, "/rules", "lendme is lent LENDME_TOKEN, and each call is asked about"), shown(*p).dump());
 
             sc.content = "Done.";
