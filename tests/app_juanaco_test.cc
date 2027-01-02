@@ -5610,7 +5610,7 @@ static void a_kept_key(place& at) {
             ::setenv("JLIB_NET_HTTP_DEBUG", "1", 1);
             sent({}, sc, seen);
             ::unsetenv("JLIB_NET_HTTP_DEBUG");
-            ok("  and what is written down of a request is without it", seen.find("authorization: (not shown)") != std::string::npos && seen.find("KEY456") == std::string::npos, seen.substr(0, 1500));
+            ok("  and what is written down of a request is without it", seen.find("Authorization: ***") != std::string::npos && seen.find("KEY456") == std::string::npos, seen.substr(0, 1500));
 
             seen = run({ "--forget-key" }, "", status);
             ok("it can be forgotten", status == 0 && seen.find("is gone from the keychain") != std::string::npos, seen);

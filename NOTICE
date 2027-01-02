@@ -32,6 +32,11 @@ In the library:
       Copyright (c) 2023-2026 The ggml authors
       MIT License, below
 
+  jlib/ai/pretokenizer.hh
+      the pattern that Qwen's text is split by, from the tokenizer.json of
+      Qwen 2.5, by the Qwen team
+      Apache License 2.0
+
   jlib/apps/harness/jcode.cc
       the format that a whole file is asked for in, how its name is read, and
       the prompt that says so follow aider, https://github.com/Aider-AI/aider

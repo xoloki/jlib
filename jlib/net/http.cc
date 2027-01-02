@@ -67,26 +67,71 @@ namespace {
     bool debug() { return std::getenv("JLIB_NET_HTTP_DEBUG") != 0; }
 
     /**
-     * A head as it may be shown: without what is a secret in it.
+     * Whether a field of this name holds what nobody else should see.
      *
-     * Whoever can start a program can set that variable, and what the program
-     * was given for itself alone is not theirs (#704).
+     * By a part of the name, as every service has one of its own: x-api-key,
+     * Private-Token, X-Auth-Token.  One too many hidden does no harm.
      */
-    std::string without_secrets(const std::string& head) {
+    bool secret(const std::string& name) {
+        const std::string n = util::http::fold(name);
+
+        for(const char* const part : { "auth", "cookie", "key", "token", "secret", "password" })
+            if(n.find(part) != std::string::npos) return true;
+
+        return false;
+    }
+
+    /**
+     * A request's head as it may be printed: without its secrets, and without
+     * the values in the query, where some services take a key.
+     *
+     * What somebody looks at to see what is wrong is often shown to somebody
+     * else.  And whoever can start a program can set that variable, while what
+     * the program was given for itself alone is not theirs (#704).
+     */
+    std::string shown(const std::string& head) {
         std::string out;
 
         for(std::size_t at = 0; at < head.size(); ) {
-            const std::size_t nl = std::min(head.find('\n', at), head.size() - 1);
-            const std::string line = head.substr(at, nl + 1 - at);
+            const std::size_t end = std::min(head.find("\r\n", at), head.size());
+            const std::string line = head.substr(at, end - at);
 
-            std::string name = line.substr(0, line.find(':'));
+            if(at == 0) {
+                const std::size_t query = line.find('?');
+                const std::size_t last = line.rfind(' ');
 
-            for(char& c : name) c = char(std::tolower((unsigned char)c));
+                if(query == std::string::npos || last == std::string::npos || last < query) {
+                    out += line;
+                }
+                else {
+                    out += line.substr(0, query);
 
-            const bool secret = name == "authorization" || name == "proxy-authorization" || name == "cookie" || name == "x-api-key";
+                    for(std::size_t from = query; from < last; ) {
+                        const std::size_t next = std::min(line.find('&', from + 1), last);
+                        const std::size_t equals = line.find('=', from);
 
-            out += secret ? name + ": (not shown)\r\n" : line;
-            at = nl + 1;
+                        // Without a "=" all of it may be the secret.
+                        out += equals < next ? line.substr(from, equals + 1 - from)
+                                             : line.substr(from, 1);
+                        out += "***";
+
+                        from = next;
+                    }
+
+                    out += line.substr(last);
+                }
+            }
+            else {
+                const std::size_t colon = line.find(':');
+
+                if(colon != std::string::npos && secret(line.substr(0, colon)))
+                    out += line.substr(0, colon) + ": ***";
+                else
+                    out += line;
+            }
+
+            out += "\r\n";
+            at = end + 2;
         }
 
         return out;
@@ -102,7 +147,7 @@ namespace {
         const std::string line = name + ": " + value;
 
         if(!util::http::grammar().at("field-line").try_parse(line))
-            throw error("not a header field: \"" + line + "\"");
+            throw error("not a header field: \"" + (secret(name) ? name + ": ***" : line) + "\"");
     }
 
     /** The Host field: authority without userinfo, port only when it is not the default. */
@@ -317,7 +362,7 @@ namespace {
 
         head << "\r\n";
 
-        if(debug()) std::cerr << without_secrets(head.str()) << std::flush;
+        if(debug()) std::cerr << shown(head.str()) << std::flush;
 
         *sock << head.str() << body << std::flush;
 
@@ -505,7 +550,7 @@ Response connection::send(const std::string& method, const util::URL& target,
         util::http::fold(send.get("Connection")).find("close") !=
         std::string::npos;
 
-    if(debug()) std::cerr << without_secrets(head.str()) << std::flush;
+    if(debug()) std::cerr << shown(head.str()) << std::flush;
 
     *m_sock << head.str() << body << std::flush;
 

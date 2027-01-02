@@ -41,10 +41,12 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -347,6 +349,69 @@ static void posting_a_form() {
     ok("form_encode agrees on its own",
        http::form_encode({ { "a", "x y" } }) == "a=x+y",
        http::form_encode({ { "a", "x y" } }));
+}
+
+static void no_secret_is_printed() {
+    std::cout << "\nno secret is printed:\n";
+
+    httpserver::server s([](const httpserver::request&) {
+        return httpserver::reply(200, "OK", "hello");
+    });
+
+    http::fields f;
+
+    for(const char* const name : { "Authorization", "x-api-key", "Cookie", "Proxy-Authorization", "Private-Token" })
+        f.add(name, "hunter2");
+
+    f.add("X-Thing", "in sight");
+
+    const URL url(s.url("/path?key=hunter2&page=hunter2&hunter2"));
+
+    // By itself, and on a connection that is kept.
+    http::connection c(URL(s.url("/")));
+
+    const std::function<void()> ways[] = {
+        [&] { http::get(url, f); },
+        [&] { c.request("GET", url, f); }
+    };
+
+    for(const auto& get : ways) {
+        std::ostringstream all;
+        std::streambuf* const err = std::cerr.rdbuf(all.rdbuf());
+        std::string wrong;
+
+        ::setenv("JLIB_NET_HTTP_DEBUG", "1", 1);
+        try { get(); }
+        catch(std::exception& e) { wrong = e.what(); }
+        ::unsetenv("JLIB_NET_HTTP_DEBUG");
+        std::cerr.rdbuf(err);
+
+        const std::string said = all.str();
+
+        ok("the request is made", wrong.empty(), wrong);
+        ok("what JLIB_NET_HTTP_DEBUG prints has no secret in it", said.find("hunter2") == std::string::npos, said);
+        ok("and says that there was one", has_line(said, "Authorization: ***") && has_line(said, "x-api-key: ***"), said);
+        ok("the query has its names", has_line(said, "GET /path?key=***&page=***&*** HTTP/1.1"), said);
+        ok("and the rest is as it was sent", has_line(said, "X-Thing: in sight"), said);
+    }
+
+    const auto sent = s.requests();
+
+    ok("both reached the server", sent.size() == 2, std::to_string(sent.size()));
+
+    for(const auto& r : sent)
+        ok("with the secrets in them", has_line(r.head, "Authorization: hunter2") && has_line(r.head, "GET /path?key=hunter2&page=hunter2&hunter2 HTTP/1.1"), r.head);
+
+    // A key read from a file often has the end of its line with it.
+    http::fields bad;
+    bad.add("Authorization", "Bearer hunter2\n");
+
+    std::string why;
+
+    try { http::get(url, bad); }
+    catch(http::error& e) { why = e.what(); }
+
+    ok("one that cannot be sent is refused by its name alone", why.find("Authorization") != std::string::npos && why.find("hunter2") == std::string::npos, why);
 }
 
 static void what_it_refuses_to_send() {
@@ -792,6 +857,7 @@ int main() {
     bodies_of_every_shape();
     a_body_that_is_packed();
     posting_a_form();
+    no_secret_is_printed();
     what_it_refuses_to_send();
     redirects_are_off_and_stay_off();
     a_credential_does_not_cross_an_origin();
