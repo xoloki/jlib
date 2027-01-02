@@ -209,11 +209,15 @@ struct passing {
     ~passing() { std::error_code ignored; if(!at.empty()) std::filesystem::remove_all(at, ignored); }
 };
 
+}
+
 const std::string& lent_home() {
     static const passing it(LENT);
 
     return it.at;
 }
+
+namespace {
 
 class descriptor {
 public:
@@ -297,6 +301,12 @@ std::vector<std::string> surroundings(bool confined, const manner& how) {
         set("GH_CONFIG_DIR", lent_home() + "/gh");
         set("GH_PROMPT_DISABLED", "1");
         set("GH_NO_UPDATE_NOTIFIER", "1");
+    }
+
+    for(const auto& v : how.set) {
+        set(v.first, v.second);
+
+        if(v.second.empty()) all.pop_back();
     }
 
     if(!confined || home().empty()) return all;

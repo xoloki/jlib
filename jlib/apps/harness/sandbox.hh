@@ -72,6 +72,7 @@
 
 #include <chrono>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -146,6 +147,9 @@ struct manner {
      */
     std::vector<std::string> lent;
 
+    /** Set in its environment over all else, or with nothing taken out of it. */
+    std::map<std::string, std::string> set;
+
     /** And names that it is not given, being lent to somebody else. */
     std::vector<std::string> kept_back;
 
@@ -195,6 +199,12 @@ struct manner {
     /** Asked several times a second; false ends it. */
     std::function<bool()> wanted;
 };
+
+/**
+ * Where one that is lent something has its home, as long as juanaco runs: no
+ * other command can read or write there. Empty if there is none to be had.
+ */
+const std::string& lent_home();
 
 /**
  * Run a program, with no shell, nothing to read, and confined if `how` says so.

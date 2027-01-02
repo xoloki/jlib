@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <set>
 
 #include <dirent.h>
@@ -125,6 +126,109 @@ std::string stand_in(const std::string& calls, const std::string& program) {
            "cat \"$d/err\" >&2\n"
            "cat \"$d/out\"\n"
            "exit \"$(cat \"$d/status\")\"\n";
+}
+
+/**
+ * gh has its token in a file and not in its environment (#676), which its
+ * `--jq` can read, and say in a spelling that nobody would look for.
+ *
+ * **But gh can send a file**, and a command can put a link to one in the project,
+ * where it looks like any other. So this is in a directory whose name is not to
+ * be known before the call, and hard to come by in it, and that is gone after it; and the one that it is in
+ * cannot be listed, since gh looks for a `*` in the name of a file by itself.
+ *
+ * **What gh starts has what gh has.** So an extension, which is a program, is kept
+ * there as well, and is gone with it: one call installs it, and none has it.
+ */
+class in_a_file {
+public:
+    in_a_file() = default;
+    ~in_a_file() {
+        if(m_top.empty()) return;
+
+        std::error_code ignored;
+
+        ::chmod(m_top.c_str(), 0700);
+        std::filesystem::remove_all(m_top, ignored);
+    }
+
+    in_a_file(const in_a_file&) = delete;
+    in_a_file& operator=(const in_a_file&) = delete;
+
+    /** @return why it could not be, or empty */
+    std::string put(const std::vector<std::string>& names, std::map<std::string, std::string>& set);
+
+private:
+    std::string m_top;
+};
+
+std::string in_a_file::put(const std::vector<std::string>& names, std::map<std::string, std::string>& set) {
+    const auto given = [&](const char* name) -> std::string {
+        const char* const v = std::getenv(name);
+
+        return v && std::find(names.begin(), names.end(), name) != names.end() ? v : "";
+    };
+
+    // Which of two counts, and for which host, is as gh has it. One for a server
+    // of somebody's own is for the host that is lent with it, and without one it
+    // has to stay where it is: only gh would know for whom it is.
+    const std::string host = given("GH_HOST");
+    const bool theirs = host.size() > 8 && host.compare(host.size() - 8, 8, ".ghe.com") == 0;
+
+    std::string all;
+
+    const auto entry = [&](const std::string& who, const std::string& key) {
+        all += who + ":\n    oauth_token: '" + key + "'\n    git_protocol: https\n";
+    };
+
+    for(const auto& pair : { std::pair<const char*, const char*>{ "GH_TOKEN", "GITHUB_TOKEN" }, { "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN" } }) {
+        const bool enterprise = pair.first != std::string("GH_TOKEN");
+        const std::string key = given(pair.first).empty() ? given(pair.second) : given(pair.first);
+
+        if(key.empty() || (enterprise && (host.empty() || theirs || host == "github.com"))) continue;
+
+        for(const std::string& s : { key, host })
+            if(std::any_of(s.begin(), s.end(), [](unsigned char c) { return !std::isalnum(c) && (!c || !std::strchr("_-.:", c)); }))
+                return "what it is lent is no token, or no host";
+
+        if(enterprise) entry(host, key);
+        else {
+            entry("github.com", key);
+
+            if(theirs) entry(host, key);
+        }
+
+        set[pair.first] = set[pair.second] = "";
+    }
+
+    const std::string& home = sandbox::lent_home();
+    std::string top = home + "/gh-XXXXXX";
+
+    if(home.empty() || !::mkdtemp(top.data())) return "there is nowhere to put what it is lent";
+
+    m_top = top;
+
+    std::string at = top + "/XXXXXX";
+
+    if(!::mkdtemp(at.data())) return "there is nowhere to put what it is lent";
+
+    const descriptor dir(::open(at.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+
+    // The version, or gh takes it for an old one, and asks GitHub whose it is.
+    if(dir.get() < 0 || (!all.empty() && !leave(dir.get(), "hosts.yml", all)) || !leave(dir.get(), "config.yml", "version: \"1\"\n") || ::chmod(top.c_str(), 0300) != 0)
+        return "what it is lent could not be put anywhere";
+
+    for(const char* const n : { "GH_CONFIG_DIR", "XDG_DATA_HOME", "XDG_STATE_HOME" }) set[n] = at;
+
+    return "";
+}
+
+/** Whether it is gh that is asked for the token as JSON, of which its own jq
+ *  could make anything. */
+bool tells(const std::vector<std::string>& call) {
+    return call.size() > 1 && call[0] == "gh" && (call[1] == "auth" || call[1][0] == '-') &&
+           std::find(call.begin(), call.end(), "auth") != call.end() &&
+           std::any_of(call.begin(), call.end(), [](const std::string& w) { return w.compare(0, 6, "--json") == 0; });
 }
 
 }
@@ -309,6 +413,9 @@ void desk::inner::answer(const std::string& name) {
 
     if(reads && !take(dir.get(), "in", given)) return say(126, "", "juanaco: what it was to read could not be read\n");
 
+    // Whatever allows it.
+    if(tells(words)) return say(126, "", "juanaco: gh auth with --json could say what it is lent in another way, so it is not run\n");
+
     const std::string no = may(words);
 
     if(!no.empty()) return say(1, "", no + "\n");
@@ -323,6 +430,14 @@ void desk::inner::answer(const std::string& name) {
     how.front.clear();
     how.shares_scratch = false;
     how.most = std::chrono::seconds(120);
+
+    in_a_file kept;
+
+    if(of->program == "gh") {
+        const std::string why = kept.put(of->names, how.set);
+
+        if(!why.empty()) return say(126, "", "juanaco: " + why + "\n");
+    }
 
     // Where it was called from, if that is somewhere that it could be.
     char at[PATH_MAX];

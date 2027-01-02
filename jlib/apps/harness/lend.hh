@@ -43,6 +43,10 @@
  * the sandbox. So nothing there is followed: a file that is a link is no call,
  * nor is one more than so long, and what is written there is only ever a new
  * file.
+ *
+ * **Nor is what the program says**: what was lent is taken out of it. That finds
+ * the token as it is, and in no other spelling, so that gh, which could say it in
+ * any, does not have it in its environment; see in_a_file in lend.cc (#676).
  */
 
 #include <jlib/apps/harness/rules.hh>

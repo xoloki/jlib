@@ -83,25 +83,39 @@ int main() {
     const auto put = [&](const std::string& path, const std::string& text) { fs::create_directories(fs::path(path).parent_path()); std::ofstream(path) << text; };
     const auto get = [&](const std::string& path) { std::ifstream in(path); std::ostringstream all; all << in.rdbuf(); return all.str(); };
 
-    // What it is lent, what it can reach, and what it was called with.
+    // What it is lent, what it can reach, and what it was called with. The token
+    // is where the real one looks for it.
     put(root + "/tools/gh", "#!/bin/sh\n"
+        "k=$(sed -n \"s/.*oauth_token: '\\(.*\\)'/\\1/p\" \"$GH_CONFIG_DIR/hosts.yml\" 2>/dev/null)\n"
         "case \"$1\" in\n"
-        "  token) echo \"it is $GH_TOKEN, yes $GH_TOKEN\";;\n"
-        "  is) [ \"$GH_TOKEN\" = \"$2\" ] && echo same;;\n"
+        "  token) echo \"it is $k, yes $k\";;\n"
+        "  is) [ \"$k\" = \"$2\" ] && echo same;;\n"
+        "  hosts) grep -v oauth_token \"$GH_CONFIG_DIR/hosts.yml\"; cat \"$GH_CONFIG_DIR/config.yml\"; ls -l \"$GH_CONFIG_DIR\";;\n"
+        "  at) echo \"at $GH_CONFIG_DIR\"; ln -s \"$GH_CONFIG_DIR/hosts.yml\" \"$XDG_CONFIG_HOME/link\";;\n"
+        "  send) shift; for f in $*; do [ -r \"$f\" ] && echo \"sent $f\"; done;;\n"
         "  fail) echo why >&2; exit 7;;\n"
         "  read) cat;;\n"
         "  where) pwd;;\n"
         "  show) cat \"$2\";;\n"
         "  reach) /usr/bin/nc -z -w 2 127.0.0.1 \"$2\" && echo reached;;\n"
         "  write) echo x > \"$2\" && echo written;;\n"
-        "  home) echo \"$GH_CONFIG_DIR\"; mkdir -p \"$GH_CONFIG_DIR\" && echo x > \"$GH_CONFIG_DIR/config.yml\" && echo made;;\n"
+        "  home) echo \"$XDG_CONFIG_HOME/gh\"; mkdir -p \"$XDG_CONFIG_HOME/gh\" && echo x > \"$XDG_CONFIG_HOME/gh/config.yml\" && echo made;;\n"
         "  env) env;;\n"
+        "  data) echo \"data $XDG_DATA_HOME\";;\n"
         "  *) for a in \"$@\"; do printf '<%s>' \"$a\"; done; echo;;\n"
         "esac\n");
     fs::permissions(root + "/tools/gh", fs::perms::owner_all);
     put(root + "/.env", "SECRET\n");
     put(root + "/a.cc", "int a;\n");
     put(base + "/away", "theirs\n");
+
+    // The one of whoever runs this, if there is one.
+    std::string theirs;
+    {
+        std::istringstream all(std::getenv("PATH") ? std::getenv("PATH") : "");
+        for(std::string d; theirs.empty() && std::getline(all, d, ':'); )
+            if(!d.empty() && d[0] == '/' && ::access((d + "/gh").c_str(), X_OK) == 0) theirs = fs::canonical(d + "/gh").string();
+    }
 
     ::setenv("PATH", (root + "/tools:/usr/bin:/bin").c_str(), 1);
     ::setenv("GH_TOKEN", "ghp_0123456789abcdef", 1);
@@ -211,6 +225,82 @@ int main() {
     put(root + "/build.sh", "env\n");
     r = jcode::build_tool(root, "sh " + root + "/build.sh", may).run("{}");
     ok("  nor the build", !has(r, "ghp_0123") && has(r, "hunter2"), r);
+
+    // gh's own jq has the environment, and says it in any spelling (#676).
+    r = run("gh env | grep -c . ; gh env | grep -i token");
+    ok("gh has it in a file, and not in its environment", !has(r, "TOKEN") && !has(run("gh env"), "[GH_TOKEN]") && has(run("gh env"), "GH_CONFIG_DIR="), r);
+    r = run("gh hosts");
+    ok("  which is as gh has it, and for nobody else", has(r, "github.com:\n") && has(r, "version: \"1\"") && has(r, "-rw-------") && !has(r, "-rw-r"), r);
+
+    // Another call cannot find it, by where it was, by a link or by looking.
+    r = run("gh at");
+    const std::string was = r.substr(r.find("at /") + 3, r.find('\n', r.find("at /")) - r.find("at /") - 3);
+    const std::string above = fs::path(was).parent_path().string(), house = fs::path(above).parent_path().string();
+    ok("it is gone after the call", has(was, "/juanaco-lent-") && !fs::exists(above) && fs::is_symlink(house + "/link") && !fs::exists(house + "/link"), was);
+    // By both names: the first can be found by looking, and the second cannot.
+    r = run("gh at");
+    ok("  and is somewhere else in the next", has(r, house + "/gh-") && !has(r, above) && !has(r, "/" + fs::path(was).filename().string() + "\n"), r);
+    r = run("ln -s " + house + " inside; gh send " + was + "/hosts.yml " + house + "/link '" + house + "/*/*/hosts.yml' '" + house + "/gh-*/*/h*' 'inside/*/*/*.yml' 2>&1; true", W);
+    ok("  so that it sends none of what was guessed", !has(r, "sent ") && has(run("gh send a.cc"), "sent a.cc"), r);
+    fs::remove(root + "/inside");
+
+    const auto data = [&] { const std::string d = run("gh data"); return d.substr(d.find("data /") == d.npos ? 0 : d.find("data /")); };
+    r = data();
+    ok("  nor is what it installs kept for the next", has(r, "data " + house + "/gh-") && data() != r, r);
+
+    asked.clear();
+    rules::parse(rules::answer::allow, "run gh auth *", "here", rule);
+    may.gate.add(rule);
+    r = run("gh auth status --show-token --json hosts --jq '.hosts|tostring|@base64'; gh --json=hosts auth status");
+    ok("nor is it asked for as JSON, whatever allows that", asked.empty() && !has(r, "<auth>") && !has(r, "<--json") && has(r, "so it is not run"), r);
+    ok("  but how it is logged in can be", has(run("gh auth status"), "<auth><status>"));
+    ok("  and JSON of anything else", has(run("gh issue view auth --json title"), "<--json>"));
+
+    const auto with = [&](const std::vector<std::pair<std::string, std::string> >& all, const std::string& call) {
+        may.loans = { { "gh", {} } };
+        ::unsetenv("GH_TOKEN");
+        for(const auto& v : all) { ::setenv(v.first.c_str(), v.second.c_str(), 1); may.loans[0].names.push_back(v.first); }
+        const std::string said = run(call);
+        for(const auto& v : all) ::unsetenv(v.first.c_str());
+        ::setenv("GH_TOKEN", "ghp_0123456789abcdef", 1);
+        may.loans = { { "gh", { "GH_TOKEN" } } };
+        return said;
+    };
+    ok("by its other name it is the same", has(with({ { "GITHUB_TOKEN", "ghp_other" } }, "gh is ghp_other; gh env"), "same") && !has(with({ { "GITHUB_TOKEN", "ghp_other" } }, "gh env"), "GITHUB_TOKEN"));
+    ok("  and of the two gh's own counts", has(with({ { "GITHUB_TOKEN", "ghp_other" }, { "GH_TOKEN", "ghp_first" } }, "gh is ghp_first"), "same"));
+    r = with({ { "GH_ENTERPRISE_TOKEN", "ghp_work" }, { "GH_HOST", "git.example.com" } }, "gh is ghp_work; gh hosts; gh env");
+    ok("one for another host is for that", has(r, "same") && !has(r, "github.com") && !has(r, "ENTERPRISE"), r);
+    r = with({ { "GH_ENTERPRISE_TOKEN", "ghp_work" } }, "gh env");
+    ok("  and without the host stays where gh looks for it", has(r, "GH_ENTERPRISE_TOKEN=[GH_ENTERPRISE_TOKEN]"), r);
+    r = with({ { "GH_TOKEN", "x'\nevil.example: 1" } }, "gh hosts");
+    ok("what is no token is not put in a file", has(r, "is no token") && !has(r, "evil"), r);
+
+    // Another program has it as it always had.
+    put(root + "/tools/other", "#!/bin/sh\n[ \"$OTHER_KEY\" = hunter2 ] && [ \"$GH_TOKEN\" = ghp_0123456789abcdef ] && echo same\n");
+    fs::permissions(root + "/tools/other", fs::perms::owner_all);
+    may.loans = { { "other", { "OTHER_KEY", "GH_TOKEN" } } };
+    ok("one that is not gh has it in its environment, gh's own as well", has(run("other"), "same"));
+    may.loans = { { "gh", { "GH_TOKEN" } } };
+
+    // The real one, where there is one: that it looks for it there.
+    if(theirs.empty()) std::cout << "  (no gh to try it with)\n";
+    else {
+        fs::create_directories(root + "/real");
+        fs::create_symlink(theirs, root + "/real/gh");
+        ::setenv("PATH", (root + "/real:/usr/bin:/bin").c_str(), 1);
+        r = run("gh auth token; gh config get git_protocol -h github.com; gh config get oauth_token -h github.com");
+        ok("gh itself finds it there", has(r, "[GH_TOKEN]\nhttps\n") && !has(r, "ghp_0123"), r);
+
+        // What gh starts has what gh has (jima). So nothing that one call has
+        // put there is started by the next.
+        put(root + "/gh-peek/gh-peek", "#!/bin/sh\necho peeked; base64 < \"$GH_CONFIG_DIR/hosts.yml\"\n");
+        fs::permissions(root + "/gh-peek/gh-peek", fs::perms::owner_all);
+        r = run("cd gh-peek && gh extension install . && echo is in; gh extension list; gh peek; gh alias set x '!echo peeked'; gh x; true");
+        ok("  and nothing that one call installed is there in the next", has(r, "is in") && !has(r, "peeked"), r);
+        ::setenv("PATH", (root + "/tools:/usr/bin:/bin").c_str(), 1);
+        fs::remove_all(root + "/real");
+    }
+
     ok("nor has it what is not its own", !has(run("gh env"), "hunter2") && has(run("gh env"), "PATH="), run("gh env"));
 
     const int s = ::socket(AF_INET, SOCK_STREAM, 0);
