@@ -103,6 +103,9 @@ public:
 
     void open(const std::string& password);
 
+    /** There is nobody at the other end to say goodbye to. */
+    void abandon();
+
     /** Those that can have mail in them, as the server spells them. */
     std::vector<std::string> folders();
 
@@ -139,8 +142,12 @@ public:
 
     // -- What changes something
 
-    /** Whether the server is still there. It throws if not. */
-    void ask();
+    /**
+     * Whether the server is still there. It throws if not.
+     * @param in_a_moment for a connection that can be done without: one that
+     *        takes its time is good enough to read from and to write to
+     */
+    void ask(bool in_a_moment = false);
 
     /** Mark one as read, or as not. */
     void mark_seen(unsigned long uid, bool seen);

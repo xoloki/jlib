@@ -107,6 +107,9 @@ public:
     /** What LIST says a folder is for: "\\Trash". */
     void purpose(const std::string& folder, const std::string& flag) { std::lock_guard<std::mutex> l(m_lock); m_for[folder] = flag; m_all[folder]; }
 
+    /** Those that there are now say nothing any more, as if the machine had slept. Another one is as ever. */
+    void fall_silent() { m_silent = connections.load(); }
+
     void can(const std::string& capabilities) { std::lock_guard<std::mutex> l(m_lock); m_can = capabilities; }
 
     /** Another program takes one away. */
@@ -123,12 +126,13 @@ public:
     std::atomic<bool> stall{false};         ///< at each fetch of a whole mail, for as long as it is so
     std::atomic<bool> leaving{false};
     std::atomic<unsigned long> validity{7};
+    std::atomic<int> noop_takes{0};         ///< milliseconds
     std::atomic<int> connections{0};
     std::atomic<int> abandoned{0};          ///< and closed from the other end in the middle of a stall
 
 private:
     void serve(jlib::sys::socketstream& s) {
-        connections++;
+        const int mine = ++connections;
         s << "* OK ready\r\n" << std::flush;
 
         std::string line, open;
@@ -150,6 +154,8 @@ private:
                 return !m_at.empty() && what.find(m_at) != std::string::npos && m_do == d;
             };
 
+            while(mine <= m_silent && !leaving) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if(is("NOOP")) for(int i = 0; i < noop_takes / 20 && !leaving; i++) std::this_thread::sleep_for(std::chrono::milliseconds(20));
             while(due("WAIT") && !leaving) std::this_thread::sleep_for(std::chrono::milliseconds(20));
             if(due("HANG UP")) { when("", ""); return; }
             if(due("NO")) { when("", ""); s << tag << " NO not today\r\n" << std::flush; continue; }
@@ -291,6 +297,7 @@ private:
     std::map<std::string, std::vector<mail> > m_all;
     std::map<std::string, std::string> m_for;
     std::vector<std::string> m_said;
+    std::atomic<int> m_silent{0};
     std::string m_can = " MOVE UIDPLUS SPECIAL-USE", m_at, m_do;
     unsigned long m_last = 5000;
     std::unique_ptr<jlib::sys::server> m_server;
