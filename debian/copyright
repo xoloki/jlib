@@ -49,6 +49,13 @@ License: Apache-2.0
 Comment: One of the formats, and the prompt for it, follow aider,
  https://github.com/Aider-AI/aider, under the same licence.
 
+Files: jlib/ai/pretokenizer.hh
+Copyright: 2026 Joey Yandle <xoloki@gmail.com>
+           the Qwen team
+License: Apache-2.0
+Comment: The pattern that Qwen's text is split by is from the tokenizer.json
+ of Qwen 2.5, under the same licence.
+
 Files: tests/jinja_templates.hh tests/kquant_values.hh
 Copyright: 2026 Joey Yandle <xoloki@gmail.com>
            the TinyLlama project
